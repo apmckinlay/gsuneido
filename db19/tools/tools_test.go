@@ -99,6 +99,52 @@ func TestCompactScanOrder(t *testing.T) {
 	compact("200\tparent\tid\n100\tparent\tcode\n", "id")
 }
 
+// TestStaleBestKey checks load and compact when index 0 is a non-key index
+// whose BestKey differs from what SetBestKeys would now choose,
+// so the physical order doesn't match the rebuilt index entries.
+func TestStaleBestKey(t *testing.T) {
+	assert.TestOnlyIndividually(t)
+	t.Chdir(t.TempDir())
+	makeSuTran := db19.MakeSuTran
+	db19.MakeSuTran = func(*db19.UpdateTran) *core.SuTran {
+		return core.NewSuTran(nil, true)
+	}
+	defer func() { db19.MakeSuTran = makeSuTran }()
+	db, err := db19.CreateDatabase(dbName)
+	assert.T(t).This(err).Is(nil)
+	db19.StartConcur(db, 50*time.Millisecond)
+	query.DoAdminTest(db, "create tbl (a,b,c) index(a) key(a,b)")
+	ut := db.NewUpdateTran(core.AllPerms)
+	query.DoAction(nil, ut, "insert {a: 1, b: 1, c: 2} into tbl")
+	query.DoAction(nil, ut, "insert {a: 1, b: 2, c: 1} into tbl")
+	ut.Commit()
+	// adding a key does not change the existing index's BestKey
+	query.DoAdminTest(db, "ensure tbl key(c)")
+	db.Close()
+	bestKey := func(dbfile string) []string {
+		t.Helper()
+		db, err := db19.OpenDb(dbfile, stor.Read, false)
+		assert.T(t).This(err).Is(nil)
+		defer db.Close()
+		ix := db.GetState().Meta.GetRoSchema("tbl").Indexes[0]
+		assert.T(t).This(ix.Columns).Is([]string{"a"})
+		return ix.BestKey
+	}
+	assert.T(t).This(bestKey(dbName)).Is([]string{"a", "b"})
+
+	_, _, err = tools.DumpDatabase(dbName, "dump.tmp")
+	assert.T(t).This(err).Is(nil)
+	_, _, err = tools.LoadDatabase("dump.tmp", "loaded.tmp", "", "")
+	assert.T(t).This(err).Is(nil)
+	assert.T(t).This(db19.CheckDatabase("loaded.tmp", true)).Is(nil)
+	assert.T(t).This(bestKey("loaded.tmp")).Is([]string{"c"})
+
+	_, _, _, _, err = tools.Compact(dbName)
+	assert.T(t).This(err).Is(nil)
+	assert.T(t).This(db19.CheckDatabase(dbName, true)).Is(nil)
+	assert.T(t).This(bestKey(dbName)).Is([]string{"c"})
+}
+
 func TestTools(t *testing.T) {
 	assert.TestOnlyIndividually(t)
 	t.Chdir(t.TempDir()) // isolate database files and busycols.txt

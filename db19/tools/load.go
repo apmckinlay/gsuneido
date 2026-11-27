@@ -17,7 +17,9 @@ import (
 	"github.com/apmckinlay/gsuneido/core"
 	. "github.com/apmckinlay/gsuneido/db19"
 	"github.com/apmckinlay/gsuneido/db19/index"
+	"github.com/apmckinlay/gsuneido/db19/index/btree"
 	"github.com/apmckinlay/gsuneido/db19/meta"
+	"github.com/apmckinlay/gsuneido/db19/meta/schema"
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/dbms/query"
 	"github.com/apmckinlay/gsuneido/options"
@@ -281,29 +283,55 @@ func buildIndexes(ts *meta.Schema, list *slBuilder, db *Database,
 	for i = range ts.Indexes {
 		ix := &ts.Indexes[i]
 		trace(ix)
+		less := MakeLess(db.Store, &ix.Ixspec)
 		if i != 0 {
-			list.Sort(MakeLess(db.Store, &ix.Ixspec))
+			list.Sort(less)
 		}
 		before := db.Store.Size()
-		bldr := db.BtreeBuilder()
-		iter := list.Iter()
-		n := 0
-		for off := iter(); off != 0; off = iter() {
-			if !bldr.Add(IndexKey(db.Store, &ix.Ixspec, off), off) {
-				panic("cannot build index: duplicate value: " +
-					ts.Table + " " + ix.String())
-			}
-			n++
+		bt := buildIndex(ts, ix, list, db, nrecs, i == 0 && ix.Mode != 'k')
+		if bt == nil {
+			// Non-key indexes include BestKey, which SetupIndexes may
+			// recompute differently from the source (e.g. if a key was added
+			// later), so the dump order may not match the new index entries.
+			// The partial btree is left as garbage (until compact).
+			list.Sort(less)
+			bt = buildIndex(ts, ix, list, db, nrecs, false)
 		}
-		bt := bldr.Finish()
 		if bt.TreeLevels() > 6 {
 			log.Println("ERROR: btree levels > 6 in", ts.Table, "nrecs", nrecs, "treeLevels", bt.TreeLevels(), "index", ts.Indexes[i].Columns)
 		}
 		ov[i] = index.OverlayFor(bt)
-		assert.That(n == nrecs)
 		trace("size", db.Store.Size()-before)
 	}
 	return ov
+}
+
+// buildIndex builds a btree from the list, which must be in index order.
+// If allowUnordered, it returns nil if the list is out of order.
+func buildIndex(ts *meta.Schema, ix *schema.Index, list *slBuilder,
+	db *Database, nrecs int, allowUnordered bool) (bt *btree.T) {
+	if allowUnordered {
+		defer func() {
+			if e := recover(); e != nil {
+				if e != btree.KeysOutOfOrder {
+					panic(e)
+				}
+				bt = nil
+			}
+		}()
+	}
+	bldr := db.BtreeBuilder()
+	iter := list.Iter()
+	n := 0
+	for off := iter(); off != 0; off = iter() {
+		if !bldr.Add(IndexKey(db.Store, &ix.Ixspec, off), off) {
+			panic("cannot build index: duplicate value: " +
+				ts.Table + " " + ix.String())
+		}
+		n++
+	}
+	assert.That(n == nrecs)
+	return bldr.Finish()
 }
 
 func loadViews(db *Database, in *bufio.Reader, schema string) int {

@@ -26,6 +26,9 @@ func NewBuilder(st *stor.Stor) *Builder {
 	return &Builder{stor: st}
 }
 
+// KeysOutOfOrder is the value Add panics with for out of order keys
+const KeysOutOfOrder = "btree builder: keys out of order"
+
 // Add returns false for duplicate keys and panics for out of order
 func (b *Builder) Add(key string, off uint64) bool {
 	if b.havePrev {
@@ -33,7 +36,7 @@ func (b *Builder) Add(key string, off uint64) bool {
 			return false // duplicate
 		}
 		if key < b.prev {
-			panic("btree builder: keys out of order")
+			panic(KeysOutOfOrder)
 		}
 	}
 	b.addLeaf(key, off)
