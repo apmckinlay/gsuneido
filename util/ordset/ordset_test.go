@@ -114,24 +114,28 @@ func TestDups(t *testing.T) {
 		for range n {
 			assert.That(x.Insert(randKey()))
 		}
-		assert.This(x.count()).Is(n)
+		assert.This(x.Count()).Is(n)
 		randKey = str.UniqueRandom(3, 10, seed)
 		for range n {
 			assert.That(x.Insert(randKey()))
 		}
-		assert.This(x.count()).Is(n)
+		assert.This(x.Count()).Is(n)
 	}
 }
 
-func (set *Set) count() int {
-	if set.tree == nil {
-		return set.leaf.size
-	}
-	n := 0
-	for i := range set.tree.size {
-		n += set.tree.slots[i].leaf.size
-	}
-	return n
+func TestEmptyKey(t *testing.T) {
+	assert := assert.T(t)
+	var x Set
+	assert.True(x.Insert(""))
+	assert.This(x.Count()).Is(1)
+	assert.True(x.Contains(""))
+	assert.True(x.AnyInRange("", ""))
+	assert.True(x.Insert(""))
+	assert.This(x.Count()).Is(1)
+	assert.True(x.Insert("a"))
+	assert.This(x.Count()).Is(2)
+	assert.True(x.Contains(""))
+	assert.True(x.Contains("a"))
 }
 
 //-------------------------------------------------------------------
