@@ -395,7 +395,8 @@ func (rs *Ranges) String() string {
 	}
 	var sb strings.Builder
 	for i := range rs.tree.size {
-		sb.WriteString(rs.tree.slots[i].val + " =>\n")
+		sb.WriteString(rs.tree.slots[i].val)
+		sb.WriteString(" =>\n")
 		sb.WriteString(rs.tree.slots[i].leaf.String())
 		sb.WriteString("\n")
 	}
@@ -406,7 +407,10 @@ func (leaf *leafNode) String() string {
 	var sb strings.Builder
 	for i := range leaf.size {
 		ls := leaf.slots[i]
-		sb.WriteString(ls.from + "->" + ls.to + " ")
+		sb.WriteString(ls.from)
+		sb.WriteString("->")
+		sb.WriteString(ls.to)
+		sb.WriteString(" ")
 	}
 	return strings.TrimSpace(sb.String())
 }
