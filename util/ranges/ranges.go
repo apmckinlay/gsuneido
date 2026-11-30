@@ -13,15 +13,30 @@ import (
 // Ranges is an ordered set of non-overlapping ranges of strings.
 // Ranges are inclusive e.g. Insert(from, to) means: from <= x <= to.
 // The zero value is ready to use.
+// A Ranges must not be copied after first use.
 // It uses a specialized in-memory btree with a max size and number of levels.
 // Nodes are fixed size to reduce allocation and bounds checks.
 // ordset uses a variation of this code.
 type Ranges struct {
-	// tree is not embedded since it's not needed when small
+	_ noCopy
+	// tree is nil until leaf overflows
 	tree *treeNode
-	// leaf is embedded to reduce indirection and optimize when small
-	leaf leafNode
+	// leaf is nil until small overflows
+	leaf *leafNode
+	// small avoids allocating a full leaf since most Ranges are tiny
+	small  [smallSize]leafSlot
+	nsmall int
 }
+
+// noCopy implements sync.Locker so go vet flags value copies.
+type noCopy struct{}
+
+func (*noCopy) Lock()   {}
+func (*noCopy) Unlock() {}
+
+// smallSize is based on measurements of transaction reads
+// where 94% have 1 range and 98% have 2 or fewer
+const smallSize = 2
 
 // nodeSize of 128 means capacity of 128 * 128 = 16k
 // with splitting giving an average of 3/4 full, that gives average max of 12k
@@ -60,8 +75,14 @@ const (
 //-------------------------------------------------------------------
 
 func (rs *Ranges) Insert(from, to string) int {
+	if rs.leaf == nil {
+		if inc, ok := rs.insertSmall(from, to); ok {
+			return inc
+		}
+		rs.promote()
+	}
 	var ti int
-	leaf := &rs.leaf
+	leaf := rs.leaf
 	if rs.tree != nil {
 		ti = rs.tree.searchBinary(from) - 1
 		leaf = rs.tree.slots[ti].leaf
@@ -100,6 +121,56 @@ func (rs *Ranges) Insert(from, to string) int {
 		inc--
 	}
 	return inc
+}
+
+// insertSmall returns false (without changing anything)
+// if the result would not fit in small
+func (rs *Ranges) insertSmall(from, to string) (int, bool) {
+	small := rs.small[:rs.nsmall]
+	for i := range small {
+		if small[i].contains(from, to) {
+			return Existed, true
+		}
+	}
+	r := leafSlot{from: from, to: to}
+	nover := 0
+	for i := range small {
+		if overlap(&small[i], &r) {
+			nover++
+		}
+	}
+	if len(small)-nover+1 > smallSize {
+		return 0, false
+	}
+	// remove the overlapping slots, merging them into r
+	n := 0
+	for i := range small {
+		if merge(&r, &small[i]) {
+			continue
+		}
+		small[n] = small[i]
+		n++
+	}
+	// insert r in order
+	i := n
+	for i > 0 && rs.small[i-1].from > r.from {
+		rs.small[i] = rs.small[i-1]
+		i--
+	}
+	rs.small[i] = r
+	n++
+	if n < rs.nsmall {
+		clear(rs.small[n:rs.nsmall]) // release strings
+	}
+	rs.nsmall = n
+	return 1 - nover, true
+}
+
+func (rs *Ranges) promote() {
+	rs.leaf = &leafNode{size: rs.nsmall}
+	copy(rs.leaf.slots[:], rs.small[:rs.nsmall])
+	rs.small = [smallSize]leafSlot{}
+	rs.nsmall = 0
 }
 
 type iter struct {
@@ -213,7 +284,7 @@ func (leaf *leafNode) insert(from, to string) int {
 func (rs *Ranges) split(leaf *leafNode, val string) bool {
 	if rs.tree == nil {
 		rs.tree = &treeNode{size: 1}
-		rs.tree.slots[0].leaf = &rs.leaf
+		rs.tree.slots[0].leaf = rs.leaf
 	} else if rs.tree.size >= nodeSize {
 		return false
 	}
@@ -246,6 +317,14 @@ func (rs *Ranges) Contains(val string) bool {
 	if rs == nil {
 		return false
 	}
+	if rs.leaf == nil {
+		for i := range rs.nsmall {
+			if rs.small[i].from <= val && val <= rs.small[i].to {
+				return true
+			}
+		}
+		return false
+	}
 	_, leaf, li := rs.search(val)
 	if li < leaf.size && leaf.slots[li].from == val {
 		return true
@@ -263,7 +342,7 @@ func (rs *Ranges) search(val string) (int, *leafNode, int) {
 		return rs.tree.search(val)
 	}
 	li := rs.leaf.searchBinary(val)
-	return 0, &rs.leaf, li
+	return 0, rs.leaf, li
 }
 
 func (tree *treeNode) search(val string) (int, *leafNode, int) {
@@ -303,6 +382,14 @@ func (leaf *leafNode) searchBinary(val string) int {
 //-------------------------------------------------------------------
 
 func (rs *Ranges) String() string {
+	if rs.leaf == nil {
+		var sb strings.Builder
+		for i := range rs.nsmall {
+			sb.WriteString(rs.small[i].String())
+			sb.WriteString(" ")
+		}
+		return strings.TrimSpace(sb.String())
+	}
 	if rs.tree == nil {
 		return rs.leaf.String()
 	}
@@ -328,16 +415,19 @@ func (ls *leafSlot) String() string {
 	return ls.from + "->" + ls.to
 }
 
-// func (rs *Ranges) Count() int {
-// 	if rs == nil {
-//         return 0
-//     }
-// 	if rs.tree == nil {
-// 		return rs.leaf.size
-// 	}
-// 	n := 0
-// 	for i := range rs.tree.size {
-// 		n += rs.tree.slots[i].leaf.size
-// 	}
-// 	return n
-// }
+func (rs *Ranges) Count() int {
+	if rs == nil {
+		return 0
+	}
+	if rs.leaf == nil {
+		return rs.nsmall
+	}
+	if rs.tree == nil {
+		return rs.leaf.size
+	}
+	n := 0
+	for i := range rs.tree.size {
+		n += rs.tree.slots[i].leaf.size
+	}
+	return n
+}

@@ -8,15 +8,30 @@ import (
 )
 
 // Set is an ordered set of strings.
+// A Set must not be copied after first use.
 // It uses a specialized in-memory btree with a max size and number of levels.
 // Nodes are fixed size to reduce allocation and bounds checks.
 // ranges uses a variation of this code.
 type Set struct {
-	// tree is not embedded since it's not needed when small
+	_ noCopy
+	// tree is nil until leaf overflows
 	tree *treeNode
-	// leaf is embedded to reduce indirection and optimize when small
-	leaf leafNode
+	// leaf is nil until small overflows
+	leaf *leafNode
+	// small avoids allocating a full leaf since most Sets are tiny
+	small  [smallSize]string
+	nsmall int
 }
+
+// noCopy implements sync.Locker so go vet flags value copies.
+type noCopy struct{}
+
+func (*noCopy) Lock()   {}
+func (*noCopy) Unlock() {}
+
+// smallSize is based on measurements of transaction outputs and deletes
+// where 80-85% have 1 key and 97% have 4 or fewer
+const smallSize = 4
 
 // nodeSize of 128 means capacity of 128 * 128 = 16k
 // with splitting giving an average of 3/4 full, that gives average max of 12k
@@ -41,7 +56,13 @@ type treeSlot struct {
 //-------------------------------------------------------------------
 
 func (set *Set) Insert(key string) bool {
-	leaf := &set.leaf
+	if set.leaf == nil {
+		if set.insertSmall(key) {
+			return true
+		}
+		set.promote()
+	}
+	leaf := set.leaf
 	if set.tree != nil {
 		i := set.tree.searchBinary(key)
 		leaf = set.tree.slots[i-1].leaf
@@ -54,6 +75,42 @@ func (set *Set) Insert(key string) bool {
 		leaf = set.tree.slots[i-1].leaf
 	}
 	return leaf.insert(key)
+}
+
+// insertSmall returns false if small is full (and key is not already in it)
+func (set *Set) insertSmall(key string) bool {
+	i := 0
+	for ; i < set.nsmall; i++ {
+		if set.small[i] >= key {
+			if set.small[i] == key {
+				return true // already exists
+			}
+			break
+		}
+	}
+	if set.nsmall >= smallSize {
+		return false
+	}
+	copy(set.small[i+1:], set.small[i:set.nsmall])
+	set.small[i] = key
+	set.nsmall++
+	return true
+}
+
+// searchSmall returns the index of the first item >= key, or nsmall
+func (set *Set) searchSmall(key string) int {
+	i := 0
+	for i < set.nsmall && set.small[i] < key {
+		i++
+	}
+	return i
+}
+
+func (set *Set) promote() {
+	set.leaf = &leafNode{size: set.nsmall}
+	copy(set.leaf.slots[:], set.small[:set.nsmall])
+	set.small = [smallSize]string{}
+	set.nsmall = 0
 }
 
 func (leaf *leafNode) insert(key string) bool {
@@ -73,7 +130,7 @@ func (leaf *leafNode) insert(key string) bool {
 func (set *Set) split(leaf *leafNode, key string) bool {
 	if set.tree == nil && set.leaf.size == nodeSize {
 		set.tree = &treeNode{size: 1}
-		set.tree.slots[0].leaf = &set.leaf
+		set.tree.slots[0].leaf = set.leaf
 	} else if set.tree.size >= nodeSize {
 		return false
 	}
@@ -106,6 +163,14 @@ func (set *Set) AnyInRange(from, to string) bool {
 	if set == nil {
 		return false
 	}
+	if set.leaf == nil {
+		for _, key := range set.small[:set.nsmall] {
+			if key >= from {
+				return key <= to
+			}
+		}
+		return false
+	}
 	ti, leaf, li := set.search(from)
 	if li >= leaf.size {
 		if set.tree == nil || ti+1 >= set.tree.size {
@@ -124,6 +189,14 @@ func (set *Set) Contains(key string) bool {
 	if set == nil {
 		return false
 	}
+	if set.leaf == nil {
+		for _, candidate := range set.small[:set.nsmall] {
+			if candidate >= key {
+				return candidate == key
+			}
+		}
+		return false
+	}
 	_, leaf, li := set.search(key)
 	return li < leaf.size && leaf.slots[li] == key
 }
@@ -133,7 +206,7 @@ func (set *Set) search(key string) (int, *leafNode, int) {
 		return set.tree.search(key)
 	}
 	li := set.leaf.searchBinary(key)
-	return 0, &set.leaf, li
+	return 0, set.leaf, li
 }
 
 func (tree *treeNode) search(key string) (int, *leafNode, int) {
@@ -172,13 +245,29 @@ func (leaf *leafNode) searchBinary(key string) int {
 
 //-------------------------------------------------------------------
 
-func (set *Set) Empty() bool {
-	return set.tree == nil && set.leaf.size == 0
+func (set *Set) Count() int {
+	if set == nil {
+		return 0
+	}
+	if set.leaf == nil {
+		return set.nsmall
+	}
+	if set.tree == nil {
+		return set.leaf.size
+	}
+	n := 0
+	for i := range set.tree.size {
+		n += set.tree.slots[i].leaf.size
+	}
+	return n
 }
 
 //-------------------------------------------------------------------
 
 func (set *Set) String() string {
+	if set.leaf == nil {
+		return str.Join(",", set.small[:set.nsmall])
+	}
 	if set.tree != nil {
 		return "Set too big"
 	}

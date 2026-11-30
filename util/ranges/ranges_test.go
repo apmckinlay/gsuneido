@@ -108,6 +108,30 @@ func TestRandom(t *testing.T) {
 	assert(incs).Is(1)
 }
 
+// TestSmall exercises insertSmall and promote
+func TestSmall(t *testing.T) {
+	assert := assert.T(t).This
+	const chars = "abcdefghijklmnopqrstuvwxyz"
+	for range 10000 {
+		var in [len(chars)]bool
+		rs := &Ranges{}
+		incs := 0
+		for range 1 + rand.Intn(5) {
+			from := rand.Intn(len(chars))
+			to := from + rand.Intn(min(4, len(chars)-from))
+			for i := from; i <= to; i++ {
+				in[i] = true
+			}
+			incs += rs.Insert(chars[from:from+1], chars[to:to+1])
+			assert(incs).Is(rs.check())
+			assert(incs).Is(rs.Count())
+		}
+		for i := range chars {
+			assert(rs.Contains(chars[i : i+1])).Is(in[i])
+		}
+	}
+}
+
 func TestRandomNonOverlapping(t *testing.T) {
 	const n = 2 * nodeSize * 80
 	data := make([]string, n)
@@ -216,7 +240,13 @@ func TestEmptyStringRange(t *testing.T) {
 
 func (rs *Ranges) All() stditer.Seq2[string, string] {
 	return func(yield func(from, to string) bool) {
-		if rs.tree == nil {
+		if rs.leaf == nil {
+			for i := range rs.nsmall {
+				if !yield(rs.small[i].from, rs.small[i].to) {
+					return
+				}
+			}
+		} else if rs.tree == nil {
 			rs.leaf.forEach(yield)
 		} else {
 			for i := range rs.tree.size {
