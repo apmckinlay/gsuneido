@@ -4,6 +4,7 @@
 package ordset
 
 import (
+	"github.com/apmckinlay/gsuneido/util/nocopy"
 	"github.com/apmckinlay/gsuneido/util/str"
 )
 
@@ -13,7 +14,7 @@ import (
 // Nodes are fixed size to reduce allocation and bounds checks.
 // ranges uses a variation of this code.
 type Set struct {
-	_ noCopy
+	_ nocopy.Marker
 	// tree is nil until leaf overflows
 	tree *treeNode
 	// leaf is nil until small overflows
@@ -22,12 +23,6 @@ type Set struct {
 	small  [smallSize]string
 	nsmall int
 }
-
-// noCopy implements sync.Locker so go vet flags value copies.
-type noCopy struct{}
-
-func (*noCopy) Lock()   {}
-func (*noCopy) Unlock() {}
 
 // smallSize is based on measurements of transaction outputs and deletes
 // where 80-85% have 1 key and 97% have 4 or fewer

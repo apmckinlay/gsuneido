@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/apmckinlay/gsuneido/util/nocopy"
 	"github.com/apmckinlay/gsuneido/util/pack"
 )
 
@@ -209,14 +210,8 @@ func (r Record) Truncate(n int) Record {
 type RecordBuilder struct {
 	buf  [4]Packable // first so it's cache aligned
 	vals []Packable
-	_    noCopy
+	_    nocopy.Marker
 }
-
-// noCopy implements sync.Locker so `go vet` flags value copies.
-type noCopy struct{}
-
-func (*noCopy) Lock()   {}
-func (*noCopy) Unlock() {}
 
 const MaxValues = 0x3fff
 

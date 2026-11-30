@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/apmckinlay/gsuneido/util/assert"
+	"github.com/apmckinlay/gsuneido/util/nocopy"
 )
 
 // Ranges is an ordered set of non-overlapping ranges of strings.
@@ -18,7 +19,7 @@ import (
 // Nodes are fixed size to reduce allocation and bounds checks.
 // ordset uses a variation of this code.
 type Ranges struct {
-	_ noCopy
+	_ nocopy.Marker
 	// tree is nil until leaf overflows
 	tree *treeNode
 	// leaf is nil until small overflows
@@ -27,12 +28,6 @@ type Ranges struct {
 	small  [smallSize]leafSlot
 	nsmall int
 }
-
-// noCopy implements sync.Locker so go vet flags value copies.
-type noCopy struct{}
-
-func (*noCopy) Lock()   {}
-func (*noCopy) Unlock() {}
 
 // smallSize is based on measurements of transaction reads
 // where 94% have 1 range and 98% have 2 or fewer
