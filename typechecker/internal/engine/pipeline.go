@@ -46,6 +46,7 @@ var _ = [...]Pass{
 	MemberAssignmentPass,
 	MemberDirtyPass,
 	NameResolutionPass,
+	ParamSupplyPass,
 	RefreshTrinaryTypes,
 	RequirementPass,
 	ReturnUnionPass,
@@ -120,6 +121,9 @@ func RunPipeline(cls *ClassObject, env TypeEnv, pctx *PassCtx,
 	iterateToFixpoint(env, func() {
 		CallsiteResolutionPass(cls, env, pctx)
 		SuperCallsiteResolutionPass(cls, env, pctx)
+		// after call resolution so call-expression arguments are typed,
+		// before name resolution so the body is re-stamped from the result
+		ParamSupplyPass(cls, env, pctx)
 		NameResolutionPass(cls, env, pctx)
 		LocalNarrowingPass(cls, env, pctx)
 		MemberAssignmentPass(cls, env, pctx)
@@ -127,6 +131,20 @@ func RunPipeline(cls *ClassObject, env TypeEnv, pctx *PassCtx,
 	})
 
 	MemberDirtyPass(cls, env, pctx)
+	if len(env.SuppliedParams) > 0 {
+		// supply ran before members were dirtied, so arguments read off members
+		// looked cleaner than they are; dirt and supply feed each other
+		// (`.m = param`, `.f(.m)`), so settle them together, guards included
+		iterateToFixpoint(env, func() {
+			NameResolutionPass(cls, env, pctx)
+			LocalNarrowingPass(cls, env, pctx)
+			CallsiteResolutionPass(cls, env, pctx)
+			SuperCallsiteResolutionPass(cls, env, pctx)
+			ParamSupplyPass(cls, env, pctx)
+			MemberDirtyPass(cls, env, pctx)
+			ReturnUnionPass(cls, env, pctx)
+		})
+	}
 	// MemberAssignmentPass is deliberately NOT re-run after MemberDirtyPass
 	NameResolutionPass(cls, env, pctx)
 	ReturnUnionPass(cls, env, pctx)

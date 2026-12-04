@@ -360,9 +360,26 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 3em 0; }
 <tr><td><code>@args</code></td><td><code>object</code></td></tr>
 <tr><td><code>x</code> (nothing)</td><td>no type; every use of <code>x</code> is <code>unknown</code> until a guard says otherwise</td></tr>
 <tr><td><code>_x</code></td><td>treated as having a default for argument-count purposes</td></tr>
+<tr><td><code>x</code> or <code>x = false</code> on a private method</td><td>the union of what the class's own call sites pass; see below</td></tr>
 </table></div>
 
-<p>An unannotated parameter with no default stays unknown for the whole method; nothing about how it is used (<code>p.Size()</code>, <code>p + 1</code>) types it. The one exception is a <em>requirement</em>: if a bare, never-assigned parameter is passed directly as an argument to a callee whose corresponding parameter has a single known primitive type, the checker records that requirement and reports callers that violate it (see the "is passed on to" diagnostic in <a href="#s5-arguments">Argument types</a>). Any <code>p is false</code> or <code>p isnt false</code> in the body cancels the requirement for <code>p</code>.</p>
+<p>A <em>private</em> method (lowercase name) is the exception to the rows above. The compiler privatizes <code>.name</code> to <code>Class_name</code>, so every call site of a private method is in the same class body, and the checker types each plain, unannotated parameter as the union of the arguments those call sites pass:</p>
+
+<div class="tbl"><table>
+<tr><th>Call sites of <code>put(v)</code></th><th>Type of <code>v</code></th></tr>
+<tr><td><code>.put(5)</code> and <code>.put("s")</code></td><td><code>number|string</code></td></tr>
+<tr><td><code>.put(5)</code> and <code>.put(x)</code> with <code>x</code> unknown</td><td><code>?|number</code></td></tr>
+<tr><td><code>.put(@args)</code> anywhere</td><td>that site contributes <code>?</code></td></tr>
+<tr><td>none, or only unknown arguments</td><td>no type, as before</td></tr>
+<tr><td><code>put(v = false)</code> with <code>.put()</code> and <code>.put("s")</code></td><td><code>false|string</code>: the default joins in only where the argument is omitted</td></tr>
+<tr><td><code>put(v = false)</code> with only <code>.put("s")</code></td><td><code>string</code></td></tr>
+</table></div>
+
+<p>This is switched off for a method that is read as a value anywhere in the class (<code>ob.Each(.put)</code>), and for every method of a class that subscripts <code>this</code> with a computed name (<code>this[name](...)</code>; a store, <code>this[name] = v</code>, does not count). Annotated, dot, <code>@args</code> and <code>_dynamic</code> parameters are never touched. An argument that is a block parameter counts as unknown, and a recursive call that hands the parameter straight back adds nothing. A reference to <code>Class_name</code> written in another record is not seen. Because the parameter is now typed, a mismatch is reported inside the private method rather than at its caller.</p>
+
+<p>How much such a finding is trusted depends on where the type came from. Callers that each pass one certain type prove the union (<code>.put(5)</code> and <code>.put("s")</code>), so findings stay errors. Three sources are weaker, and findings on the parameter are then capped at warning or discounted as dirty: an argument whose type was a guess (the guess mark follows it into the callee); an argument that was already a union in its caller, such as an unguarded <code>false|object</code>, which is only as tight as that caller's narrowing; and an argument that is a public method's parameter typed from its default alone, which is passed on as <code>?|</code><em>default</em>.</p>
+
+<p>Everywhere else, an unannotated parameter with no default stays unknown for the whole method; nothing about how it is used (<code>p.Size()</code>, <code>p + 1</code>) types it. The one exception is a <em>requirement</em>: if a bare, never-assigned parameter is passed directly as an argument to a callee whose corresponding parameter has a single known primitive type, the checker records that requirement and reports callers that violate it (see the "is passed on to" diagnostic in <a href="#s5-arguments">Argument types</a>). Any <code>p is false</code> or <code>p isnt false</code> in the body cancels the requirement for <code>p</code>.</p>
 
 <h3 id="s3-locals">Locals</h3>
 
@@ -1352,8 +1369,9 @@ B = class { Bar() { return .x } }   // reported $return: string; B alone has not
 <li><code>DateNarrowingPass</code>: evaluate <code>Date(...)</code> calls with constant arguments to <code>date</code> or <code>false</code>.</li>
 <li><code>LocalInference</code>: seed member types from literals, parameter types from annotations and defaults, and stamp every literal, operator, ternary and range node.</li>
 <li><code>NameResolutionPass</code>, <code>LocalNarrowingPass</code>, <code>MemberAssignmentPass</code>, <code>ReturnUnionPass</code>: the flow-insensitive scope walk, the guards applied to locals only (members are neither read nor refined, so this cannot feed the member growth back into itself), the member backfill from every <code>.m = e</code>, and the first publication of returns.</li>
-<li><strong>Fixpoint 1</strong> (up to 64 rounds): <code>CallsiteResolutionPass</code>, <code>SuperCallsiteResolutionPass</code>, <code>NameResolutionPass</code>, <code>LocalNarrowingPass</code>, <code>MemberAssignmentPass</code>, <code>ReturnUnionPass</code>. Calls, locals, members and returns feed each other until nothing changes. <code>LocalNarrowingPass</code> must follow every <code>NameResolutionPass</code> here because name resolution re-stamps flow-insensitively; without it the un-guarded type would be unioned into the member on the next round. Running the member backfill inside this loop is the cause of the member ratchet.</li>
+<li><strong>Fixpoint 1</strong> (up to 64 rounds): <code>CallsiteResolutionPass</code>, <code>SuperCallsiteResolutionPass</code>, <code>ParamSupplyPass</code>, <code>NameResolutionPass</code>, <code>LocalNarrowingPass</code>, <code>MemberAssignmentPass</code>, <code>ReturnUnionPass</code>. Calls, private-method parameters, locals, members and returns feed each other until nothing changes. <code>ParamSupplyPass</code> recomputes each private parameter from the current argument stamps on every round, so it can replace a type but never ratchet one. <code>LocalNarrowingPass</code> must follow every <code>NameResolutionPass</code> here because name resolution re-stamps flow-insensitively; without it the un-guarded type would be unioned into the member on the next round. Running the member backfill inside this loop is the cause of the member ratchet.</li>
 <li><code>MemberDirtyPass</code>: a member assigned a still-unknown value becomes dirty. <code>MemberAssignmentPass</code> is deliberately never re-run after this point.</li>
+<li><strong>Fixpoint 2</strong> (up to 64 rounds, only when <code>ParamSupplyPass</code> typed some parameter): <code>NameResolutionPass</code>, <code>LocalNarrowingPass</code>, <code>CallsiteResolutionPass</code>, <code>SuperCallsiteResolutionPass</code>, <code>ParamSupplyPass</code>, <code>MemberDirtyPass</code>, <code>ReturnUnionPass</code>. Fixpoint 1 supplied parameters before any member was dirtied, so an argument read off a member looked cleaner than it is; dirt and supply feed each other (<code>.m = param</code>, <code>.f(.m)</code>), so they are settled together.</li>
 <li><code>NameResolutionPass</code>, <code>ReturnUnionPass</code>: re-stamp reads with the dirtied members.</li>
 <li><code>AssertMemberPass</code>; if it pinned anything, <code>NameResolutionPass</code> and <code>ReturnUnionPass</code> again.</li>
 <li><code>ConstructorExecPass</code>; if it demoted anything, <code>CaptureSeedReturns</code> (the seed view is born here and only here), <code>CallsiteResolutionPass</code>, <code>ReturnUnionPass</code>.</li>
@@ -1396,6 +1414,7 @@ B = class { Bar() { return .x } }   // reported $return: string; B alone has not
 <tr><td>boolean postconditions of private predicate helpers</td><td><code>engine/bool_postconditions.go</code></td></tr>
 <tr><td>guess taint</td><td><code>engine/guess_taint.go</code></td></tr>
 <tr><td>inferred requirements</td><td><code>engine/requirement_inference.go</code></td></tr>
+<tr><td>private-method parameters typed from the class's own call sites</td><td><code>engine/param_supply.go</code></td></tr>
 <tr><td>operator operand checks, the <code>$</code>-crash rule, cross-type compares</td><td><code>engine/typecheck.go</code></td></tr>
 <tr><td>boolean-context check</td><td><code>engine/boolean_condition_check.go</code></td></tr>
 <tr><td>receiver and argument checks</td><td><code>engine/callsite_check.go</code></td></tr>

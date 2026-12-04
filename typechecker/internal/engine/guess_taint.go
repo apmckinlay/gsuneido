@@ -21,12 +21,16 @@ import (
 //
 // ```
 func GuessTaintPass(cls *ClassObject, env TypeEnv, pctx *PassCtx) bool {
-	for name, fn := range cls.SortedMethods {
-		for changed := true; changed; {
-			changed = false
-			for _, stmt := range fn.Body {
-				if stmt != nil && taintWalk(stmt, name, env) {
-					changed = true
+	// a tainted argument taints the private param it supplies, which can
+	// taint more locals there, so alternate until neither step adds anything
+	for again := true; again; again = taintSuppliedParams(cls, env) {
+		for name, fn := range cls.SortedMethods {
+			for changed := true; changed; {
+				changed = false
+				for _, stmt := range fn.Body {
+					if stmt != nil && taintWalk(stmt, name, env) {
+						changed = true
+					}
 				}
 			}
 		}

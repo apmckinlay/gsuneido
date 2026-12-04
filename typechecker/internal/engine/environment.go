@@ -14,10 +14,12 @@ type stores struct {
 	Nodes map[ast.Node]DynType
 	// keyed by *ast.Param because Param does not implement Node
 	Params           map[*ast.Param]DynType
-	Members          map[string]DynType // seed-inclusive union view; PostCtorMembers is the post-New demoted view
-	PostCtorMembers  map[string]DynType // written only by ConstructorExecPass
-	Returns          map[string]DynType // written only by ReturnUnionPass
-	PreCtorReturns   map[string]DynType // written only by CaptureSeedReturns
+	SuppliedParams   map[*ast.Param]bool // provenance: typed from call sites by ParamSupplyPass
+	SuppliedByUnion  map[*ast.Param]bool // the subset whose findings cap at warning, see MarkSupplied
+	Members          map[string]DynType  // seed-inclusive union view; PostCtorMembers is the post-New demoted view
+	PostCtorMembers  map[string]DynType  // written only by ConstructorExecPass
+	Returns          map[string]DynType  // written only by ReturnUnionPass
+	PreCtorReturns   map[string]DynType  // written only by CaptureSeedReturns
 	AnnotatedReturns map[string]DynType
 	Diagnostics      *[]Diagnostic
 	Classes          map[string]map[string]DynType
@@ -156,6 +158,8 @@ func NewTypeEnv() TypeEnv {
 	return TypeEnv{stores: &stores{
 		Nodes:            make(map[ast.Node]DynType, 10),
 		Params:           make(map[*ast.Param]DynType, 10),
+		SuppliedParams:   make(map[*ast.Param]bool, 4),
+		SuppliedByUnion:  make(map[*ast.Param]bool, 2),
 		Members:          make(map[string]DynType, 10),
 		PostCtorMembers:  make(map[string]DynType, 4),
 		Returns:          make(map[string]DynType, 10),
@@ -273,6 +277,28 @@ func (env TypeEnv) SetType(node ast.Node, ty DynType) {
 
 func (env TypeEnv) SetParam(p *ast.Param, ty DynType) {
 	env.Params[p] = ty
+}
+
+// fromUnion: some single argument was already a union in its caller
+func (env TypeEnv) MarkSupplied(p *ast.Param, fromUnion bool) {
+	if env.SuppliedParams == nil {
+		return
+	}
+	env.SuppliedParams[p] = true
+	if fromUnion {
+		env.SuppliedByUnion[p] = true
+	} else {
+		delete(env.SuppliedByUnion, p)
+	}
+}
+
+// UnmarkSupplied keeps provenance in step when a later round drops the type
+func (env TypeEnv) UnmarkSupplied(p *ast.Param) {
+	if env.SuppliedParams == nil {
+		return
+	}
+	delete(env.SuppliedParams, p)
+	delete(env.SuppliedByUnion, p)
 }
 
 func (env TypeEnv) LookupMember(name string) (DynType, bool) {
