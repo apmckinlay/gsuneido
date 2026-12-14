@@ -65,6 +65,11 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 	// start the workers that build the indexes
 	var wg sync.WaitGroup
 	channel := make(chan *loadJob)
+	finishWorkers := sync.OnceFunc(func() {
+		close(channel)
+		wg.Wait()
+	})
+	defer finishWorkers() // stop workers before closing the database on panic
 	for range options.Nworkers {
 		wg.Go(func() { loadWorker(channel, &errVal) })
 	}
@@ -87,8 +92,7 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 				nrecs: nrecs, size: size, list: list}
 		}
 	}
-	close(channel)
-	wg.Wait()
+	finishWorkers()
 	if errVal.Load() != nil {
 		return 0, 0, errVal.Load().(error)
 	}

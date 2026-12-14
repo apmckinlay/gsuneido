@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -56,6 +57,21 @@ func TestLoadIndexError(t *testing.T) {
 		synctest.Wait()
 		assert.T(t).That(db.GetState().Meta.GetRoSchema("next_table") == nil)
 	})
+}
+
+func TestLoadDatabaseTruncatedRecord(t *testing.T) {
+	t.Chdir(t.TempDir())
+	data := dumpVersion + "====== tbl (id) key(id)\n\x00"
+	assert.T(t).This(os.WriteFile("dump.su", []byte(data), 0644)).Is(nil)
+
+	// The bubble detects workers left blocked on the jobs channel after a panic.
+	synctest.Test(t, func(t *testing.T) {
+		_, _, err := LoadDatabase("dump.su", "loaded.db", "", "")
+		assert.T(t).This(err).Is(io.ErrUnexpectedEOF)
+	})
+	entries, err := os.ReadDir(".")
+	assert.T(t).This(err).Is(nil)
+	assert.T(t).This(len(entries)).Is(1) // only the input dump remains
 }
 
 func TestLoadTable(t *testing.T) {
