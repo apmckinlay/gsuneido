@@ -11,6 +11,7 @@ import (
 
 	"github.com/apmckinlay/gsuneido/db19/index/btree"
 	"github.com/apmckinlay/gsuneido/db19/index/ixbuf"
+	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/db19/index/testdata"
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/util/assert"
@@ -356,4 +357,83 @@ func TestOverlayRangeFracLargeNetDeleteInRange(t *testing.T) {
 	end := "b00500"
 	frac := ov.RangeFrac(org, end, 100, 1000)
 	assert.This(frac).Is(0.0)
+}
+
+// rangeFracOverlay makes an Overlay with a btree of nbt keys
+// and one ixbuf layer of nins inserts, ndel deletes and nupd updates
+// of btree keys
+func rangeFracOverlay(nbt, nins, ndel, nupd int) *Overlay {
+	store := stor.HeapStor(64 * 1024)
+	bldr := btree.NewBuilder(store)
+	for i := range nbt {
+		key := fmt.Sprintf("b%07d", i)
+		assert.That(bldr.Add(key, uint64(i+1)))
+	}
+	bt := bldr.Finish()
+	layer := &ixbuf.T{}
+	for i := range nins {
+		layer.Insert(fmt.Sprintf("b%07dx", i), uint64(nbt+i+1))
+	}
+	for i := range ndel {
+		layer.Delete(fmt.Sprintf("b%07d", i), uint64(i+1))
+	}
+	for i := range nupd {
+		j := nbt - 1 - i
+		layer.Update(fmt.Sprintf("b%07d", j), uint64(j+1))
+	}
+	return &Overlay{bt: bt, layers: []*ixbuf.T{layer}}
+}
+
+// TestOverlayRangeFracWholeIndex checks that a range over the whole index
+// is 1 regardless of the ixbuf layers,
+// including composite (encoded) ends past ixkey.Max
+func TestOverlayRangeFracWholeIndex(t *testing.T) {
+	assert := assert.T(t)
+	ov := rangeFracOverlay(1000, 300, 200, 100)
+	nrecs := 1000 + 300 - 200
+	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max, nrecs, 1000)).Is(1.0)
+	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max+ixkey.Sep+ixkey.Max,
+		nrecs, 1000)).Is(1.0)
+	// mostly deleted
+	ov = rangeFracOverlay(1000, 0, 900, 0)
+	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max, 100, 1000)).Is(1.0)
+	// ixbuf only
+	ov = rangeFracOverlay(0, 500, 0, 0)
+	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max, 500, 0)).Is(1.0)
+	// empty table
+	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max, 0, 0)).Is(0.0)
+}
+
+// TestOverlayRangeFracNearlyWholeIndex checks that ranges that are not
+// the whole index are still estimated from the btree and ixbuf layers
+func TestOverlayRangeFracNearlyWholeIndex(t *testing.T) {
+	assert := assert.T(t)
+	ov := rangeFracOverlay(1000, 0, 500, 0)
+	// the first 500 btree keys are deleted, so 500 records remain
+	frac := ov.RangeFrac(ixkey.Min, "b0000750", 500, 1000)
+	assert.That(frac > 0.4 && frac < 0.65) // 250 of 500, btree estimate is approximate
+	frac = ov.RangeFrac("b0000250", ixkey.Max, 500, 1000)
+	assert.That(frac > 0.95) // all 500
+}
+
+var rangeFracResult float64
+
+// BenchmarkOverlayRangeFrac compares a whole index range
+// (as used when costing skip scans) with a partial range,
+// with a large unpersisted ixbuf layer
+func BenchmarkOverlayRangeFrac(b *testing.B) {
+	const nbt = 300_000
+	const nins = 25_000
+	ov := rangeFracOverlay(nbt, nins, 0, 5000)
+	nrecs := nbt + nins
+	b.Run("whole", func(b *testing.B) {
+		for b.Loop() {
+			rangeFracResult = ov.RangeFrac(ixkey.Min, ixkey.Max, nrecs, nbt)
+		}
+	})
+	b.Run("partial", func(b *testing.B) {
+		for b.Loop() {
+			rangeFracResult = ov.RangeFrac("b0100000", "b0110000", nrecs, nbt)
+		}
+	})
 }

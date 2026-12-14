@@ -12,6 +12,7 @@ import (
 	btree "github.com/apmckinlay/gsuneido/db19/index/btree"
 	"github.com/apmckinlay/gsuneido/db19/index/iface"
 	"github.com/apmckinlay/gsuneido/db19/index/ixbuf"
+	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/slc"
@@ -128,6 +129,11 @@ func (ov *Overlay) RangeFrac(org, end string, nrecs, btreeNrows int) float64 {
 	}
 	if nrecs == 0 {
 		return 0
+	}
+	if org == ixkey.Min && end >= ixkey.Max {
+		// whole index, every record is in it
+		// avoids iterating the ixbuf layers in ixbufApproxDelta
+		return 1
 	}
 	btFrac := 0.0
 	if btreeNrows > 0 {
