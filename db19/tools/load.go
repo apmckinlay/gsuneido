@@ -66,17 +66,7 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 	var wg sync.WaitGroup
 	channel := make(chan *loadJob)
 	for range options.Nworkers {
-		wg.Go(func() {
-			var job *loadJob
-			defer func() {
-				if e := recover(); e != nil {
-					errVal.Store(fmt.Errorf("error loading %s: %v", job.ts.Table, e))
-				}
-			}()
-			for job = range channel {
-				loadTable2(job.db, job.ts, job.nrecs, job.size, job.list, false)
-			}
-		})
+		wg.Go(func() { loadWorker(channel, &errVal) })
 	}
 
 	// load the tables
@@ -108,6 +98,25 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 	db.Close()
 	ck(system.RenameBak(tmpfile, dbfile))
 	return nTables, nViews, nil
+}
+
+func loadWorker(jobs <-chan *loadJob, errVal *atomic.Value) {
+	// keep receiving after an error so the sender can't block
+	for job := range jobs {
+		if errVal.Load() == nil {
+			job.load(errVal)
+		}
+	}
+}
+
+// load recovers per job so an index build error does not end the worker.
+func (job *loadJob) load(errVal *atomic.Value) {
+	defer func() {
+		if e := recover(); e != nil {
+			errVal.Store(fmt.Errorf("error loading %s: %v", job.ts.Table, e))
+		}
+	}()
+	loadTable2(job.db, job.ts, job.nrecs, job.size, job.list, false)
 }
 
 // LoadTable is used by -load <table>
