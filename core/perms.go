@@ -149,9 +149,10 @@ func (p *Perms) TableActAllowed(table string, action TablePerm) bool {
 	if p == nil {
 		return false
 	}
-	if p != AllPerms {
-		tracePerm(table, action)
+	if p == AllPerms {
+		return true // AllPerms is read-only, avoid contention on its lock
 	}
+	tracePerm(table, action)
 	p.lock.Lock()
 	defer p.lock.Unlock()
 	bits, ok := p.table[table]

@@ -69,5 +69,26 @@ func TestAllPerms(t *testing.T) {
 	AllPerms.SetSchema("")
 	AllPerms.AddServerEval("F2")
 	assert.This(len(AllPerms.table)).Is(1)
+	// TableActAllowed assumes AllPerms allows everything
+	assert.This(AllPerms.table["*"]).Is(PermWrite)
 	assert.This(len(AllPerms.serverEval)).Is(1)
+}
+
+func BenchmarkTableActAllowed(b *testing.B) {
+	b.Run("AllPerms", func(b *testing.B) {
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				AllPerms.TableActAllowed("foo", PermWrite)
+			}
+		})
+	})
+	b.Run("Perms", func(b *testing.B) {
+		b.RunParallel(func(pb *testing.PB) {
+			var p Perms
+			p.All()
+			for pb.Next() {
+				p.TableActAllowed("foo", PermWrite)
+			}
+		})
+	})
 }
