@@ -4,7 +4,8 @@ Test
 	Test_already_authorized()
 		{
 		mock = Mock(AuthorizationHandler)
-		mock.When.authorized?().Return(true)
+		mock.When.runIfInstaller([anyArgs:]).Return(false)
+		mock.When.authorized?([anyArgs:]).Return(true)
 		cmd = "some stuff"
 		result = mock.Eval(AuthorizationHandler, cmd)
 		Assert(result is: cmd)
@@ -13,7 +14,7 @@ Test
 	Test_login() // no auth on command line
 		{
 		mock = Mock(AuthorizationHandler)
-		mock.When.authorized?().Return(false)
+		mock.When.authorized?([anyArgs:]).Return(false)
 		mock.When.cmdlineAuth([any:]).CallThrough()
 		result = mock.Eval(AuthorizationHandler, "some stuff")
 		Assert(result is: 'Login(origCmd:"some stuff")')
@@ -23,7 +24,7 @@ Test
 		{
 		ah = AuthorizationHandler
 			{
-			AuthorizationHandler_authorized?() { return false }
+			AuthorizationHandler_authorized?(@unused) { return false }
 
 			AuthorizationHandler_authorize(token/*unused*/) { return false }
 
@@ -41,7 +42,7 @@ Test
 		{
 		ah = AuthorizationHandler
 			{
-			AuthorizationHandler_authorized?() { return false }
+			AuthorizationHandler_authorized?(@unused) { return false }
 
 			AuthorizationHandler_authorize(token) { return token isnt "" }
 
@@ -59,26 +60,25 @@ Test
 		{
 		ah = AuthorizationHandler
 			{
-			AuthorizationHandler_authorized?() { return true }
-
-			AuthorizationHandler_alert(unused) { }
-			}
-		Assert(ah("t:token some stuff") is: "some stuff")
-		Assert(ah("t@file some stuff") is: "some stuff")
-
-		ah = AuthorizationHandler
-			{
-			AuthorizationHandler_authorized?() { return true }
+			AuthorizationHandler_authorized?(@unused) { return true }
 
 			AuthorizationHandler_alert(msg) { throw msg }
 			}
-		Assert({ ah("t:token some stuff") } throws: #unnecessary)
-		Assert({ ah("t@file some stuff") } throws: #unnecessary)
+		if NewAuth?()
+			{
+			Assert({ ah("t:token some stuff") } throws: #unnecessary)
+			Assert({ ah("t@file some stuff") } throws: #unnecessary)
+			}
+		else
+			{
+			Assert(ah("t:token some stuff") is: "some stuff")
+			Assert(ah("t@file some stuff") is: "some stuff")
+			}
 		}
 
-	Test_decodeToken()
+	Test_decode()
 		{
-		fn = AuthorizationHandler.AuthorizationHandler_decodeToken
+		fn = AuthorizationHandler.AuthorizationHandler_decode
 		token = #aToken
 		encodedToken = Base64.Encode(token)
 		Assert(fn(encodedToken) is: token)

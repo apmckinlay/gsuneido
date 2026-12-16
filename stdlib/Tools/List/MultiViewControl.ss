@@ -677,6 +677,7 @@ CommandParent
 		{
 		key = ShortestKey(.access.GetKeys())
 		.list.RemoveRowByKeyPair(.access.GetOriginal()[key], key)
+		.Send(#MultiView_AfterDeleting)
 		}
 
 	Access_SetRecord(x, source)
@@ -692,6 +693,11 @@ CommandParent
 	VirtualList_AfterChanged(saved)
 		{
 		.calculateTotal(saved, .list.VirtualListDirty?())
+		}
+
+	VirtualList_AfterDelete(@unused)
+		{
+		.Send(#MultiView_AfterDeleting)
 		}
 
 	VirtualList_SetWhere()
@@ -729,7 +735,7 @@ CommandParent
 	VirtualList_ExtraFilters()
 		{
 		selects = Object()
-		AccessSubtables.Layout(.access)
+		AccessSubtables.Layout(.access, .access.GetLinkedBrowseTabs())
 			{|control, linkedName, saveName|
 			selects.Add(Object(:linkedName, :saveName, :control))
 			}

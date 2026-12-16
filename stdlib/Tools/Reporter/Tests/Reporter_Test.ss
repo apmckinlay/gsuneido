@@ -84,7 +84,6 @@ Test
 		mock = Mock(Reporter)
 		mock.When.validFormula([anyArgs:]).CallThrough()
 		mock.When.validateFormulaName([anyArgs:]).CallThrough()
-		mock.When.validateFormulaCode([anyArgs:]).Return("")
 
 		prompt = #TestFormula
 		formula = Object(calc: prompt, formula: #notTesting, form_val:, type: "")
@@ -115,27 +114,168 @@ Test
 		Assert(results is: ``)
 		}
 
-	Test_validateFormulaCode()
+	Test_validateFormulaCodeEmpty()
 		{
-		testCl = Reporter
+		// An empty client batch succeeds without requiring report/select-field state.
+		Assert(Reporter.Reporter_validateFormulaCode(#()) is: "")
+		// An empty server batch has no error and no definitions to unload.
+		Assert(Reporter.ValidateFormulaCode(SelectFields().Serialize(), #())
+			is: #(msg: "", unload: ()))
+		}
+
+	Test_ValidateFormulaCodeServerBatch()
+		{
+		mock = .mockFormulaValidation()
+		_newFn = [formulaCode: "function () { return 7 }", ddName: #Field_calc0]
+		_extraCheck = ""
+		sf = SelectFields()
+		sf.AddField(#calc0, "Test Formula")
+		sf.AddField(#calc1, "Second Formula")
+		formula = .validationFormula()
+		formulas = [Object(:formula, prompt: "Test Formula"),
+			Object(:formula, prompt: "Second Formula")]
+		response = mock.Eval(Reporter.ValidateFormulaCode, sf.Serialize(), formulas)
+		// Valid formulas return no error and deduplicate the stubbed DD unload name.
+		Assert(response is: #(msg: "", unload: (Field_calc0)))
+		// Construct the first formula using its resolved field and selected type.
+		mock.Verify.constructFormula([any:], "Test Formula",
+			"Number, no decimals", "2 + 5", #calc0)
+		// The same batch also constructs the second formula with its own field.
+		mock.Verify.constructFormula([any:], "Second Formula",
+			"Number, no decimals", "2 + 5", #calc1)
+		// Successful validation preserves generated DDs.
+		mock.Verify.Never().DeleteDD([anyArgs:])
+		}
+
+	Test_ValidateFormulaCodeServerFieldName()
+		{
+		sf = SelectFields()
+		sf.AddField(#standard_field, "Test Formula")
+		response = Reporter.ValidateFormulaCode(sf.Serialize(),
+			#((formula: (), prompt: "Test Formula")))
+		// Reject standard field names before construction, with nothing to unload.
+		Assert(response
+			is: #(unload: (),
+				msg: "Formula field name Test Formula is in use. Please rename the " $
+					"formula."))
+		}
+
+	Test_ValidateFormulaCodeServerValidation()
+		{
+		mock = .mockFormulaValidation()
+		_extraCheck = ""
+		sf = SelectFields()
+		sf.AddField(#calc0, "Test Formula")
+		formula = .validationFormula()
+		mock.When.DeleteDD([anyArgs:]).Do({ })
+		for code in #(false, "")
 			{
-			Reporter_rpt: class
-				{
-				GetSelectFields()
-					{
-					return class
-						{
-						PromptToField(prompt/*unused*/)
-							{
-							return #not_a_summary_func_field
-							}
-						}
-					}
-				}
+			_newFn = [formulaCode: code, ddName: #Field_calc0]
+			response = mock.Eval(Reporter.Reporter_checkFormulaCode, sf,
+				formula, "Test Formula")
+			// Failed translation or missing code reports an error and unloads the DD.
+			Assert(response
+				is: #(unload: (Field_calc0),
+					msg: "Invalid or missing operators in formula Test Formula."))
 			}
-		res = testCl.Reporter_validateFormulaCode(#formula_text, "A Fake Prompt")
-		Assert(res
-			is: "Formula field name A Fake Prompt is in use. Please rename the formula.")
+		_newFn = [formulaCode: [err: "translation error"], ddName: #Field_calc0]
+		response = mock.Eval(Reporter.Reporter_checkFormulaCode, sf,
+			formula, "Test Formula")
+		// Preserve the translator's error and include the failed DD for unloading.
+		Assert(response is: #(msg: "translation error", unload: (Field_calc0)))
+		_newFn = [formulaCode: "function () { return 7 }", ddName: #Field_calc0]
+		_extraCheck = "extra check error"
+		response = mock.Eval(Reporter.Reporter_checkFormulaCode, sf,
+			formula, "Test Formula")
+		// Extra-check failures also return their message and the DD unload name.
+		Assert(response is: #(msg: "extra check error", unload: (Field_calc0)))
+		// Each of the four invalid cases deletes its generated DD.
+		mock.Verify.Times(4).DeleteDD(#Field_calc0)
+		_newFn = [formulaCode: "", ddName: #Field_calc0]
+		_extraCheck = ""
+		formula.form_val = true
+		response = mock.Eval(Reporter.Reporter_checkFormulaCode, sf,
+			formula, "Test Formula")
+		// Menu-option values allow empty code but still require client DD unloading.
+		Assert(response is: #(msg: "", unload: (Field_calc0)))
+		// The valid menu-option case does not cause an additional DD deletion.
+		mock.Verify.Times(4).DeleteDD(#Field_calc0)
+		}
+
+	// Stops at the first error and returns unload names only for checked formulas.
+	Test_ValidateFormulaCodeBatch()
+		{
+		mock = Mock(Reporter)
+		mock.When.
+			checkFormulaCode([anyArgs:]).
+			Return(
+				[msg: "", unload: #(Field_calc0)],
+				[msg: "first error", unload: #(Field_calc1)],
+				[msg: "second error", unload: #(Field_calc2)],
+				[msg: "", unload: #(Field_calc3)])
+		formulas = Object()
+		for i in ..4
+			formulas.Add(Object(formula: i, prompt: "Formula " $ i))
+		response = mock.Eval(Reporter.ValidateFormulaCode,
+			SelectFields().Serialize(), formulas)
+		// Return the first error and unload names through the failing formula.
+		Assert(response
+			is: #(msg: "first error",
+				unload: (Field_calc0, Field_calc1)))
+		// Later formulas are not checked after the second formula fails.
+		mock.Verify.Times(2).checkFormulaCode([anyArgs:])
+		}
+
+	// Collects applicable rows into one batch and propagates validation errors.
+	Test_collectFormulaValidationBatch()
+		{
+		mock = Mock(Reporter)
+		mock.Reporter_rpt = Mock()
+		mock.Reporter_rpt.When.GetSelectFields().Return(SelectFields())
+		mock.Data = Mock()
+		first = .validationFormula()
+		second = .validationFormula().Copy()
+		second.calc = " Second Formula "
+		menu = .validationFormula().Copy()
+		menu.calc = "Menu Formula"
+		menu.formula = ""
+		menu.form_val = true
+		mock.Data.When.
+			Get().
+			Return([formulas: [first, second, menu,
+						[calc: "", formula: '2', form_val: false],
+						[calc: #Unused, formula: "", form_val: false]]])
+		mock.When.validFormula([anyArgs:]).Return("")
+		mock.When.validateFormulaCode([anyArgs:]).Return("")
+		mock.When.validateFormulaValues([anyArgs:]).Return("")
+		// Successful local and batch checks report no validation error.
+		Assert(mock.Eval(Reporter.Reporter_validate_formula_menu_options) is: "")
+		batch = [Object(formula: first, prompt: "Test Formula"),
+			Object(formula: second, prompt: "Second Formula"),
+			Object(formula: menu, prompt: "Menu Formula")]
+		// One batch includes active rows with trimmed prompts, excluding unused rows.
+		mock.Verify.validateFormulaCode(batch)
+		mock.When.validateFormulaCode([anyArgs:]).Return("batch error")
+		// A server validation error is returned unchanged to the caller.
+		Assert(mock.Eval(Reporter.Reporter_validate_formula_menu_options)
+			is: "batch error")
+		// Value checks ran only on success, not after the batch error.
+		mock.Verify.validateFormulaValues([anyArgs:])
+		}
+
+	validationFormula()
+		{
+		return [calc: "Test Formula", type: "Number, no decimals",
+			formula: "2 + 5", form_val: false]
+		}
+
+	mockFormulaValidation()
+		{
+		mock = Mock(Reporter)
+		mock.When.checkFormulaCode([anyArgs:]).CallThrough()
+		mock.When.constructFormula([anyArgs:]).Return({ _newFn })
+		mock.When.extraFormulaCheck([anyArgs:]).Return({ _extraCheck })
+		return mock
 		}
 
 	Test_buildHistoryString()

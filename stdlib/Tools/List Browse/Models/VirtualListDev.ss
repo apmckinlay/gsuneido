@@ -23,6 +23,6 @@ class
 	keyQuery(query, keys, rec)
 		{
 		where = keys.Map({ it $ " = " $ Display(rec[it]) }).Join(" and ")
-		return QueryHelper.StripSort(query) $ Opt(" where ", where)
+		return Query.StripSort(query) $ Opt(" where ", where)
 		}
 	}

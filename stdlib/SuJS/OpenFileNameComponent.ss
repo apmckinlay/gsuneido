@@ -366,6 +366,13 @@ window.downloadFile = function(filename, content) {
 						{|unused|
 						uploadFn(file, msgEl, file.name)
 						})
+				}).
+			Catch(
+				{|unused|
+				.updateMsg(msgEl,
+					"Unable to read this file. " $
+						"Check that it is still available and that you have permission " $
+						"to " $ "open it, then select or drag it again.", color: #red)
 				})
 		}
 

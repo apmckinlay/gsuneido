@@ -832,8 +832,8 @@ class
 
 	buildParam(field, promptInfo, checkOnly = false)
 		{
-		return Reporter_datadict.BuildParam(field, .param_field_suffix, :promptInfo,
-			:checkOnly)
+		return ConfiglibHttp.Run(#ReporterBuildParam, field, .param_field_suffix,
+			:promptInfo, :checkOnly)
 		}
 
 	addFormulaParams(params)

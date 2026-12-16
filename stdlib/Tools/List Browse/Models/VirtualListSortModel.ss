@@ -103,7 +103,7 @@ class
 		{
 		sups = QueryGetSuppressions(query)
 		sortField = query.AfterLast(" sort ").Replace("\<reverse\>", "").Trim()
-		query = QueryStripSort(query)
+		query = Query.StripSort(query)
 		j = .sf.Joins(sortField).Trim()
 		if .join? is true and j isnt "" and query.Has?(j)
 			query = query.BeforeLast("leftjoin by")

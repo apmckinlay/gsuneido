@@ -40,6 +40,9 @@ The `approve` value is to allow the user to approve changes. (see below)
 `SetModel(model)`
 : Changes the model being used by the agent.
 
+`SetEffort(level)`
+: Set the reasoning effort to one of: default, none, minimal, low, medium, high, xhigh, max
+
 `ClearHistory()`
 : Clears the conversation history, starting a fresh session.
 

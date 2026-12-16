@@ -1561,8 +1561,13 @@ CommandParent
 	subTableSelectHelper: class
 		{
 		Name: false
-		New(.columns, .query, .linkField, .Name, .saveName)
+		New(.columns, .query, .linkField, .Name, .saveName, .parent)
 			{
+			}
+
+		Parent()
+			{
+			return .parent
 			}
 
 		GetColumnsSaveName()
@@ -1576,6 +1581,11 @@ CommandParent
 			}
 
 		GetQuery()
+			{
+			return .query
+			}
+
+		GetBaseQuery()
 			{
 			return .query
 			}
@@ -1600,7 +1610,8 @@ CommandParent
 				subTableSelect.subQuery,
 				subTableSelect.linkField,
 				subTableSelect.nameField,
-				subTableSelect.saveSelectName)
+				subTableSelect.saveSelectName,
+				.Parent)
 			return Object(0: Object(browse: helper, name: #General))
 			}
 

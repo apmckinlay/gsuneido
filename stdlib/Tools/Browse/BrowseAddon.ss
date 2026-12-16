@@ -57,9 +57,9 @@ Addon
 		{
 		sort = .GetSort()
 		if sort is "" or
-			not QueryColumns(QueryStripSort(query)).Has?(sort.RemovePrefix("reverse "))
+			not QueryColumns(Query.StripSort(query)).Has?(sort.RemovePrefix("reverse "))
 			return query
-		return QueryStripSort(query) $ " sort " $ sort
+		return Query.StripSort(query) $ " sort " $ sort
 		}
 
 	Go_To_QueryView(list, query, linkField, value, keys)

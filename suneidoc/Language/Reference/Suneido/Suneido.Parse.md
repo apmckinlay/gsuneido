@@ -3,10 +3,12 @@
 #### Suneido.Parse
 
 ``` suneido
-(string) => ast
+(string, name = "") => ast
 ```
 
-Suneido.Parse parses a string containing a function and returns an abstract syntax tree (AST). It uses the parser from Suneido's compiler. The returned AST is a "view" of the internal AST. To parse a query, see Query.Parse
+Suneido.Parse parses a string containing a function and returns an abstract syntax tree (AST). It uses the parser from Suneido's compiler. The returned AST is a "view" of the internal AST. To compile source code use [Suneido.Compile](<Suneido.Compile.md>) To parse a query, see [Query.Parse](<../../../Database/Reference/Query/Query.Parse.md>)
+
+To compile library records referencing `_Name` the name argument must be supplied. (after BuiltDate 2026-08-21)
 
 An ast will display as a string in an internal format.
 

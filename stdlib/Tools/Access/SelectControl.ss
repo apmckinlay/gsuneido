@@ -55,16 +55,16 @@ Controller
 		if .access.Method?(#UseSubTableFilters?) and .access.UseSubTableFilters?() is true
 			{
 			.linkedBrowses = .access.GetLinkedBrowseTabs()
-			.layoutSubtables(layout)
+			.layoutSubtables(layout, .linkedBrowses)
 			}
 
 		buttons = okbutton is true ? .buttons(#Select) : .buttons(@.AccessButtons)
 		return layout.Add(buttons)
 		}
 
-	layoutSubtables(layout)
+	layoutSubtables(layout, linkedBrowses)
 		{
-		AccessSubtables.Layout(.access)
+		AccessSubtables.Layout(.access, linkedBrowses)
 			{|control, unused, unused|
 			layout.Add(control)
 			}

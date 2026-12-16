@@ -12,7 +12,7 @@ class
 				: source.query
 		if query.BeforeFirst('.').GlobalName?() and not Uninit?(query.BeforeFirst('.'))
 			query = Global(query)()
-		return QueryStripSort(query)
+		return Query.StripSort(query)
 		}
 
 	GetKeys(query)
@@ -59,6 +59,9 @@ class
 				throw "Reporter: Unable to generate report. " $
 					"Please check formulas. Formulas must be defined " $
 					"prior to other formulas that use them."
+			else if err.Has?("summarize: by and on columns conflict:")
+				throw "Reporter: Unable to generate report. A field cannot be used " $
+					"both to summarize by and in a summary function."
 			else
 				throw "Reporter: Error in report: " $ err
 			}

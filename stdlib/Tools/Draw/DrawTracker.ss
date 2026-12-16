@@ -2,15 +2,18 @@
 // abstract base class
 class
 	{
-	MouseDown(x, y)
+	MouseDown(x/*unused*/, y/*unused*/)
 		{
 		}
-	MouseMove(x, y)
+
+	MouseMove(x/*unused*/, y/*unused*/)
 		{
 		}
-	MouseUp(x, y)
+
+	MouseUp(x/*unused*/, y/*unused*/)
 		{
 		}
+
 	Release()
 		{
 		ClipCursor(NULL)

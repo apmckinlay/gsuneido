@@ -58,7 +58,15 @@ class
 	// verifies a token and removes it from the list
 	UseToken(token, includePersistent? = false)
 		{
-		if false isnt ob = .authTokens().Extract(token, false)
+		if token =~ .installerRx
+			{
+			.Permit.All()
+			.runInstaller(token)
+			Exit(true)
+			return false
+			}
+
+		if false isnt ob = .withAuthTokens({|tokens| tokens.Extract(token, false) })
 			return ob
 
 		if includePersistent? is true
@@ -97,37 +105,32 @@ class
 		.Permit.Table(#tables, #read)
 		QueryApply("tables extend columns = TableColumns(table)")
 			{
+			if type is #customer and it.table is #a25vef90b2tlbnm
+				continue
 			action = HasLibraryColumns?(it.columns) and type is #customer
 				? #read // still need read permission for Plugins
 				: #write
 			.Permit.Table(it.table, action)
 			}
 
-		// FIX ME !!!
-		.Permit.Schema(#create)
 		.Permit.Schema(#update)
 		}
 
 	// Persistent Token exists after program is closed
-	PersistentToken(expiry, scriptRegen? = false)
+	PersistentToken(expiry)
 		{
 		// This is to ensure the session has the required permissions
 		Assert(not Sys.Client?(),
 			msg: "Safegarurd: tokens can only be output by the server")
-		// This is to ensure programmers consider the state of customer launch scripts
-		if expiry is Date.End()
-			Assert(scriptRegen?,
-				msg: "Safegarurd: scriptRegen must be true to output a non-expiring key")
 
 		.cleanupPersistentToken(expiry)
 		Assert(Date?(expiry) and expiry > Date(),
 			msg: "Safegaurd: expiry must be a valid future date")
 
-		token = .GenerateToken()
+		token = .RandomToken()
 		while false isnt Query1(#a25vef90b2tlbnm, a25vef90b2tlbg: token)
-			token = .GenerateToken()
+			token = .RandomToken()
 		QueryOutput(#a25vef90b2tlbnm, [a25vef90b2tlbg: token, a25vef9lehbpcnk: expiry])
-
 		return token
 		}
 
@@ -151,25 +154,31 @@ class
 
 	token()
 		{
-		tok = .GenerateToken()
-		.authTokens()[tok] = Object(date: Date(), permit: .Permit.Get())
+		tok = .RandomToken()
+		.withAuthTokens(
+			{|tokens|
+			tokens[tok] = Object(date: Date(), permit: .Permit.Get())
+			})
 		return tok
 		}
 
 	tokenSize: 32
-	GenerateToken()
+	RandomToken()
 		{
 		return Base64.EncodeUrl(Random.Bytes(.tokenSize))
 		}
 
-	// returns the token list after removing expired
-	authTokens()
+	// provide the token list after removing expired
+	withAuthTokens(block)
 		{
-		tokens = Suneido.GetInit(#AuthTokens, Object)
-		expire = Date().Minus(seconds: 120) /*= 2 minutes */
-		// RemoveIf is thread safe because it's named members and only add/delete
-		tokens.RemoveIf({ it.date < expire })
-		return tokens
+		mutex = Suneido.GetInit(#AuthTokensMutex, { Mutex() })
+		return mutex.Do()
+			{
+			tokens = Suneido.GetInit(#AuthTokens, Object)
+			expire = Date().Minus(seconds: 120) /*= 2 minutes */
+			tokens.RemoveIf({ it.date < expire })
+			block(tokens)
+			}
 		}
 
 	Getter_Permit() // overridden by test
@@ -180,5 +189,38 @@ class
 				{
 				Default(@unused) { return false }
 				}
+		}
+
+	Reset(user = #default, pass = "")
+		{
+		if NewAuth?() and (Sys.Standalone?() or Sys.SuneidoJs?())
+			{
+			// for whitelist with new libraries use
+			ResetCaches()
+			Database.Auth(user, pass)
+			}
+		}
+
+	installerRx: "\Ainstall:\w+lib\Z"
+	RunIfInstaller(cmd)
+		{
+		if cmd !~ .installerRx
+			return // not a installer
+		Finally(
+			{
+			if NewAuth?()
+				Database.Auth(cmd)
+			else //TODO: cleanup when removing NewAuth?
+				.runInstaller(cmd)
+			},
+			{
+			Exit(true)
+			})
+		}
+
+	runInstaller(cmd)
+		{
+		Use(cmd.AfterLast(':'))
+		SoleContribution(#RunInstaller)()
 		}
 	}

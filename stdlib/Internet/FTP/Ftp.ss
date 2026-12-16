@@ -1,17 +1,17 @@
 // Copyright (C) 2010 Suneido Software Corp. All rights reserved worldwide.
 class
 	{
-	New(ftpServer, user = '', pass = '', acct = "", timeout = 60, verbose = false,
-		big = false, type = 'ftp', options = #(), exeSubFolder = '')
+	New(ftpServer, user = "", pass = "", acct = "", timeout = 60, verbose = false,
+		big = false, type = #ftp, options = #(), exeSubFolder = "")
 		{
-		Assert(type.Has?('ftp')) // could be ftp, sftp, ftps
+		Assert(type.Has?(#ftp)) // could be ftp, sftp, ftps
 		.ftp = big isnt false
 			? new Curl(type, ftpServer, user, pass, timeoutConnect: timeout,
 				:options, :exeSubFolder)
 			: new FtpClient(ftpServer, user, pass, acct, timeout, verbose)
 		}
 
-	Get(remName, locName = '', retries = 0)
+	Get(remName, locName = "", retries = 0)
 		{
 		return .ftp.Get(:remName, :locName, :retries)
 		}
@@ -33,12 +33,12 @@ class
 		return .ftp.DirMultiple(directories)
 		}
 
-	Put(locName, remName = '', retries = 0)
+	Put(locName, remName = "", retries = 0)
 		{
 		return .ftp.Put(:locName, :remName, :retries)
 		}
 
-	Del(fileName, path = '', notFromRoot = false)
+	Del(fileName, path = "", notFromRoot = false)
 		{
 		return .ftp.Del(fileName, :path, :notFromRoot)
 		}
@@ -47,14 +47,20 @@ class
 		{
 		return .ftp.Ren(:oldName, :newName)
 		}
+
 	RenSFTP(oldName, newName)
 		{
 		return .ftp.RenSFTP(:oldName, :newName)
 		}
 
-	Dir(path = "*.*", files = false, details = false, caseSense = false,
-		regExp = '', listOnly = true)
+	Dir(path = "*.*", files = false, details = false, caseSense = false, regExp = "",
+		listOnly = true)
 		{
 		return .ftp.Dir(:path, :files, :details, :caseSense, :regExp, :listOnly)
+		}
+
+	GetDirCommand(path = "*.*", details = false, listOnly = true)
+		{
+		return .ftp.GetDirCommand(:path, :details, :listOnly)
 		}
 	}

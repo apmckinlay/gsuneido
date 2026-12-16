@@ -31,11 +31,16 @@ ReportBase
 		.input = InputFormat(@args)
 		.toclose = Object()
 
-		rptName = args.GetDefault(#title, "")
-		if rptName is ""
-			rptName = args.GetDefault(#name, "")
-		BookLog(rptName $ ':' $ .Params.ReportDestination,
-			params: .buildBookLogParams(.Params))
+		.bookLog(#Opened, .buildBookLogParams(.Params))
+		}
+
+	bookLog(state, params = "")
+		{
+		if false is key = .args.Extract(#bookLogKey, false)
+			return
+		BookLog("Report " $ state $ ": " $ key, :params)
+		if state is #Opened
+			.args.bookLogKey = key
 		}
 
 	buildBookLogParams(rptParams)
@@ -599,7 +604,7 @@ ReportBase
 			ob.Close()
 		.t.Complete()
 		Suneido.Delete(#ReportQueryCache)
-		BookLog("Report Closed")
+		.bookLog(#Closed)
 		return status
 		}
 	}

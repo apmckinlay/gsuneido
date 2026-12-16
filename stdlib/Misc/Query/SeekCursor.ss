@@ -6,13 +6,14 @@ class
 		.q = Cursor(query)
 		.query = query
 		}
+
 	qbefore: false
-	qafter: false
-	field: false
+	qafter:  false
+	field:   false
 	Next(tran)
 		{
 		if .q is false and false is .q = .qafter
-			return .logError('Next')
+			return .logError(#Next)
 		x = .q.Next(tran)
 		if x is false and .q is .qbefore
 			{
@@ -21,10 +22,11 @@ class
 			}
 		return x
 		}
+
 	Prev(tran)
 		{
 		if .q is false and false is .q = .qbefore
-			return .logError('Prev')
+			return .logError(#Prev)
 		x = .q.Prev(tran)
 		if x is false and .q is .qafter
 			{
@@ -33,13 +35,16 @@ class
 			}
 		return x
 		}
+
 	logError(method)
 		{
-		position = method is "Next" ? "qafter" : "qbefore"
-		SuneidoLog("ERROR: SeekCursor." $ method $ " expected " $ position $
-			" to contain next Cursor but was false", calls:)
+		position = method is #Next ? #qafter : #qbefore
+		SuneidoLog(
+			"ERROR: SeekCursor." $ method $ " expected " $ position $
+				" to contain next Cursor but was false", calls:)
 		return false
 		}
+
 	Rewind()
 		{
 		if .qafter is false
@@ -54,13 +59,14 @@ class
 			.field = false
 			}
 		}
+
 	Seek(field, prefix)
 		{
-		query = QueryStripSort(.query) $ ' sort ' $ field
+		query = Query.StripSort(.query) $ " sort " $ field
 		qafter = Cursor(QueryAddWhere(query,
-			' where ' $ field $ ' >= ' $ Display(prefix)))
+			" where " $ field $ " >= " $ Display(prefix)))
 		qbefore = Cursor(QueryAddWhere(query,
-			' where ' $ field $ ' < ' $ Display(prefix)))
+			" where " $ field $ " < " $ Display(prefix)))
 		// only set these if above succeeds
 		.Close()
 		.query = query
@@ -69,33 +75,39 @@ class
 		.q = false
 		.field = field
 		}
+
 	Order()
 		{
 		return .field // apm - but .field is not necessarily the order ???
 		// it's even possible that qbefore and qafter could have different orders
 		}
+
 	Columns()
 		{
 		return false is .q ? .qafter.Columns() : .q.Columns()
 		}
+
 	Keys()
 		{
 		return false is .q ? .qafter.Keys() : .q.Keys()
 		}
+
 	Output(t, x)
 		{
 		(false is .q ? .qafter : .q).Output(t, x)
 		}
+
 	Strategy()
 		{
 		return .q is false ? .qafter.Strategy() : .q.Strategy()
 		}
+
 	Close()
 		{
 		if .qafter is false and .q isnt false
 			.q.Close()
 		else
-			for cursor in Object(.qbefore, .qafter)
+			for cursor in [.qbefore, .qafter]
 				if cursor isnt false
 					cursor.Close()
 		.q = .qafter = .qbefore = .field = false

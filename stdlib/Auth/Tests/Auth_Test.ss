@@ -37,6 +37,37 @@ Test
 		Assert(auth(token) is: false)
 		}
 
+	Test_concurrent_token_issue_and_use()
+		{
+		auth = .auth
+		wg = WaitGroup()
+		failures = Object()
+		done = 0
+		worker = {
+			try
+				{
+				tokens = Object()
+				for ..8
+					tokens.Add(auth.Auth_token())
+				for token in tokens
+					{
+					Assert(auth.UseToken(token) isnt: false,
+						msg: "fresh token was rejected")
+					Assert(auth.UseToken(token) is: false,
+						msg: "token was accepted twice")
+					}
+				++done
+				}
+			catch (e)
+				failures.Add(e)
+			}
+		for ..4
+			wg.Thread(worker)
+		wg.Wait()
+		Assert(done is: 4)
+		Assert(failures is: #())
+		}
+
 	Test_unknown_token()
 		{
 		auth = .auth

@@ -72,37 +72,37 @@ class
 
 	QueryMax(query, field, default = false)
 		{
-		x = .Query1(QueryStripSort(query) $ " summarize max " $ field)
+		x = .Query1(Query.StripSort(query) $ " summarize max " $ field)
 		return x is false ? default : x["max_" $ field]
 		}
 
 	QueryMin(query, field, default = false)
 		{
-		x = .Query1(QueryStripSort(query) $ " summarize min " $ field)
+		x = .Query1(Query.StripSort(query) $ " summarize min " $ field)
 		return x is false ? default : x["min_" $ field]
 		}
 
 	QueryCount(query)
 		{
-		x = .Query1(QueryStripSort(query) $ "\nsummarize count")
+		x = .Query1(Query.StripSort(query) $ "\nsummarize count")
 		return x is false ? 0 : x.count
 		}
 
 	QueryTotal(query, field)
 		{
-		x = .Query1(QueryStripSort(query) $ "\nsummarize total " $ field)
+		x = .Query1(Query.StripSort(query) $ "\nsummarize total " $ field)
 		return x is false ? 0 : x["total_" $ field]
 		}
 
 	QueryAverage(query, field)
 		{
-		x = .Query1(QueryStripSort(query) $ "\nsummarize average " $ field)
+		x = .Query1(Query.StripSort(query) $ "\nsummarize average " $ field)
 		return x is false ? false : x["average_" $ field]
 		}
 
 	QueryList(query, field)
 		{
-		x = .Query1(QueryStripSort(query) $ "\nsummarize list " $ field)
+		x = .Query1(Query.StripSort(query) $ "\nsummarize list " $ field)
 		return x is false ? [] : x["list_" $ field]
 		}
 
@@ -128,7 +128,7 @@ class
 			if reverse = sort.Prefix?("reverse ")
 				sort = sort.RemovePrefix("reverse ")
 			sort = sort.Split(',')
-			args.query = QueryStripSort(args.query)
+			args.query = Query.StripSort(args.query)
 			}
 		list = Object()
 		args.block = {|q|
@@ -148,7 +148,7 @@ class
 
 	QueryRange(query, field)
 		{
-		query = QueryStripSort(query) $ " summarize min " $ field $ ", max " $ field
+		query = Query.StripSort(query) $ " summarize min " $ field $ ", max " $ field
 		x = .Query1(query)
 		return x is false ? false : Object(min: x["min_" $ field], max: x["max_" $ field])
 		}
@@ -161,7 +161,7 @@ class
 	QueryAny1(@args) // query [, fields...]
 		{
 		query = args[0]
-		if QueryStripSort(query) isnt query
+		if Query.StripSort(query) isnt query
 			ProgrammerError("QueryAny1 does not take a query with a sort")
 
 		fields = args.Delete(0)

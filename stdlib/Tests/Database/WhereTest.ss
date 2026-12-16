@@ -8,10 +8,10 @@ Test
 			Assert(QueryStrategy(query)
 				has: expected)
 			}
-		test('tables where false or false', "nothing")
-		test('tables extend x = 5 where x = 6', "nothing")
-		test('tables where table = 5 and false', "nothing")
-		test('tables where true and true', "where true")
-		test('tables where table = 5 or true', "where true")
+		test("tables where false or false", #nothing)
+		test("tables extend x = 5 where x = 6", #nothing)
+		test("tables where table = 5 and false", #nothing)
+		test("tables where true and true", "where true")
+		test("tables where table = 5 or true", "where true")
 		}
 	}

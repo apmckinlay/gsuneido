@@ -1,59 +1,47 @@
 // Copyright (C) 2004 Suneido Software Corp. All rights reserved worldwide.
 class
 	{
-	New(.prefix, .n = 100, .lib = #configlib, .checkOnly = false)
+	lib: #configlib
+	n:   100
+
+	NeedFunc(prefix, text)
 		{
 		EnsureConfigLib(.lib)
 		Customizable.UseLib(.lib)
-		}
-
-	NeedFunc(text)
-		{
-		if .checkOnly
-			return .getFunc(text)
 		RetryTransaction()
 			{|t|
-			return .needFunc(text, t)
+			return .needFunc(prefix, text, t)
 			}
 		}
 
-	getFunc(text)
+	needFunc(prefix, text, t)
 		{
-		Transaction(read:)
-			{|t|
-			r = .getRange(t)
-			return .find(text, r, t)
-			}
-		}
-
-	needFunc(text, t)
-		{
-		r = .getRange(t)
-		if false is name = .find(text, r, t)
-			name = .create(text, r, t)
+		r = .getRange(prefix, t)
+		if false is name = .find(prefix, text, r, t)
+			name = .create(prefix, text, r, t)
 		return name
 		}
 
-	getRange(t)
+	getRange(prefix, t)
 		{
-		r = t.QueryRange(.query(), #num)
+		r = t.QueryRange(.query(prefix), #num)
 		if r is false
 			r = Object(min: 0, max: 0)
 		return r
 		}
 
 	topOfStack: 30
-	find(text, r, t)
+	find(prefix, text, r, t)
 		{
 		names = Object()
 		// find the Top of the stack
-		t.QueryApply(.query() $ " sort reverse num", readonly:)
+		t.QueryApply(.query(prefix) $ " sort reverse num", readonly:)
 			{
 			names.Add(it.name)
 			if names.Size() >= .topOfStack
 				break
 			}
-		t.QueryApply(.query() $ " and Adler32(text) is " $ Adler32(text))
+		t.QueryApply(.query(prefix) $ " and Adler32(text) is " $ Adler32(text))
 			{|x|
 			if x.text isnt text
 				continue
@@ -64,28 +52,26 @@ class
 			// don't push to the top if it is already there
 			if names.Has?(x.name)
 				return x.name
-			if not .checkOnly
-				{
-				name = .buildName(r.max, t)
-				x.name = name
-				x.num = t.QueryMax(.lib, #num, 0) + 1
-				x.Update()
-				return x.name
-				}
+
+			name = .buildName(prefix, r.max, t)
+			x.name = name
+			x.num = t.QueryMax(.lib, #num, 0) + 1
+			x.Update()
+			return x.name
 			}
 		return false
 		}
 
-	recycle(t)
+	recycle(prefix, t)
 		{
-		if t.QueryCount(.query()) < .n
+		if t.QueryCount(.query(prefix)) < .n
 			return
 
 		i = 0
-		t.QueryApply(.query() $ " sort reverse num")
+		t.QueryApply(.query(prefix) $ " sort reverse num")
 			{
 			// keep n number records
-			if not it.name.Prefix?(.prefix) or ++i < .n
+			if not it.name.Prefix?(prefix) or ++i < .n
 				continue
 
 			it.Delete()
@@ -93,37 +79,37 @@ class
 			}
 		}
 
-	create(text, r, t)
+	create(prefix, text, r, t)
 		{
-		.recycle(t)
-		name = .buildName(r.max, t)
+		.recycle(prefix, t)
+		name = .buildName(prefix, r.max, t)
 		t.QueryOutput(.lib,
 			[num: t.QueryMax(.lib, #num, 0) + 1, group: -1, parent: 0, :name,
 				:text])
 		return name
 		}
 
-	query()
+	query(prefix)
 		{
-		return .lib $ " where name > " $ Display(.prefix) $ " and name <= " $
-			Display(.prefix $ String(.max))
+		return .lib $ " where name > " $ Display(prefix) $ " and name <= " $
+			Display(prefix $ String(.max))
 		}
 
 	max:       999_999
 	nameWidth: 6
-	buildName(i, t)
+	buildName(prefix, i, t)
 		{
 		rec = t.Query1(.lib, num: i)
 		if rec is false
-			return .prefix $ 1.Pad(.nameWidth)
+			return prefix $ 1.Pad(.nameWidth)
 
-		number = Number(rec.name.AfterFirst(.prefix)) + 1
-		name = .prefix $ (number).Pad(.nameWidth)
+		number = Number(rec.name.AfterFirst(prefix)) + 1
+		name = prefix $ (number).Pad(.nameWidth)
 		while not QueryEmpty?(.lib, :name)
-			name = .prefix $ (++number).Pad(.nameWidth)
+			name = prefix $ (++number).Pad(.nameWidth)
 
-		if Number(name.AfterFirst(.prefix)) >= .max
-			name = .prefix $ "000001"
+		if Number(name.AfterFirst(prefix)) >= .max
+			name = prefix $ "000001"
 
 		return name
 		}

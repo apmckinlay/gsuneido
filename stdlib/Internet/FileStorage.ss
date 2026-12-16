@@ -19,9 +19,9 @@ class
 
 	s3?(file)
 		{
-		if file is '' or file.Prefix?(GetAppTempPath())
+		if file is "" or file.Prefix?(GetAppTempPath())
 			return false
-		if '' is bucket = AttachmentS3Bucket()
+		if "" is bucket = AttachmentS3Bucket()
 			return false
 		if Paths.ToStd(file) is s3File = FormatAttachmentPath(file)
 			return false
@@ -35,11 +35,21 @@ class
 
 		cache = .getCachedLocalFile
 		path = cache(s3Info.bucket, s3Info.file)
-		if FileExists?(path)
+		if .downloadValid?(path, file)
 			return path
 
 		cache.ResetCache()
-		return cache(s3Info.bucket, s3Info.file)
+		path = cache(s3Info.bucket, s3Info.file)
+		if .downloadValid?(path, file)
+			return path
+
+		cache.ResetCache()
+		throw "FileStorage: Downloaded file missing or empty: " $ file
+		}
+
+	downloadValid?(path, file)
+		{
+		return FileExists?(path) and (FileSize(path) isnt 0 or .FileSize(file) is 0)
 		}
 
 	getCachedLocalFile: Memoize
@@ -47,7 +57,7 @@ class
 		Func(bucket, file)
 			{
 			// temp files will be cleaned up by scheduled task
-			tmpPath = Paths.Combine(GetAppTempPath(), String(Timestamp()).Tr('#.'))
+			tmpPath = Paths.Combine(GetAppTempPath(), String(Timestamp()).Tr("#."))
 			EnsureDir(tmpPath)
 			tmp = Paths.Combine(tmpPath, Paths.Basename(file))
 			region = AmazonS3.GetBucketLocationCached(bucket)
@@ -65,13 +75,13 @@ class
 		toS3 = FormatAttachmentPath(to)
 		res = AmazonS3.CopyFile(s3Info.bucket, s3Info.file, s3Info.bucket, toS3)
 		if res is false
-			return throw 'AmazonS3.CopyFile failed'
+			return throw "AmazonS3.CopyFile failed"
 		return res
 		}
 
 	SaveFile(file, dest = false)
 		{
-		if '' is bucket = AttachmentS3Bucket()
+		if "" is bucket = AttachmentS3Bucket()
 			return dest is false
 				? OpenImageSelect.ResultFile(file, useSubFolder:)
 				: true is CopyFile(file, dest, false)

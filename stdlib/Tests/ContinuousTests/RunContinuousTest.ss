@@ -12,20 +12,22 @@ class
 		{
 		Test.EnsureLibrary(Test.TestLibName())
 		SuneidoLog.Ensure()
-		client = "gsuneido"
+		client = #gsuneido
 		if Sys.Linux?()
-			client = './' $ ExeName()
+			client = "./" $ ExeName()
+		if type.Prefix?(#gdev)
+			client = "gsuneido_dev.exe"
 		cmd = client $ " -c 127.0.0.1 -p " $ ServerPort() $ ' '
 
-		if type is 'TimeoutTester'
+		if type is #TimeoutTester
 			{
-			PutFile('AttemptingToAuthorize.txt', '')
-			timetester = SoleContribution('TimeoutTester')()
+			PutFile("AttemptingToAuthorize.txt", "")
+			timetester = SoleContribution(#TimeoutTester)()
 			Global(timetester).Setup()
 			cmd $= AuthorizationHandler.AddTokenToCmdLine(
 				timetester $ "(minutes: 6); Exit();")
 			}
-		else if type is 'SuJsWeb'
+		else if type is #SuJsWeb
 			{
 			SuJsWebTester.Setup()
 			cmd $= "SuJsWebTester();"
@@ -33,18 +35,19 @@ class
 		else
 			cmd $= " ContinuousTest_Base.Run(`" $ type $ "`);Exit();"
 
-		Thread({
-			Thread.Name('RunContinuousTest-thread')
+		Thread(
+			{
+			Thread.Name("RunContinuousTest-thread")
 			// small server needs enough time to start serving,
 			// and also avoid "FATAL: lost connection" error from client
 			Thread.Sleep(1000)
 
-			AmazonContinuousTestRunner.Log('Client/Server Command', cmd)
+			AmazonContinuousTestRunner.Log("Client/Server Command", cmd)
 			result = RunPipedOutput(cmd)
 			// retry if the server is not ready yet
 			if result.Has?("invalid response from server")
-				result = '(retry) ' $ RunPipedOutput(cmd)
-			AmazonContinuousTestRunner.Log('Client/Server Result', result)
+				result = "(retry) " $ RunPipedOutput(cmd)
+			AmazonContinuousTestRunner.Log("Client/Server Result", result)
 			if shutdown is false
 				shutdown = Shutdown
 			shutdown(alsoServer:)

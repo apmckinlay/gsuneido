@@ -287,13 +287,7 @@ class
 
 	DeleteField(field)
 		{
-		QueryApply1(.lib, name: "Field_" $ field)
-			{|x|
-			if false is newtext = .setInternal(x.text)
-				return
-			x.text = newtext
-			x.Update()
-			}
+		ConfiglibHttp.Run(#DeleteConfiglibField, field)
 		if not .NotCustomizableScreen?()
 			QueryDo('delete customizable_fields
 				where custfield_field is ' $ Display(field))
@@ -343,26 +337,10 @@ class
 			options.Merge(customOptFn.UpdateProperties(f.colnme, f.colpro, .lib))
 			}
 
-		recName = "Field_" $ f.colnme
-		text = Display(.build_custom_dd_text(f.fldbse, f.colpro, recName, options))
-		QueryDo("update " $ .lib $ " where name = " $ Display(recName) $ " set text = " $
-			text)
+		ConfiglibHttp.Run(#UpdateConfiglibField, f.colnme, f.fldbse, f.colpro,
+			options, .table)
 		.unloadField(f.colnme)
 		ServerEval("CustomizableOnServer.NotifyCustomScreenChanges", f.colnme)
-		}
-
-	build_custom_dd_text(base, prompt, recName, options)
-		{
-		if not Object?(options)
-			gridHeading = ""
-		else
-			gridHeading = options.GetDefault(#dd_gridheading, "")
-		gridHeadingText = gridHeading isnt ""
-			? "\tGridHeading: " $ Display(gridHeading) $ '\n'
-			: ""
-		return base $ '\n' $ "\t{\n" $ "\tPrompt: " $ Display(prompt) $ '\n' $
-			gridHeadingText $ .addSelectPromptIfDupPrompt(recName, prompt) $
-			.fieldControlAndFormat(options) $ "\t}"
 		}
 
 	ExtraCreateFieldChecking(name, type)
@@ -472,9 +450,9 @@ class
 			options = customOptFn(field, name, .lib, sourceTable: .table, :options)
 			}
 		base = options.GetDefault(#dd_base, "Field_" $ t.base)
-		OutputLibraryRecord(.lib,
-			[name: recName = "Field_" $ field,
-				text: .build_custom_dd_text(base, name, recName, options)])
+		ConfiglibHttp.Run(#AddConfiglibField, field, base, name, options,
+			.table)
+		.unloadField(field)
 		return field
 		}
 
@@ -504,46 +482,6 @@ class
 			if customOptFn.Method?(#AfterCreate)
 				customOptFn.AfterCreate(field, name, options, customizable: this)
 			}
-		}
-
-	addSelectPromptIfDupPrompt(recName, prompt)
-		{
-		result = ""
-		QueryApply(.lib $ ' where name isnt ' $ Display(recName) $ ' and
-			name =~ "^Field_custom_[0-9]+$"')
-			{
-			if Global(it.name).Prompt is prompt
-				{
-				result =
-					'\tSelectPrompt: "' $ prompt $ " ~ " $ GetTableName(.table) $ '"\n'
-				break
-				}
-			}
-		return result
-		}
-
-	fieldControlAndFormat(injectOpts = false)
-		{
-		if injectOpts is false
-			return ""
-		str = ""
-		ctrl = injectOpts.GetDefault(#control, #())
-		for m, v in ctrl
-			str $= "\tControl_" $ m $ ": " $ Display(v) $ '\n'
-		format = injectOpts.GetDefault(#format, #())
-		for m, v in format
-			str $= "\tFormat_" $ m $ ": " $ Display(v) $ '\n'
-
-		// extra options
-		c = GetContributions(#CustomizableFieldDialogProperties)
-		for item in c
-			for field in item.GetSetFields
-				{
-				v = injectOpts.GetDefault(field.label, "")
-				if v isnt ""
-					str $= '\t' $ field.label $ ": " $ Display(v) $ '\n'
-				}
-		return str
 		}
 
 	build_field_name(lib)
@@ -683,18 +621,8 @@ class
 			key (custtable_num)
 			index (custtable_FK) in ' $ .table $ '(' $ key $ ') cascade')
 
-		// Output the Rule/Field required to properly link the
-		// new custom table to the standard table.
-		// Rule is required for the foreign key
-		OutputLibraryRecord(.lib,
-			[
-				name: "Rule_" $ ctrlName,
-				text: "function (){ return ." $ key $ "_new }"])
-		// Field is required for the data validation error messages
-		OutputLibraryRecord(.lib,
-			[
-				name: "Field_" $ ctrlName,
-				text: "Field_" $ key $ "_new { Prompt: " $ Display(tab) $ " }"])
+		ConfiglibHttp.Run(#AddCustomTableField, ctrlName, key, tab)
+		.unloadField(ctrlName)
 
 		// Output a basic custom field for user notes onto the new custom table
 		Customizable(table_name).
@@ -1139,5 +1067,107 @@ class
 
 		tab = Query1(.savein, :tab, name: .name, user: "", customKey: "")
 		return tab isnt false ? tab.layout isnt "" and tab.hidden? isnt true : false
+		}
+
+	// Static methods called by ConfiglibHttp on server
+	DeleteConfiglibField(field)
+		{
+		QueryApply1(.lib, name: "Field_" $ field)
+			{|x|
+			if false is newtext = .setInternal(x.text)
+				return true
+			x.text = newtext
+			x.Update()
+			}
+		return true
+		}
+
+	UpdateConfiglibField(name, base, prompt, options, sourceTable)
+		{
+		recName = "Field_" $ name
+		text = Display(.build_custom_dd_text(base, prompt, recName, options, sourceTable))
+		QueryDo("update " $ .lib $ " where name = " $ Display(recName) $ " set text = " $
+			text)
+		return true
+		}
+
+	AddConfiglibField(field, base, prompt, options, sourceTable)
+		{
+		recName = "Field_" $ field
+		OutputLibraryRecord(.lib,
+			[name: recName,
+				text: .build_custom_dd_text(base, prompt, recName, options, sourceTable)])
+		return recName
+		}
+
+	build_custom_dd_text(base, prompt, recName, options, sourceTable)
+		{
+		if not Object?(options)
+			gridHeading = ""
+		else
+			gridHeading = options.GetDefault(#dd_gridheading, "")
+		gridHeadingText = gridHeading isnt ""
+			? "\tGridHeading: " $ Display(gridHeading) $ '\n'
+			: ""
+		return base $ '\n' $ "\t{\n" $ "\tPrompt: " $ Display(prompt) $ '\n' $
+			gridHeadingText $ .addSelectPromptIfDupPrompt(recName, prompt, sourceTable) $
+			.fieldControlAndFormat(options) $ "\t}"
+		}
+
+	addSelectPromptIfDupPrompt(recName, prompt, sourceTable)
+		{
+		result = ""
+		QueryApply(.lib $ ' where name isnt ' $ Display(recName) $ ' and
+			name =~ "^Field_custom_[0-9]+$"')
+			{
+			if Global(it.name).Prompt is prompt
+				{
+				result = '\tSelectPrompt: "' $ prompt $ " ~ " $
+					GetTableName(sourceTable) $ '"\n'
+				break
+				}
+			}
+		return result
+		}
+
+	fieldControlAndFormat(injectOpts = false)
+		{
+		if injectOpts is false
+			return ""
+		str = ""
+		ctrl = injectOpts.GetDefault(#control, #())
+		for m, v in ctrl
+			str $= "\tControl_" $ m $ ": " $ Display(v) $ '\n'
+		format = injectOpts.GetDefault(#format, #())
+		for m, v in format
+			str $= "\tFormat_" $ m $ ": " $ Display(v) $ '\n'
+
+		// extra options
+		c = GetContributions(#CustomizableFieldDialogProperties)
+		for item in c
+			for field in item.GetSetFields
+				{
+				v = injectOpts.GetDefault(field.label, "")
+				if v isnt ""
+					str $= '\t' $ field.label $ ": " $ Display(v) $ '\n'
+				}
+		return str
+		}
+
+	AddCustomTableField(ctrlName, key, tab)
+		{
+		// Output the Rule/Field required to properly link the
+		// new custom table to the standard table.
+		// Rule is required for the foreign key
+		OutputLibraryRecord(.lib,
+			[
+				name: "Rule_" $ ctrlName,
+				text: "function (){ return ." $ key $ "_new }"])
+		// Field is required for the data validation error messages
+		OutputLibraryRecord(.lib,
+			[
+				name: "Field_" $ ctrlName,
+				text: "Field_" $ key $ "_new { Prompt: " $ Display(tab) $ " }"])
+		return true
 		}
 	}

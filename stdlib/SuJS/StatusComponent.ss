@@ -1,14 +1,21 @@
 // Copyright (C) 2019 Axon Development Corporation All rights reserved worldwide.
 Component
 	{
-	Name: 'Status'
+	Name:     #Status
 	Xstretch: 1
 	New()
 		{
-		.CreateElement('div')
-		.El.SetStyle('min-height', '1.5em')
-		.El.SetStyle('line-height', '1.5em')
+		.CreateElement(#div)
 		.SetValid()
+		.recalc()
+		}
+
+	recalc()
+		{
+		metrics = SuRender().GetTextMetrics(.El, 'M')
+		.Ymin = metrics.height + 12/*=padding*/
+		.El.SetStyle("line-height", .Ymin $ "px")
+		.SetMinSize()
 		}
 
 	Set(text)
@@ -30,6 +37,6 @@ Component
 		{
 		if color is false
 			color = CLR.ButtonFace
-		.El.SetStyle('background-color', ToCssColor(color))
+		.El.SetStyle("background-color", ToCssColor(color))
 		}
 	}

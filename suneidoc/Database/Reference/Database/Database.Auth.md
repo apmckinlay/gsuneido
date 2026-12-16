@@ -3,16 +3,8 @@
 ### Database.Auth
 
 ``` suneido
-(data) => true or false
+(@args) => :boolean
 ```
-Returns true and authorizes the client-server database connection if data is:
--	a valid token (from 
-	[Database.Token](<Database.Token.md>) and not used yet)
--	user $ '\x00' $ Sha1(nonce $ Md5(user $ password)) where nonce is from 
-	[Database.Nonce](<Database.Nonce.md>) and user and 
-	[Md5](<../../../Language/Reference/Md5.md>) passhash exist in the users table
+Clients start up not authorized. Attempted access will throw "not authorized". You can [Use](<../../../Language/Reference/Use.md>) libraries and run code from them.
 
-
-Clients start up not authorized to access the database contents. Attempted access will throw "not authorized". Libraries can still be Use'd and code executed from them.
-
-A client can be authorized using Database.Auth. If using a token it will need to be obtained using [Database.Token](<Database.Token.md>) from a different, already authorized client (or the server). Otherwise a user can supply a user name and password to be verified against the users table.
+Calling `Database.Auth` which will call a user defined library `Auth` on the server. This `Auth` function can use Permit to set what is allowed. Arguments passed to `Database.Auth` are passed to `Auth`. For example, you might get a user name and password from the user and pass those so Auth can verify them against a password table.

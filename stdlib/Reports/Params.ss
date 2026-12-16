@@ -983,6 +983,7 @@ Controller
 			// don't reset params if from preview
 			if not report.Member?(#from_preview)
 				{
+				report.bookLogKey = .bookLogKey(report)
 				report.paramsdata = .Vert.Data.GetControlData()
 				.origparams = report.paramsdata.Copy()
 				report.paramsdata.lastRan = Timestamp()
@@ -992,6 +993,13 @@ Controller
 				report.Delete(#from_preview)
 		else if not report.Member?(#paramsdata)
 			report.paramsdata = []
+		}
+
+	bookLogKey(report)
+		{
+		if "" is rptName = report.GetDefault(#title, "")
+			rptName = report.GetDefault(#name, "")
+		return Opt(rptName, ' ') $ String(Timestamp()).Replace("[#|.]")
 		}
 
 	EmailAttachments(report)

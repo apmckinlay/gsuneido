@@ -31,24 +31,7 @@ CodeViewControl
 
 	tableText(table)
 		{
-		return Schema(table) $ .tableForeignKeys(table) $ .tableCode(table) $
-			.tableStats(table)
-		}
-
-	tableForeignKeys(table)
-		{
-		cascadeMode = 3
-		fkeys = ""
-		QueryApply("indexes where fktable is " $ Display(table))
-			{|x|
-			type = x.key is true ? #key : x.key is 'u' ? #unique : #index
-			fkeys $= '\t' $ x.table $ ' ' $ type $ '(' $ x.columns $ ") in " $ x.fktable $
-				(x.fkmode is cascadeMode ? " cascade" : "")
-			if x.columns isnt x.fkcolumns
-				fkeys $= '(' $ x.fkcolumns $ ')'
-			fkeys $= "\r\n"
-			}
-		return Opt("\r\nForeign Keys\r\n", fkeys)
+		return Schema(table) $ .tableCode(table) $ .tableStats(table)
 		}
 
 	tableCode(table)

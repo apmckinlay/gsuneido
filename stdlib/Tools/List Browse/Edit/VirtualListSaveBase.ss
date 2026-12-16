@@ -5,30 +5,29 @@ class
 	New(.grid = false, .model = false)
 		{
 		}
+
 	DoSave(t, data)
 		{
 		saveResult = true
-		keyExceptionResult = KeyException.TryCatch(
-			block:
-				{
-				DoWithTran(t, update:)
-					{|t|
-					saveResult = .saveList(data, t)
-					}
-				if t.Ended?() // when transaction rolled back
-					{
-					AlertDelayed('Unable to save')
-					return .selectErrorLine()
-					}
+		keyExceptionResult = KeyException.TryCatch(block:
+			{
+			DoWithTran(t, update:)
+				{|t|
+				saveResult = .saveList(data, t)
 				}
-			catch_block:
-				{|e|
-				if not t.Ended?()
-					t.Rollback()
-				KeyException(e)
+			if t.Ended?() // when transaction rolled back
+				{
+				AlertDelayed("Unable to save")
 				return .selectErrorLine()
 				}
-			)
+			},
+		catch_block:
+			{|e|
+			if not t.Ended?()
+				t.Rollback()
+			KeyException(e)
+			return .selectErrorLine()
+			})
 		.model.CleanupAttachments()
 		return keyExceptionResult and saveResult
 		}
@@ -49,7 +48,7 @@ class
 		if data.Size() is 0
 			return true
 
-		query = QueryStripSort(.model.GetSaveQuery())
+		query = Query.StripSort(.model.GetSaveQuery())
 		outputs = Object()
 		oldrecs = Object()
 
@@ -112,7 +111,7 @@ class
 		// if valid is currenttly true, then this is the first record conflict
 		if currentValid
 			.grid.SelectRecord(record)
-		.grid.HighlightRecords(Object(record), CLR.ErrorColor)
+		.grid.HighlightRecords([record], CLR.ErrorColor)
 		}
 
 	HandleDelete(cur)
@@ -129,16 +128,16 @@ class
 	setStatusBar(valid)
 		{
 		if not valid
-			.grid.Send('SetStatusBar', .conflictMsg)
+			.grid.Send(#SetStatusBar, .conflictMsg)
 		}
 
 	handleListUpdateDelete(data, outputs, oldrecs, t)
 		{
-		for (row in data.Members())
+		for row in data.Members()
 			{
 			record = data[row]
 			.save_rec = record
-			if (record.listrow_deleted is true)
+			if record.listrow_deleted is true
 				continue
 			// have to queue up outputs and do last so that
 			// they don't conflict with updates
@@ -151,7 +150,7 @@ class
 			else if oldrecs.Member?(row)
 				{
 				oldrecs[row].Update(record)
-				.grid.Controller.Send("VirtualList_AfterSave", data: record, :t)
+				.grid.Controller.Send(#VirtualList_AfterSave, data: record, :t)
 				}
 			}
 		}
@@ -163,31 +162,31 @@ class
 
 		tran.Query(query)
 			{|q|
-			for (record in outputs)
+			for record in outputs
 				{
 				.save_rec = record
 				q.Output(record)
-				.grid.Controller.Send("VirtualList_AfterSave", data: record, t: tran)
+				.grid.Controller.Send(#VirtualList_AfterSave, data: record, t: tran)
 				}
 			}
 		}
 
 	Check_valid_field(record, evalRule? = false)
 		{
-		.grid.Send('SetStatusBar', '')
+		.grid.Send(#SetStatusBar, "")
 		if record.vl_deleted is true
 			return true
 
 		if .model.EditModel.HasInvalidCols?(record)
 			{
-			.grid.Send('SetStatusBar', .model.EditModel.GetInvalidMsg(record))
+			.grid.Send(#SetStatusBar, .model.EditModel.GetInvalidMsg(record))
 			return false
 			}
 
 		if .model.EditModel.ValidField isnt false
 			{
 			msg = .validationMsg(evalRule?, record)
-			.grid.Send('SetStatusBar', msg)
+			.grid.Send(#SetStatusBar, msg)
 			return msg is ""
 			}
 		return true
@@ -197,12 +196,12 @@ class
 		{
 		try
 			msg = evalRule? is true
-				? record.Eval(Global('Rule_' $ .model.EditModel.ValidField))
+				? record.Eval(Global("Rule_" $ .model.EditModel.ValidField))
 				: record[.model.EditModel.ValidField]
 		catch (err)
 			{
 			msg = "There was a problem validating the record"
-			SuneidoLog("ERROR: (CAUGHT) " $ err, caughtMsg: 'user alerted: ' $ msg)
+			SuneidoLog("ERROR: (CAUGHT) " $ err, caughtMsg: "user alerted: " $ msg)
 			}
 		return msg
 		}
@@ -226,12 +225,12 @@ class
 		msg = "List: can't get record to update.\n" $
 			"Another user may have deleted the line.\n"
 		msg $= .OriginalRecordNotFound_ExtraMsg()
-		AlertDelayed(msg, title: 'Error', hwnd: .grid.Window.Hwnd, flags: MB.ICONERROR)
+		AlertDelayed(msg, title: #Error, hwnd: .grid.Window.Hwnd, flags: MB.ICONERROR)
 		}
 
 	OriginalRecordNotFound_ExtraMsg()
 		{
-		return ''
+		return ""
 		}
 
 	Valid?(evalRule? = false)

@@ -1,15 +1,13 @@
 // Copyright (C) 2000 Suneido Software Corp. All rights reserved worldwide.
 KeyFieldBaseControl
 	{
-	Name: "IdField"
-	New(query = "", field = "", fillin = false, from = false,
-		mandatory = false, allowOther = false, noClear = false,
-		width = 10, readonly = false,
+	Name: #IdField
+	New(query = "", field = "", fillin = false, from = false, mandatory = false,
+		allowOther = false, noClear = false, width = 10, readonly = false,
 		restrictions = false, nameField = false, abbrevField = false,
-		restrictionsValid = true, style = 0, status = '',
-		invalidRestrictions = false, whereFieldKey = false,
-		font = "", size = "", weight = "", addAccessOption = false, tabover = false,
-		hidden = '', optionalRestrictions = #())
+		restrictionsValid = true, style = 0, status = "", invalidRestrictions = false,
+		whereFieldKey = false, font = "", size = "", weight = "", addAccessOption = false,
+		tabover = false, hidden = "", optionalRestrictions = #())
 		{
 		super(:width, :readonly, :style, :status, :font, :size, :weight, :tabover,
 			:hidden, :addAccessOption, :mandatory, :allowOther, :noClear, :fillin, :from,
@@ -24,8 +22,8 @@ KeyFieldBaseControl
 			? abbrevField
 			: field.Replace("(_num|_name|_abbrev)$", "_abbrev")
 		.GetLowerFieldName(.nameField)
-		.useAbbrevField? = QueryColumns(.GetQuery()).Has?(.abbrevField) and
-			.abbrevField isnt .nameField
+		.useAbbrevField? =
+			QueryColumns(.GetQuery()).Has?(.abbrevField) and .abbrevField isnt .nameField
 		.restrictionsValid = restrictionsValid
 		.whereFieldKey = whereFieldKey
 		}
@@ -41,11 +39,12 @@ KeyFieldBaseControl
 		// if dirty we have to call Process_newvalue method to get the record
 		// and set .num to get the new record's timestamp. We do NOT want the
 		// Process_newvalue to do the fillins (causes unwanted side-effects)
-		if (.Dirty?())
+		if .Dirty?()
 			.Process_newvalue(fillin: false)
 		val = .num isnt false ? .num : GetWindowText(.Hwnd)
 		return String?(val) ? val.Trim() : val
 		}
+
 	set_val: false
 	Set(num)
 		{
@@ -55,13 +54,14 @@ KeyFieldBaseControl
 		rec = .lookup_record(DatadictEncode(.numField, num),
 			.numField, noRestrictions:, excludeWhereField:)
 
-		value = rec is false and not .AllowOther?() and String?(num) and num isnt ""
-			? .setInvalidValue(num)
-			: .setValidValue(num, rec)
+		if rec is false and not .AllowOther?() and String?(num) and num isnt ""
+			.setInvalidValue(num)
+		else
+			.setValidValue(num, rec)
 
 		.SelectAll()
 		.SetValid(.valid = true)
-		.Send("IdField_Set", num)
+		.Send(#IdField_Set, num)
 		}
 
 	setInvalidValue(val)
@@ -75,8 +75,8 @@ KeyFieldBaseControl
 		{
 		if rec is false
 			{
-			rec = Record(:num)
-			rec[.nameField] = rec[.numField] = String?(.num) ? .num : '???'
+			rec = [:num]
+			rec[.nameField] = rec[.numField] = String?(.num) ? .num : "???"
 			}
 		return .set(rec)
 		}
@@ -86,7 +86,7 @@ KeyFieldBaseControl
 		if val is ""
 			return false
 
-		if (field is false)
+		if field is false
 			field = .nameField
 
 		// lookup value in table, applying whereField if applicable
@@ -97,9 +97,9 @@ KeyFieldBaseControl
 		// - BUT, if the wherefield is required to make the lookup unique (key),
 		// still must apply it
 		if ((not excludeWhereField or .whereFieldKey) and
-			(whereField = .Send("GetWhereField")) isnt false)
+			(whereField = .Send(#GetWhereField)) isnt false)
 			{
-			wherevalue = .Send('GetField', whereField)
+			wherevalue = .Send(#GetField, whereField)
 			q = QueryAddWhere(q, " where " $ whereField $ " = " $ Display(wherevalue))
 			}
 		return Query1(QueryAddWhere(q, " where " $ field $ " = " $ Display(val)))
@@ -168,7 +168,7 @@ KeyFieldBaseControl
 		x = .getrec(:userTyped)
 		.valid = x isnt false ? x[.nameField] : false
 		if fillin
-			.Fillin_fields(Record?(x) ? x : Record())
+			.Fillin_fields(Record?(x) ? x : [])
 		}
 
 	userTypedMultiMatch: false
@@ -198,20 +198,23 @@ KeyFieldBaseControl
 			.set(matchRec)
 		return matchRec
 		}
+
 	getAbbrevMatch(val)
 		{
 		if not .useAbbrevField?
 			return false
 		return .match_prefix(.abbrevField, val)
 		}
+
 	match_prefix(field, val)
 		{
 		// check for exact match on basequery
-		if (false isnt (rec = .lookup_record(val, field)))
+		if false isnt (rec = .lookup_record(val, field))
 			return rec
 
 		return MatchRecordFromPrefix(.GetQuery(), field, val)
 		}
+
 	differentMatchRecord?(userTyped, nameMatchRec, abbrevMatchRec)
 		{
 		return userTyped and nameMatchRec isnt false and abbrevMatchRec isnt false and
@@ -233,7 +236,7 @@ KeyFieldBaseControl
 
 	previousValueIsKey?()
 		{
-		return Date?(.Send("GetField", .Parent.Name))
+		return Date?(.Send(#GetField, .Parent.Name))
 		}
 
 	// used by KeyControl, for the "In List" multi-select option

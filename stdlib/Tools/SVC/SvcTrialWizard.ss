@@ -34,7 +34,7 @@ Controller
 			#Skip,
 			#(List,
 				columns: (svc_checked, svc_lib, svc_type, svc_date,
-					svc_local_date, svc_name),
+					svc_local_date, svc_committed_comment, svc_name),
 				noShading:, name: localList, defWidth: false, resetColumns:,
 				columnsSaveName: svc_local, stretchColumn: svc_name,
 				checkBoxColumn: svc_checked)]
@@ -104,7 +104,20 @@ Controller
 
 	formatRec(rec)
 		{
-		return rec.MapMembers({ .maps.GetDefault(it, it) })
+		row = rec.MapMembers({ .maps.GetDefault(it, it) })
+		row.svc_committed_comment = ""
+		if not Date?(rec.committed)
+			return row
+		commit = .svc.GetOld(rec.lib, rec.name, rec.committed)
+		if commit isnt false and commit.lib_committed is rec.committed
+			row.svc_committed_comment = commit.id $ Opt(" - ", commit.comment)
+		return row
+		}
+
+	getter_svc()
+		{
+		settings = SvcSettings.Get()
+		.svc = Svc(server: settings.svc_server, local?: settings.svc_local?)
 		}
 
 	List_SingleClick(row, col, source)

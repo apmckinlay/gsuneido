@@ -26,6 +26,8 @@ class
 		.sleepForMinutes(minutes)
 		// v --- AFTER Timeout ---v
 		.timeoutChecker(types, minutes, startTime, exeType)
+		try
+			DeleteFile("TestStart.txt")
 		}
 
 	startClients(types, exeType)

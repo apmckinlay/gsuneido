@@ -25,7 +25,7 @@ class
 			Suneido.user_roles = #(admin)
 			result = ServerEval("ContinuousTests.CreateTablesAndDemoData",
 				noData?, currency, dept?, skipTags, largeData?, sujs?)
-
+			.reAuthAfterSetup()
 			result $= .getBuiltDateInfo() $ "\r\n"
 			result $= "Libraries in use: " $ Libraries().Join(',') $ "\r\n"
 			result $= SystemSummary() $ "\r\n"
@@ -45,7 +45,9 @@ class
 			result $= localtestresult
 			if additionalServerTests?
 				{
-				servertestresult = "Server Ran Tests\r\n" $ TestRunner.RunOnServer(:libs)
+				servertestresult = "Server Ran Tests\r\n" $
+					TestRunner.RunOnServer(:libs,
+						logFile: Opt(testType, '_') $ "server_systems_test_log.txt")
 				result $= servertestresult
 				}
 			result $= .RunNightlyChecks(skipTags)
@@ -64,6 +66,14 @@ class
 			result $= "FAILURES: " $ x $ '\n' $ FormatCallStack(x.Callstack()) $ '\n'
 		.processTestResults(testType, localtestresult, servertestresult)
 		return result
+		}
+
+	reAuthAfterSetup()
+		{
+		// need to reauth after demodata
+		if NewAuth?() and (Sys.Client?() or Sys.Standalone?())
+			if not Database.Auth(#default, #default)
+				throw "authentication failed after demo data setup"
 		}
 
 	getBuiltDateInfo()

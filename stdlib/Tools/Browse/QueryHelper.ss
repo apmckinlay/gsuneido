@@ -16,16 +16,11 @@ class
 		return QueryGetTable(query, :nothrow)
 		}
 
-	StripSort(query)
-		{
-		return QueryStripSort(query)
-		}
-
 	ExtendColumns(query, sf, fields)
 		{
 		joinob = sf.JoinsOb(fields, withDetails?:)
 		query = BuildQueryJoin(query, joinob)
 		missingRules = fields.Difference(QueryColumns(query))
-		return query $ Opt(' extend ', missingRules.Join(', '), ' ')
+		return query $ Opt(" extend ", missingRules.Join(", "), ' ')
 		}
 	}

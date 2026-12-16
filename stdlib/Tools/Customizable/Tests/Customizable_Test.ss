@@ -20,7 +20,11 @@ Test
 		if not Libraries().Has?(#configlib)
 			test.AddTeardown(function() { ServerEval(#Unuse, #configlib) })
 		if not TableExists?(#configlib)
-			test.AddTeardown(function() { Database("destroy configlib") })
+			test.AddTeardown(function()
+				{
+				if TableExists?(#configlib)
+					Database("drop configlib")
+				})
 		}
 
 	getTestCustomizableClass(table = #test_table, name = false, user = "")

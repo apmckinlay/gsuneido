@@ -1,7 +1,7 @@
 // Copyright (C) 2019 Axon Development Corporation All rights reserved worldwide.
 WindowBase
 	{
-	ComponentName: 'Window'
+	ComponentName: #Window
 	CallClass(@args)
 		{
 		reservation = SuRenderBackend().ReserveAction()
@@ -14,13 +14,14 @@ WindowBase
 		args.Delete(#onDestroy)
 		excludeModalWindow = args.GetDefault(#excludeModalWindow, false)
 		args.Delete(#excludeModalWindow)
-		SuRenderBackend().RecordAction(false,
-			window.GetWindowComponentName(excludeModalWindow), args, reservation.at)
+		SuRenderBackend().
+			RecordAction(false,
+				window.GetWindowComponentName(excludeModalWindow), args, reservation.at)
 		return window
 		}
 
 	keep_placement: false
-	onDestroy: false
+	onDestroy:      false
 	New(control, title = false, .keep_placement = false, .onDestroy = false,
 		useDefaultSize = false, skipStartup? = false)
 		{
@@ -49,11 +50,11 @@ WindowBase
 			.Act(#SetDefaultButton, ctrl.UniqueId)
 		}
 
-	menubar: #()
-	menubarMap: #()
+	menubar: ()
+	menubarMap: ()
 	createmenu()
 		{
-		if (not .Ctrl.Member?("Menu"))
+		if not .Ctrl.Member?(#Menu)
 			return
 		menus = .Ctrl.Val_or_func(#Menu).Copy()
 		.addPluginMenus(menus)
@@ -71,13 +72,16 @@ WindowBase
 			.makesubmenu(menu, .menubarMap[name])
 			}
 		}
+
 	GetMenubar()
 		{
 		return .menubar
 		}
 
 	prevMenuFocus: false
-	SyncPrevMenuFocus(.prevMenuFocus) { }
+	SyncPrevMenuFocus(.prevMenuFocus)
+		{
+		}
 
 	MenuBar(menu, x, y)
 		{
@@ -87,45 +91,40 @@ WindowBase
 			// the context menu doesn't change the focus in SuRenderBackend().Status()
 			SetFocus(.prevMenuFocus, force:)
 		if 0 isnt id
-			{
 			.COMMAND(id)
-			}
 		.curdynmenu = false
 		}
 
 	LoadDynamic(id)
 		{
-		if (not .dynmenu.Member?(id) or
-			0 is menu = .Send('Menu_' $ .dynmenu[id]))
+		if not .dynmenu.Member?(id) or 0 is menu = .Send("Menu_" $ .dynmenu[id])
 			return #()
 		newMenu = Object()
-		for (m in menu)
-			{
+		for m in menu
 			if false isnt entry = .makemenuentry(m, newMenu)
-				{
-				.dynid[id][entry.id] = Object('On_' $ .dynmenu[id], m)
-				}
-			}
+				.dynid[id][entry.id] = ["On_" $ .dynmenu[id], m]
 		return newMenu
 		}
 
-	UpdateCurDynamicMenu(.curdynmenu) { }
+	UpdateCurDynamicMenu(.curdynmenu)
+		{
+		}
 
 	addPluginMenus(menus)
 		{
 		attached = Object().Set_default(false)
-		Plugins().ForeachContribution("UI", 'attach')
+		Plugins().ForeachContribution(#UI, #attach)
 			{|c|
 			if c.to is .Ctrl.Title
 				attached[c.menu] = true
 			}
 		map = Object()
-		Plugins().ForeachContribution("UI", 'action')
+		Plugins().ForeachContribution(#UI, #action)
 			{|c|
 			if attached[c.menu] is false
 				continue
 			if not map.Member?(c.menu)
-				menus.Add(map[c.menu] = Object(c.menu))
+				menus.Add(map[c.menu] = [c.menu])
 			map[c.menu].Add(c.name)
 			if c.Member?(#target)
 				.menu_redir(c.name, c.target)
@@ -134,13 +133,15 @@ WindowBase
 			}
 		.SetAccels()
 		order = Object()
-		Plugins().ForeachContribution("UI", 'menu')
+		Plugins().ForeachContribution(#UI, #menu)
 			{|c|
 			order[c.menu] = c.order
 			}
 		defaultOrder = 5
-		menus.Sort!({|x, y|
-			order.GetDefault(x[0], defaultOrder) < order.GetDefault(y[0], defaultOrder) })
+		menus.Sort!(
+			{|x, y|
+			order.GetDefault(x[0], defaultOrder) < order.GetDefault(y[0], defaultOrder)
+			})
 		}
 
 	menu_redir(name, target)
@@ -168,7 +169,7 @@ WindowBase
 				{
 				p = Object()
 				entry = .makemenuentry(m[0], pulldown)
-				if (m.Size() is 1)
+				if m.Size() is 1
 					{
 					.dynmenu[entry.id] = .menuify(m[0])
 					entry.dynamic = true
@@ -181,9 +182,9 @@ WindowBase
 
 	makemenuentry(m, pulldown)
 		{
-		if (m is '')
+		if m is ""
 			{
-			pulldown.Add('')
+			pulldown.Add("")
 			return false
 			}
 
@@ -191,17 +192,17 @@ WindowBase
 		c = .Commands().GetDefault(cmd, { Object(id: .Mapcmd(cmd), accel: "", help: "") })
 		m = TranslateLanguage(m)
 		accel = TranslateLanguage(c.accel)
-		if m is '&Copy' and accel is ''
-			accel = 'Ctrl+C'
+		if m is "&Copy" and accel is ""
+			accel = "Ctrl+C"
 		entry = Object(name: m $ '\t' $ accel, id: c.id)
 		pulldown.Add(entry)
-		.menutips['On_' $ cmd] = TranslateLanguage(c.help)
+		.menutips["On_" $ cmd] = TranslateLanguage(c.help)
 		return entry
 		}
 
 	COMMAND(id)
 		{
-		if (.dynid.Member?(.curdynmenu) and .dynid[.curdynmenu].Member?(id))
+		if .dynid.Member?(.curdynmenu) and .dynid[.curdynmenu].Member?(id)
 			{
 			.Send(@.dynid[.curdynmenu][id])
 			return 0
@@ -216,7 +217,7 @@ WindowBase
 		if active is false
 			{
 			.focus = GetFocus()
-			.Send("Inactivate")
+			.Send(#Inactivate)
 			PubSub.Publish(#WindowInactivated)
 			}
 		else
@@ -225,7 +226,15 @@ WindowBase
 			if focus not in (false, 0)
 				SetFocus(focus)
 
-			.Send("Activate")
+			// in New
+			if not .Member?(#Ctrl)
+				.Defer(
+					{
+					if .WindowActive?()
+						.Send(#Activate)
+					})
+			else
+				.Send(#Activate)
 			PubSub.Publish(#WindowActivated)
 			}
 		return 0
@@ -244,6 +253,7 @@ WindowBase
 		Assert(.lockedFocus is: false)
 		.lockedFocus = focus
 		}
+
 	ReleaseActivateFocus()
 		{
 		.lockedFocus = false
@@ -266,10 +276,10 @@ WindowBase
 		{
 		super.WINDOWPOSCHANGING()
 		.place = Object(showCmd: maximized
-			? SW.SHOWMAXIMIZED
-			: minimized
-				? SW.SHOWMINIMIZED
-				: SW.SHOWNORMAL,
+				? SW.SHOWMAXIMIZED
+				: minimized
+					? SW.SHOWMINIMIZED
+					: SW.SHOWNORMAL,
 			rcNormalPosition: rect)
 		}
 
@@ -307,8 +317,8 @@ WindowBase
 
 	getter_windowPlacementSaveName()
 		{
-		saveName = 'wp: '
-		if String?(.keep_placement) and .keep_placement isnt ''
+		saveName = "wp: "
+		if String?(.keep_placement) and .keep_placement isnt ""
 			saveName $= .keep_placement
 		else
 			saveName $= .title
@@ -317,8 +327,8 @@ WindowBase
 
 	restoreWindowPlacement()
 		{
-		if false is info = KeyListViewInfo.Get(
-			.windowPlacementSaveName $ .keyListViewInfoSuffix)
+		if false is
+			info = KeyListViewInfo.Get(.windowPlacementSaveName $ .keyListViewInfoSuffix)
 			return false
 		if info.window_info.showCmd is SW.SHOWMINIMIZED
 			info.window_info.showCmd = SW.SHOWNORMAL
@@ -345,12 +355,12 @@ WindowBase
 		}
 
 	// not share position with exe client, which may have multiple monitors
-	keyListViewInfoSuffix: ' - web'
+	keyListViewInfoSuffix: " - web"
 	saveWindowPlacement()
 		{
 		// program errors while creating print previews causes title to be uninitialized,
 		// could also be other cases
-		if not .Member?("Window_title") or .place is false
+		if not .Member?(#Window_title) or .place is false
 			return
 		KeyListViewInfo.Save(.windowPlacementSaveName $ .keyListViewInfoSuffix, .place)
 		}
@@ -361,30 +371,30 @@ WindowBase
 
 	ResetStyle()
 		{
-		.Ctrl.Send('ResetAddons')
-		.Ctrl.TopDown('ResetAddons')
-		.Ctrl.Send('ResetTheme')
-		.Ctrl.TopDown('ResetTheme')
+		.Ctrl.Send(#ResetAddons)
+		.Ctrl.TopDown(#ResetAddons)
+		.Ctrl.Send(#ResetTheme)
+		.Ctrl.TopDown(#ResetTheme)
 		}
 
 	HeaderContextMenu(status, extra, x, y)
 		{
 		menu = Object()
-		menu.Add(Object(name: 'Restore', state: .getState(status.restore)))
+		menu.Add(Object(name: #Restore, state: .getState(status.restore)))
 
-		menu.Add(Object(name: 'Maximize', state: .getState(status.maximize)))
-		menu.Add('Set Size',
-			#('640 x 480',
-			'800 x 600',
-			'1024 x 768',
-			'1280 x 1024',
-			'1600 x 900',
-			'1920 x 1080',
-			'2560 x 1440'))
+		menu.Add(Object(name: #Maximize, state: .getState(status.maximize)))
+		menu.Add("Set Size",
+			#("640 x 480",
+				"800 x 600",
+				"1024 x 768",
+				"1280 x 1024",
+				"1600 x 900",
+				"1920 x 1080",
+				"2560 x 1440"))
 		menu.Add(@extra)
 		.windowMenuOptions(menu)
 
-		menu.Add('', Object(name: 'Close', state: .getState(status.close)))
+		menu.Add("", Object(name: #Close, state: .getState(status.close)))
 		if menu.Empty?()
 			return
 		ContextMenu(menu).ShowCallCascade(this, x, y)
@@ -394,7 +404,7 @@ WindowBase
 		{
 		if .windowMenus is false
 			return
-		menu.Add('')
+		menu.Add("")
 		menu.Add(@.windowMenus)
 		}
 
@@ -404,9 +414,9 @@ WindowBase
 		.windowMenus = Object()
 		for menu in menus
 			{
-			prefix = 'On_Context_' $ menu.root
+			prefix = "On_Context_" $ menu.root
 			.windowMenus.Add(menu.root)
-			if menu.GetDefault('options', false) is false
+			if menu.GetDefault(#options, false) is false
 				.addWindowMenuCmd(prefix, menu.cmd)
 			else
 				{
@@ -433,12 +443,12 @@ WindowBase
 
 	On_Context_Maximize()
 		{
-		.Act('MAXIMIZE')
+		.Act(#MAXIMIZE)
 		}
 
 	On_Context_Restore()
 		{
-		.Act('MAXIMIZE', forceRestore?:)
+		.Act(#MAXIMIZE, forceRestore?:)
 		}
 
 	On_Context_Set_Size(item)
@@ -450,7 +460,7 @@ WindowBase
 		left = .place is false ? 0 : .place.rcNormalPosition.left
 		place = Object(
 			showCmd: SW.SHOWNORMAL,
-			rcNormalPosition: Object(:top, :left, :width, :height
+			rcNormalPosition: Object(:top, :left, :width, :height,
 				right: left + width, bottom: top + height))
 		.WINDOWRESIZE(place.rcNormalPosition)
 		.SetWindowPlacement(place)
@@ -464,17 +474,17 @@ WindowBase
 	EscapeCancel()
 		{
 		if IsWindowEnabled(.Hwnd)
-			.Send('On_Cancel')
+			.Send(#On_Cancel)
 		}
 
 	Default(@args)
 		{
-		if not args[0].Prefix?('On_Context')
+		if not args[0].Prefix?(#On_Context)
 			return
 		if .windowMenuCommands.Member?(args[0])
 			(.windowMenuCommands[args[0]])()
 		else
-			.Act('ExtraContextCall', args)
+			.Act(#ExtraContextCall, args)
 		}
 
 	getState(enabled?)

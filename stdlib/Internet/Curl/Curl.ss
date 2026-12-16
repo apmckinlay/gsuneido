@@ -6,7 +6,8 @@ class
 	// static method, does not require an instance
 	// does not use MappedOptions
 	Http(method, url, content = "", fromFile = "", toFile = "", header = #(),
-		timeoutConnect = false, user = "", pass = "", cookies = "", limitRate = "")
+		timeoutConnect = false, user = "", pass = "", cookies = "", limitRate = "",
+		returnCommandOnly? = false)
 		{
 		Assert(url matches: "^https?://")
 		Assert(content is "" or fromFile is "",
@@ -16,6 +17,9 @@ class
 
 		args = .buildArgs(method, url, :content, :fromFile, :toFile, :header,
 			:timeoutConnect, :user, :pass, :cookies, :limitRate)
+
+		if returnCommandOnly? is true
+			return .buildCommand(args)
 
 		result = Object(header: "", content: "")
 		error = .runCommand(args)
@@ -630,5 +634,17 @@ class
 			return line
 			}
 		return ""
+		}
+
+	GetDirCommand(path = "*.*", details = false, listOnly = true)
+		{
+		folder = path.BeforeLast('/')
+		if folder isnt "" and not folder.Suffix?('/')
+			folder $= '/'
+		args = .server $ folder $ " -m " $ .timeout $
+			(details is false ? (listOnly is true ? " -l" : "") : "")
+		cmd = .buildCommand(args)
+		cmd = .addExtraDebugging(cmd)
+		return cmd
 		}
 	}

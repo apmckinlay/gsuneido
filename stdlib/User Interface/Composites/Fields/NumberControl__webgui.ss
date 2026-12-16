@@ -18,7 +18,7 @@ _NumberControl
 	focused?: false
 	EN_SETFOCUS()
 		{
-		skipSetText? = .focused?
+		skipSetText? = .focused? or .Dirty?()
 		.focused? = true
 		super.EN_SETFOCUS(:skipSetText?)
 		}

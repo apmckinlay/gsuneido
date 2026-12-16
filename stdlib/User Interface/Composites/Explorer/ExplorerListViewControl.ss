@@ -202,7 +202,7 @@ CommandParent
 		{
 		if save?
 			.SaveRecord()
-		if .allowInsert?(force)
+		if not .allowInsert?(force)
 			return false
 
 		rec = .model.NewRecord()
@@ -235,9 +235,14 @@ CommandParent
 
 	allowInsert?(force)
 		{
+		if .Send(#ExplorerListView_AllowInsert) is false
+			return false
+		if .invalid?
+			return false
+		if .readonly and not force
+			return false
 		rec = .linkField isnt false ? .model.NewRecord(add: false) : []
-		return (.invalid? or (.readonly and not force) or
-			false is AllowInsertRecord?(rec, .protectField))
+		return AllowInsertRecord?(rec, .protectField)
 		}
 
 	// TODO: eliminate duplication between On_New and NewRecord

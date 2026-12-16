@@ -45,13 +45,13 @@
 
 		// indirectly ServerEvaled by exe
 		FormatQuery,
-		"Database.Schema",
 		"Database.Dump",
 		"Database.Load",
 		"Database.Corrupted?"
 		),
 	customer: (
 		"Auth.Token",
+		"Database.Schema",
 		"Biz_LockProcess.Lock",
 		"Biz_LockProcess.UnLock",
 		"BookModel.GetAllChildren",

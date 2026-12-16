@@ -16,6 +16,7 @@ class
 		exe = ExeName().RemoveSuffix(".exe")
 		timeoutTesterName = timeoutTester.name $ '_' $ exe
 		Suneido.User = "timeout" $ timeoutTester.user $ '_' $ exe
+		Suneido.user_roles = #(admin)
 		Database.SessionId(Suneido.User $ '@' $ sid)
 
 		msg = "Client Built: " $ Built()
@@ -75,11 +76,20 @@ class
 			DoWithAlertToSuneidoLog()
 				{
 				if timeoutTester.Member?(#screen)
+					{
+					screen = timeoutTester.screen
+					book = screen[1..].BeforeFirst('/')
+					path = screen[1..].AfterFirst('/')
+					if "" isnt permission = SuneidoAPP_Authorize(book, '/' $ path)
+						ServerEval(#ErrorLog,
+							"ERROR: Timeout tester " $ type $ " as " $ Suneido.User $
+								" cannot access " $ screen $ ": " $ permission)
 					Defer()
 						{
-						url = "suneido:" $ timeoutTester.screen
+						url = "suneido:" $ screen
 						Suneido.OpenBooks[Suneido.CurrentBook].Browser.Goto(url)
 						}
+					}
 				else if timeoutTester.Member?(#control)
 					Global(timeoutTester.control)()
 				}

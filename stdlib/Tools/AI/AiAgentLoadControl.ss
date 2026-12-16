@@ -21,6 +21,8 @@ Controller
 	Startup()
 		{
 		.Vert.List.ScrollToBottom()
+		if .Vert.List.GetNumRows() > 0
+			.Vert.List.SetSelection(.Vert.List.GetNumRows() - 1)
 		}
 
 	layout(data)
@@ -64,11 +66,11 @@ Controller
 		result = Object()
 		base = Paths.Combine(GetCurrentDirectory(), ".ai")
 		Dir(`.ai/ai*.md`, details:)
-			{ |file|
+			{|file|
 			prompt = ""
 			path = Paths.ToLocal(Paths.Combine(base, file.name))
 			File(path)
-				{ |f|
+				{|f|
 				while false isnt line = f.Readline()
 					if line is `## {{ User }}`
 						{

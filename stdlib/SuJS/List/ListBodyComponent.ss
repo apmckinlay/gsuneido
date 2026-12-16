@@ -6,46 +6,45 @@ ListBodyBaseComponent
 		{
 		.scrollContainerEl = .Parent.El
 
-		.tbody = CreateElement('tbody', parentEl,
-			'su-listbody' $
-			(noShading ? '' : ' su-shadinglist') $
-			(.indicateHovered ? ' su-listbody-hover' : ''))
+		.tbody = CreateElement(#tbody, parentEl,
+			"su-listbody" $ (noShading ? "" : " su-shadinglist") $
+				(.indicateHovered ? " su-listbody-hover" : ""))
 
 		.data = Object()
 
-		.tbody.AddEventListener('mousedown', .mousedown)
-		.tbody.AddEventListener('dblclick', .doubleClick)
-		.tbody.AddEventListener('contextmenu', .contextMenu)
+		.tbody.AddEventListener(#mousedown, .mousedown)
+		.tbody.AddEventListener(#dblclick, .doubleClick)
+		.tbody.AddEventListener(#contextmenu, .contextMenu)
 
-		.deleteMark = IconFontHelper.GetCode('delete')
-		.selectColor = ToCssColor(0xd77600/*=COLOR.HIGHLIGHT*/)
+		.deleteMark = IconFontHelper.GetCode(#delete)
+		.selectColor = ToCssColor(0xd7_7600/*=COLOR.HIGHLIGHT*/)
 		}
 
 	Reset()
 		{
-		.tbody.innerText = ''
+		.tbody.innerText = ""
 		.prepareFillRow()
 		.rows = Object()
 		}
 
 	prepareFillRow()
 		{
-		.fillRow = CreateElement('tr', .tbody)
-		.fillRow.SetStyle('height', '100%')
-		.SetCellAttributes(.fillRow, y: -1, type: 'fill-row')
+		.fillRow = CreateElement(#tr, .tbody)
+		.fillRow.SetStyle(#height, "100%")
+		.SetCellAttributes(.fillRow, y: -1, type: "fill-row")
 
-		td = CreateElement('td', .fillRow)
-		.SetCellAttributes(td, x: 0, type: 'mark-cell')
+		td = CreateElement(#td, .fillRow)
+		.SetCellAttributes(td, x: 0, type: "mark-cell")
 
 		.header.ForEachHeadCol()
-			{ |col|
-			td = CreateElement('td', .fillRow)
-			.SetCellAttributes(td, x: col, type: 'fill-cell')
+			{|col|
+			td = CreateElement(#td, .fillRow)
+			.SetCellAttributes(td, x: col, type: "fill-cell")
 			}
 		if .header.StretchCol() isnt false
 			return
-		el = CreateElement('td', .fillRow)
-		.SetCellAttributes(el, x: .header.GetColsNum(), type: 'fill-cell')
+		el = CreateElement(#td, .fillRow)
+		.SetCellAttributes(el, x: .header.GetColsNum(), type: "fill-cell")
 		}
 
 	ClearData()
@@ -75,7 +74,7 @@ ListBodyBaseComponent
 		if .header.HasMarkCol?()
 			.updateMarkCol(row, record)
 		.header.ForEachHeadCol()
-			{ |col, field|
+			{|col, field|
 			if old[field] isnt record[field]
 				.updateDataCell(row, col, record[field], :field)
 			}
@@ -102,7 +101,7 @@ ListBodyBaseComponent
 		if record.Member?(#listrow_deleted) and record.listrow_deleted.data is "true"
 			el.innerText = .deleteMark.Chr()
 		else
-			el.innerText = ''
+			el.innerText = ""
 		}
 
 	DeleteRows(rowsToDelete)
@@ -115,52 +114,52 @@ ListBodyBaseComponent
 		i = 0
 		row = rowsToDelete[i]
 
-		while (row < .getNumRows())
+		while row < .getNumRows()
 			{
 			if i < rowsToDelete.Size() and row is rowsToDelete[i]
 				{
-				offset++
-				i++
+				offset += 1
+				i += 1
 				.rows[row].Remove()
 				}
 			else
 				{
-				.data[row - offset] = .data[row]
+				.data[row-offset] = .data[row]
 				.SetCellAttributes(.rows[row], y: row - offset)
-				.rows[row - offset] = .rows[row]
+				.rows[row-offset] = .rows[row]
 				}
 			row++
 			}
 		Assert(offset is: rowsToDelete.Size())
-		.data = .data[..-offset]
-		.rows = .rows[..-offset]
+		.data = .data[.. -offset]
+		.rows = .rows[.. -offset]
 		}
 
 	InsertData(row, record)
 		{
 		n = .getNumRows()
-		for (i = n; i > row; i--)
+		for (i = n; i > row; i -= 1)
 			{
-			.rows[i] = .rows[i - 1]
-			.data[i] = .data[i - 1]
+			.rows[i] = .rows[i-1]
+			.data[i] = .data[i-1]
 			.SetCellAttributes(.rows[i], y: i)
 			}
 		fragment = SuUI.GetCurrentDocument().CreateDocumentFragment()
 		.addData(record, row, fragment)
-		.tbody.InsertBefore(fragment, row >= n ? .fillRow : .rows[row + 1])
+		.tbody.InsertBefore(fragment, row >= n ? .fillRow : .rows[row+1])
 		}
 
 	SwapRows(from, to)
 		{
 		.SetCellAttributes(.rows[from], y: to)
 		.SetCellAttributes(.rows[to], y: from)
-		if to - from is 1
+		if to-from is 1
 			.tbody.InsertBefore(.rows[to], .rows[from])
 		else
 			{
 			.tbody.InsertBefore(.rows[from], .rows[to])
 			.tbody.InsertBefore(.rows[to],
-				from + 1 >= .getNumRows() ? .fillRow : .rows[from + 1])
+				from+1 >= .getNumRows() ? .fillRow : .rows[from+1])
 			}
 		.data.Swap(from, to)
 		.rows.Swap(from, to)
@@ -182,9 +181,7 @@ ListBodyBaseComponent
 		fragment = SuUI.GetCurrentDocument().CreateDocumentFragment()
 		origSize = .data.Size()
 		for m in batch.Members().Sort!()
-			{
 			.addData(batch[m], origSize + m, fragment)
-			}
 		.tbody.InsertBefore(fragment, .fillRow)
 		}
 
@@ -199,12 +196,12 @@ ListBodyBaseComponent
 		if container is false
 			container = .tbody
 
-		row = CreateElement('tr', container)
-		.SetStyles(Object('line-height': .GetRowHeight() $ 'px'), row)
-		.SetCellAttributes(row, y: rowIdx, type: 'data-row')
+		row = CreateElement(#tr, container)
+		.SetStyles(Object("line-height": .GetRowHeight() $ "px"), row)
+		.SetCellAttributes(row, y: rowIdx, type: "data-row")
 
-		row.innerHTML = .BuildRowContent(rec, .header, 'su-listbody-cell')
-		.AddTipListener(row, 'su-listbody-cell')
+		row.innerHTML = .BuildRowContent(rec, .header, "su-listbody-cell")
+		.AddTipListener(row, "su-listbody-cell")
 		.rows[rowIdx] = row
 		}
 
@@ -224,20 +221,21 @@ ListBodyBaseComponent
 		return .rows[row].children.item(col)
 		}
 
-	mousedown?: false
+	mousedown?:   false
 	mouseEventId: 0
 	mousedown(event)
 		{
 		if .contextOnly or event.button isnt 0 or .freeze is true
 			return
-		.handleMouseEvent(event, 'LBUTTONDOWN', {
+		.handleMouseEvent(event, #LBUTTONDOWN,
+			{
 			.mousedown? = true
 			.StartMouseTracking(.mouseup, .mousemove)
 			})
 		}
 
-	dragging: false
-	focused: false
+	dragging:    false
+	focused:     false
 	origFocused: false
 	mousemove(event)
 		{
@@ -269,7 +267,7 @@ ListBodyBaseComponent
 			{
 			.dragging = true
 			.origFocused = .focused = focused
-			.tbody.classList.Add('su-list-dragging')
+			.tbody.classList.Add("su-list-dragging")
 			}
 		}
 
@@ -278,7 +276,7 @@ ListBodyBaseComponent
 		{
 		.commitListMoveRow()
 		.StopMouseTracking()
-		.handleMouseEvent(event, 'LBUTTONUP')
+		.handleMouseEvent(event, #LBUTTONUP)
 		// Freeze to avoid sending the duplicate the mousedown and mouseup events
 		// when double clicking. Somehow, dblclick doesn't fire when double clicking
 		// the rect type cell without this.
@@ -290,9 +288,9 @@ ListBodyBaseComponent
 		{
 		if .dragging is true
 			{
-			.tbody.classList.Remove('su-list-dragging')
+			.tbody.classList.Remove("su-list-dragging")
 			if .focused isnt .origFocused
-				.Parent.Event('ListMoveRow', .origFocused, .focused)
+				.Parent.Event(#ListMoveRow, .origFocused, .focused)
 			}
 		.mousedown? = false
 		.origFocused = .focused = .dragging = false
@@ -308,7 +306,7 @@ ListBodyBaseComponent
 		if .contextOnly
 			return
 
-		.handleMouseEvent(event, 'LBUTTONDBLCLK', freeze?:)
+		.handleMouseEvent(event, #LBUTTONDBLCLK, freeze?:)
 		}
 
 	handleMouseEvent(event, name, block = false, freeze? = false)
@@ -317,29 +315,29 @@ ListBodyBaseComponent
 		// target can be a Text Node when this is triggered by dragstart
 		if not .tbody.Contains(target) or target.GetDefault(#tagName, false) is false
 			return
-		if target.tagName is 'IMG'
+		if target.tagName is #IMG
 			target = target.parentElement
-		else if target.classList.Contains('su-listbody-cell-rect')
+		else if target.classList.Contains("su-listbody-cell-rect")
 			target = target.parentElement
 
-		switch (target.GetAttribute('data-type'))
+		switch target.GetAttribute("data-type")
 			{
-		case 'cell', 'empty-cell', 'mark-cell', 'fill-cell':
+		case #cell, "empty-cell", "mark-cell", "fill-cell":
 			if block isnt false
 				block()
 
 			row = .getRow(target)
-			col = .header.ToControlColIndex(Number(target.GetAttribute('data-x')))
-			shift = event.GetDefault('shiftKey', false)
-			control = event.GetDefault('ctrlKey', false)
+			col = .header.ToControlColIndex(Number(target.GetAttribute("data-x")))
+			shift = event.GetDefault(#shiftKey, false)
+			control = event.GetDefault(#ctrlKey, false)
+			mouseEventId = ++.mouseEventId
 			.Parent.RunWhenNotFrozen()
 				{
 				if freeze?
 					.Parent.EventWithFreeze(name, row, col, :shift, :control,
-						mouseEventId: ++.mouseEventId)
+						:mouseEventId)
 				else
-					.Parent.Event(name, row, col, :shift, :control,
-						mouseEventId: ++.mouseEventId)
+					.Parent.Event(name, row, col, :shift, :control, :mouseEventId)
 				}
 		default:
 			}
@@ -347,9 +345,9 @@ ListBodyBaseComponent
 
 	getRow(target)
 		{
-		if target.tagName is 'DIV'
+		if target.tagName is #DIV
 			target = target.parentElement
-		row = Number(target.parentElement.GetAttribute('data-y'))
+		row = Number(target.parentElement.GetAttribute("data-y"))
 		if row is -1
 			row = .getNumRows()
 		return row
@@ -362,52 +360,52 @@ ListBodyBaseComponent
 
 	SelectRow(row)
 		{
-		Assert(.data hasMember: row, msg: 'ListBodyComponent.SelectRow')
-		.rows[row].SetAttribute('data-selected', 'true')
-		.SetStyles(Object(
-			'background-color': .selectColor,
-			'color': 'white'), .rows[row])
+		Assert(.data hasMember: row, msg: "ListBodyComponent.SelectRow")
+		.rows[row].SetAttribute("data-selected", "true")
+		.SetStyles(
+			Object(
+				"background-color": .selectColor,
+				color: #white), .rows[row])
 		}
 
 	DeSelectRow(row)
 		{
-		Assert(.data hasMember: row, msg: 'ListBodyComponent.DeSelectRow')
-		.rows[row].SetAttribute('data-selected', 'false')
-		.SetStyles(Object(
-			'background-color': .getHighlight(row),
-			'color': ''), .rows[row])
+		Assert(.data hasMember: row, msg: "ListBodyComponent.DeSelectRow")
+		.rows[row].SetAttribute("data-selected", "false")
+		.SetStyles(
+			Object(
+				"background-color": .getHighlight(row),
+				color: ""), .rows[row])
 		}
 
 	AddHighlightRow(row, color)
 		{
-		Assert(.data hasMember: row, msg: 'ListBodyComponent.AddHighlightRow')
-		.rows[row].SetAttribute('data-highlight', color = ToCssColor(color))
+		Assert(.data hasMember: row, msg: "ListBodyComponent.AddHighlightRow")
+		.rows[row].SetAttribute("data-highlight", color = ToCssColor(color))
 		if not .selected?(row)
-			{
-			.rows[row].SetStyle('background-color', color)
-			}
+			.rows[row].SetStyle("background-color", color)
 		}
 
 	RemoveHighlightRow(row)
 		{
-		Assert(.data hasMember: row, msg: 'ListBodyComponent.RemoveHightlighRow')
-		.rows[row].SetAttribute('data-highlight', '')
+		Assert(.data hasMember: row, msg: "ListBodyComponent.RemoveHightlighRow")
+		.rows[row].SetAttribute("data-highlight", "")
 		if not .selected?(row)
-			.rows[row].SetStyle('background-color', '')
+			.rows[row].SetStyle("background-color", "")
 		}
 
 	getHighlight(row)
 		{
-		if not .rows[row].HasAttribute('data-highlight')
-			return ''
-		return .rows[row].GetAttribute('data-highlight')
+		if not .rows[row].HasAttribute("data-highlight")
+			return ""
+		return .rows[row].GetAttribute("data-highlight")
 		}
 
 	selected?(row)
 		{
-		if not .rows[row].HasAttribute('data-selected')
+		if not .rows[row].HasAttribute("data-selected")
 			return false
-		return .rows[row].GetAttribute('data-selected') is 'true'
+		return .rows[row].GetAttribute("data-selected") is "true"
 		}
 
 	AllowContextOnly(allow)
@@ -417,30 +415,31 @@ ListBodyBaseComponent
 
 	ScrollRowToView(row)
 		{
-		Assert(.rows hasMember: row, msg: 'ListBodyComponent.ScrollRowToView')
+		Assert(.rows hasMember: row, msg: "ListBodyComponent.ScrollRowToView")
 		headerHeight = .header.GetOffsetHeight()
 		rowHeight = .rows[row].offsetHeight
 		rowOffsetTop = .rows[row].offsetTop
 		scrollTop = .scrollContainerEl.scrollTop
 		scrollHeight = .scrollContainerEl.clientHeight
 
-		if scrollTop + headerHeight > rowOffsetTop
+		if scrollTop+headerHeight > rowOffsetTop
 			.scrollContainerEl.scrollTop = rowOffsetTop - headerHeight
-		else if scrollTop + scrollHeight < rowOffsetTop + rowHeight
+		else if scrollTop+scrollHeight < rowOffsetTop+rowHeight
 			.scrollContainerEl.scrollTop = rowOffsetTop + rowHeight - scrollHeight
 		}
 
 	ScrollRowToCenter(row)
 		{
-		Assert(.rows hasMember: row, msg: 'ListBodyComponent.ScrollRowToCenter')
+		Assert(.rows hasMember: row, msg: "ListBodyComponent.ScrollRowToCenter")
 		headerHeight = .header.GetOffsetHeight()
 		rowHeight = .rows[row].offsetHeight
 		rowOffsetTop = .rows[row].offsetTop
 		scrollHeight = .scrollContainerEl.clientHeight
 		// center of visible region is (headerHeight + scrollHeight) / 2
-		.scrollContainerEl.scrollTop = rowOffsetTop + rowHeight / 2 -
-			(headerHeight + scrollHeight) / 2
+		.scrollContainerEl.scrollTop =
+			rowOffsetTop + rowHeight/2 - (headerHeight + scrollHeight) / 2
 		}
+
 	ScrollColToView(col)
 		{
 		colRect = .header.GetColRect(col)
@@ -448,7 +447,7 @@ ListBodyBaseComponent
 		scrollWidth = .scrollContainerEl.clientWidth
 		if scrollLeft > colRect.left
 			.scrollContainerEl.scrollLeft = colRect.left
-		else if scrollLeft + scrollWidth < colRect.left + colRect.width
+		else if scrollLeft+scrollWidth < colRect.left + colRect.width
 			.scrollContainerEl.scrollLeft = colRect.left + colRect.width - scrollWidth
 		}
 
@@ -462,6 +461,7 @@ ListBodyBaseComponent
 		{
 		.savedVScrollPos = .scrollContainerEl.scrollTop
 		}
+
 	RestoreVscrollPos()
 		{
 		if .savedVScrollPos is false
@@ -472,20 +472,20 @@ ListBodyBaseComponent
 	contextMenu(event)
 		{
 		target = event.target
-		if target.tagName in ('IMG')
+		if target.tagName in (#IMG)
 			target = target.parentElement
-		else if target.tagName is 'DIV' and
-			target.classList.Contains('su-listbody-cell-rect')
+		else if target.tagName is #DIV and
+			target.classList.Contains("su-listbody-cell-rect")
 			target = target.parentElement
 
-		switch (target.GetAttribute('data-type'))
+		switch target.GetAttribute("data-type")
 			{
-		case 'cell', 'empty-cell', 'mark-cell', 'fill-cell':
+		case #cell, "empty-cell", "mark-cell", "fill-cell":
 			row = .getRow(target)
-			col = .header.ToControlColIndex(Number(target.GetAttribute('data-x')))
+			col = .header.ToControlColIndex(Number(target.GetAttribute("data-x")))
 			.Parent.RunWhenNotFrozen()
 				{
-				.Parent.EventWithOverlay('CONTEXTMENU', event.clientX, event.clientY,
+				.Parent.EventWithOverlay(#CONTEXTMENU, event.clientX, event.clientY,
 					:row, :col)
 				}
 		default:
@@ -510,8 +510,8 @@ ListBodyBaseComponent
 	HideCol(col)
 		{
 		for row in .rows
-			row.children.item(col).SetStyle('display', 'none')
-		.fillRow.children.item(col).SetStyle('display', 'none')
+			row.children.item(col).SetStyle(#display, #none)
+		.fillRow.children.item(col).SetStyle(#display, #none)
 		}
 
 	hoverRow: false
@@ -523,7 +523,7 @@ ListBodyBaseComponent
 			return
 
 		.hoverRow = row
-		.rows[row].classList.Add('su-listbody-hovered')
+		.rows[row].classList.Add("su-listbody-hovered")
 		}
 
 	RowHovered?(row)
@@ -538,7 +538,7 @@ ListBodyBaseComponent
 			.hoverRow = false
 			return
 			}
-		.rows[.hoverRow].classList.Remove('su-listbody-hovered')
+		.rows[.hoverRow].classList.Remove("su-listbody-hovered")
 		.hoverRow = false
 		}
 

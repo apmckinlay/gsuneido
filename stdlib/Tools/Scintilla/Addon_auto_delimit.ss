@@ -5,13 +5,13 @@ ScintillaAddon
 	autodelimit_open: #('(', '[', '{', '"', "'", "`")
 	autodelimit_close: #(')', ']', '}', '"', "'", "`")
 
-	selText: 	false
-	selMin: 	false
-	selMax:		false
+	selText: false
+	selMin:  false
+	selMax:  false
 	UpdateUI()
 		{
 		.resetSelection()
-		if '' isnt (selText = .GetSelText())
+		if "" isnt (selText = .GetSelText())
 			{
 			.selText = selText
 			sel = .GetSelect()
@@ -31,10 +31,14 @@ ScintillaAddon
 		return [[level: .styleLevel, indicator: [INDIC.HIDDEN]]]
 		}
 
+	// When enabled, typing an opening delimiter only wraps selected text.
+	Selectiononly: false
 	CharAdded(c)
 		{
+		if .Selectiononly and .selText is false
+			return
 		sel = .GetSelect()
-		if .autodelimit_close.Has?(c) and .closingChar?(c, sel)
+		if not .Selectiononly and .autodelimit_close.Has?(c) and .closingChar?(c, sel)
 			.On_Delete()
 		else if false isnt (i = .autodelimit_open.Find(c))
 			.autoDelimit(c, i, sel)
@@ -48,17 +52,17 @@ ScintillaAddon
 
 	autoDelimit(c, idx, sel)
 		{
-		preText = ''
+		preText = ""
 		curLine = .GetLine()
-		if .selText is false and (not .at_end_of_line?(sel.cpMin) or
-			curLine.Has?('//'))
+		if .selText is false and (not .at_end_of_line?(sel.cpMin) or curLine.Has?("//"))
 			return
 
 		if c is '{'
 			preText = .handleIndents(curLine)
 
 		.pasteText(preText $ .autodelimit_close[idx])
-		.SetIndicator(.indic_delim, sel.cpMin, 1)
+		if not .Selectiononly
+			.SetIndicator(.indic_delim, sel.cpMin, 1)
 		.updateSelect(sel)
 		}
 
@@ -76,8 +80,8 @@ ScintillaAddon
 			return ' '
 
 		indent = curLine.Extract("^[ \t]*")
-		nextLine = .GetLine(1 +.LineFromPosition())
-		return nextLine.Extract("^[ \t]*") isnt indent ? '\r\n' $ indent : ''
+		nextLine = .GetLine(1 + .LineFromPosition())
+		return nextLine.Extract("^[ \t]*") isnt indent ? "\r\n" $ indent : ""
 		}
 
 	pasteText(text)
@@ -109,10 +113,9 @@ ScintillaAddon
 		if false isnt (i = .autodelimit_open.Find(.GetAt(pos))) and
 			.autodelimit_close[i] is .GetAt(pos + 1) and
 			.HasIndicator?(pos + 1, .indic_delim)
-			{
 			.Defer(.autodelete)
-			}
 		}
+
 	autodelete()
 		{
 		.On_Delete()

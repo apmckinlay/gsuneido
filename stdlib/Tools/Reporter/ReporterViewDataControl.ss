@@ -65,6 +65,7 @@ Controller
 	makeDatadicts(cols, fields_ob, suffix, renamed, converted)
 		{
 		numsToRemove = Object()
+		datadicts = Object()
 		for fn in GetContributions(#SelectFieldsReporterRemoveNum)
 			fn(cols)
 		cols.Map!()
@@ -75,21 +76,34 @@ Controller
 				{
 				if col =~ "_(name|abbrev)"
 					numsToRemove.Add(col.Replace("(name|abbrev)", #num))
-				col = .makeColDD(col, suffix, prompt, renamed)
+				newCol = col.RemoveSuffix('?') $ suffix
+				datadicts[newCol] = prompt
+				renamed[col] = newCol
+				col = newCol
 				}
 			else if selectPrompt isnt col and col =~ "_(name|abbrev)"
 				numsToRemove.Add(col.Replace("(name|abbrev)", #num))
 			col
 			}
 		cols.RemoveIf({ numsToRemove.Has?(it) })
+		if not datadicts.Empty?()
+			ConfiglibHttp.Run(#ReporterViewDataCreateDatadicts, datadicts)
 		}
 
-	makeColDD(col, suffix, prompt, renamed)
+	// Called by ConfiglibHttp on the server.
+	CreateDatadicts(datadicts)
 		{
-		newCol = col.RemoveSuffix('?') $ suffix
-		ReporterModel.MakeDD(newCol, prompt, #string)
-		renamed[col] = newCol
-		return newCol
+		for field, prompt in datadicts
+			Reporter_datadict.MakeDD(field, prompt, #string)
+		return true
+		}
+
+	// Called by ConfiglibHttp on the server.
+	DeleteDatadicts(fields)
+		{
+		for field in fields
+			Reporter.DeleteDD("Field_" $ field)
+		return true
 		}
 
 	VirtualList_AddGlobalMenu?()
@@ -119,8 +133,8 @@ Controller
 
 	Destroy()
 		{
-		for fld in .renamed.Values()
-			Reporter.DeleteDD("Field_" $ fld)
+		if not .renamed.Empty?()
+			ConfiglibHttp.Run(#ReporterViewDataDeleteDatadicts, .renamed.Values())
 		super.Destroy()
 		}
 	}

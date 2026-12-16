@@ -20,6 +20,7 @@ class
 			.SetUser(userPass.user)
 			.PostLoginPlugins()
 			PersistentWindow.Load()
+			Auth.Reset(userPass.user, userPass.password)
 			}
 		return true
 		}

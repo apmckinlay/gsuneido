@@ -7,7 +7,8 @@ Controller
 	url:   "https://openrouter.ai/api/v1"
 	keyUrl: "https://appserver.internal.axonsoft.com:8088/Wiki?" $
 		"OpenRouterApiKeyForAiAgentControl"
-	modelSettingKey: #AiAgentControl_model
+	modelSettingKey:  #AiAgentControl_model
+	effortSettingKey: #AiAgentControl_effort
 	models: (
 		"~deepseek/deepseek-flash-latest": [in: .22, out: .40],
 		"google/gemini-3.8-flash": [in: .75, out: 3.75],
@@ -26,7 +27,8 @@ Controller
 		"z-ai/glm-5.3": [in: 1.40, out: 4.40],
 		"z-ai/glm-5.3-flash": [in: .08, out: .25]
 		)
-	defaultModel: "~deepseek/deepseek-flash-latest"
+	defaultModel:  "~deepseek/deepseek-flash-latest"
+	defaultEffort: #default
 
 	CallClass(setText = "")
 		{
@@ -44,9 +46,12 @@ Controller
 		model = UserSettings.Get(.modelSettingKey, .defaultModel)
 		if not .models.Member?(model)
 			model = .defaultModel
+		effort = UserSettings.Get(.effortSettingKey, .defaultEffort)
+		if not .efforts().Has?(effort)
+			effort = .defaultEffort
 		// cache the key since the ai sandbox will prevent fetching it again
 		key = Suneido.GetInit(#AIAGENT_API_KEY, .getApiKey)
-		super.CallClass(key, model, prompt, setText)
+		super.CallClass(key, model, effort, prompt, setText)
 		}
 
 	getApiKey()
@@ -60,11 +65,14 @@ Controller
 			throw "error getting api key from wiki: " $ e
 		}
 
-	New(.key, model, prompt, setText = "")
+	New(.key, model, effort, prompt, setText = "")
 		{
 		.agent = AiAgent(.url, key, model, .output, prompt)
 		.model = .FindControl(#model)
 		.model.Set(model)
+		.effort = .FindControl(#effort)
+		.effort.Set(.selectedEffort = effort)
+		.setReasoning(effort)
 		.vert = .Vert.VertSplit.Vert
 		.FindControl(#enterToSend).
 			Set(.enterToSend = UserSettings.Get(#AiAgentControl_EnterToSend, true))
@@ -82,7 +90,7 @@ Controller
 		}
 
 	Commands: ((Users_Manual, F1), (Go_To_Definition, F12))
-	Menu: ()
+	Menu: (("&Help", "&Users Manual", "&Model Information"))
 	Controls()
 		{
 		[#Vert,
@@ -92,14 +100,26 @@ Controller
 					#Skip,
 					.normalButtons(),
 					#Skip,
-					#(ScintillaAddons, name: Editor, wrap:, xstretch: 1)]],
+					#(ScintillaAddons, name: Editor, wrap:, xstretch: 1,
+						Addon_speller:, Addon_auto_delimit: (selectionOnly:)),
+					#Skip,
+					#(Horz,
+						(Button, "Attach Files", command: AttachFiles,
+							tip: "attach PDFs or images (maximum 20 MiB each)"), Skip,
+						(Field, name: attachment, width: 60, readonly:, xstretch: 1),
+						Skip,
+						(Button, Remove, command: RemoveAttachment,
+							tip: "remove all attachments")),
+					#Skip]],
 			#(Statusbar, name: statusbar)]
 		}
 
-	normalButtons(model = false)
+	normalButtons(model = false, effort = false)
 		{
 		if model is false
 			model = .defaultModel
+		if effort is false
+			effort = .defaultEffort
 		return [#Horz,
 			#Fill,
 			#(Button, Send, tip: "send a message to the AI"),
@@ -115,8 +135,59 @@ Controller
 			[#ChooseButton, model, name: #model,
 				list: .models.Members().Sort!()],
 			#Skip,
-			#(LinkButton, '?', modelHelp),
-			#Fill]
+			[#ChooseButton, effort, name: #effort, list: .efforts()],
+			#Fill, #Skip]
+		}
+
+	efforts()
+		{
+		// AiAgent SetEffort is only available in newer builds
+		return BuiltDate() < #20261114
+			? #(default)
+			: #(default, none, minimal, low, medium, high, xhigh, max)
+		}
+
+	setEffort(effort)
+		{
+		// the agent restores the reasoning effort internally when loading
+		// a conversation, so only update the display and the saved setting
+		if not .efforts().Has?(effort)
+			return
+		.selectedEffort = effort
+		if false isnt ctrl = .FindControl(#effort)
+			ctrl.Set(effort)
+		}
+
+	setReasoning(effort)
+		{
+		if .efforts().Has?(effort)
+			.agent.SetEffort(effort)
+		}
+
+	// the #responseModel data is the requested model, optionally followed by
+	// the actual sub-model in parentheses, e.g.
+	// "typesafe/jev-router (anthropic/claude-haiku-5.5)"
+	// only the requested part is a valid choice for the model ChooseButton
+	modelName(data)
+		{
+		return data.BeforeFirst(" (").Trim()
+		}
+
+	setModel(data)
+		{
+		model = .modelName(data)
+		if not .models.Member?(model) // e.g. the resolved name of a "~" alias
+			return
+		.selectedModel = model
+		if false is ctrl = .FindControl(#model)
+			return // i.e. during an approval
+		ctrl.Set(model)
+		}
+
+	resetLastShown()
+		{
+		// so that the model and effort are shown again for a new conversation
+		.lastResponseModel = .lastEffort = false
 		}
 
 	ApproveButtons: (Horz,
@@ -127,7 +198,13 @@ Controller
 		(EnhancedButton, Deny, tip: "block the action",
 			mouseEffect:, buttonStyle:, pad: 20, weight: bold, textColor: 0x00_00ff),
 		Fill)
-	On_modelHelp()
+
+	On_Users_Manual()
+		{
+		GotoSelectedUserManual(.Window)
+		}
+
+	On_Model_Information()
 		{
 		AiAgentModelHelp(.Window.Hwnd, .models)
 		}
@@ -153,15 +230,56 @@ Controller
 		}
 
 	sending: false
+	attachments: ()
 	On_Send()
 		{
-		text = .userText()
-		if text is ""
+		if .sending
+			return
+		text = .editor.Get().Trim()
+		files = .attachments
+		if text is "" and files.Empty?()
 			return
 		.startTime = Date()
 		.FindControl(#Send).SetEnabled(false)
 		.sending = true
-		.agent.Input(text)
+		try
+			.agent.Input(text, :files)
+		catch (e)
+			{
+			.FindControl(#Send).SetEnabled(true)
+			.sending = false
+			.AlertError(.Title, e)
+			return
+			}
+		.userText()
+		for file in files
+			.AppendMd("Attachment: " $ Paths.Basename(file) $ "\n\n", #user)
+		.On_RemoveAttachment()
+		}
+
+	On_AttachFiles()
+		{
+		if BuiltDate() < #20261117
+			{
+			.AlertInfo(.Title, "Attachment is not supported in exe built before 20261117")
+			return
+			}
+		files = OpenFileName(hwnd: .Window.Hwnd, multi:,
+			title: "Attach PDFs or Images (maximum 20 MiB each)")
+		/*filter: "PDF and Images\x00*.pdf;*.png;*.jpg;*.jpeg;*.gif;*.webp"*/
+		if files.Empty?() or .Destroyed?()
+			return
+		.attachments = .attachments.Copy()
+		for file in files
+			.attachments.Add(file)
+		.FindControl(#attachment).Set(.attachments.Map(Paths.Basename).Join(", "))
+		}
+
+	On_RemoveAttachment()
+		{
+		.attachments = #()
+		if false isnt fld = .FindControl(#attachment)
+			fld.Set("")
 		}
 
 	userText()
@@ -191,7 +309,19 @@ Controller
 		case #user:
 			.AppendMd("**You:** " $ data, what)
 		case #responseModel:
-			.AppendMd("** Response Model** " $ data $ "<br/>", #think)
+			if data isnt .lastResponseModel
+				{
+				.lastResponseModel = data
+				.AppendMd("**Response Model** " $ data $ "<br/>", #think)
+				}
+			.Defer({ .setModel(data) })
+		case #effort:
+			if data isnt .lastEffort
+				{
+				.lastEffort = data
+				.AppendMd("**Reasoning Effort** " $ data $ "<br/>", #think)
+				}
+			.Defer({ .setEffort(data) })
 		case #think, #tool, #output:
 			.AppendMd(data, what)
 			.updateStatus()
@@ -284,6 +414,7 @@ Controller
 		{
 		.pendingUpdate = approve
 		.selectedModel = .model.Get()
+		.selectedEffort = .effort.Get()
 		.replaceBottomRow(.ApproveButtons)
 		before = approve.Before()
 		after = approve.After()
@@ -310,9 +441,12 @@ Controller
 	restoreNormalButtons()
 		{
 		model = .selectedModel
-		.replaceBottomRow(.normalButtons(model))
+		effort = .selectedEffort
+		.replaceBottomRow(.normalButtons(model, effort))
 		.model = .FindControl(#model)
 		.model.Set(model)
+		.effort = .FindControl(#effort)
+		.effort.Set(effort is false ? .defaultEffort : effort)
 		.FindControl(#Send).SetEnabled(false)
 		.FindControl(#enterToSend).Set(.enterToSend)
 		}
@@ -351,28 +485,48 @@ Controller
 	On_New()
 		{
 		.agent.ClearHistory()
+		.resetLastShown()
 		.FindControl(#webView).Set(.page)
 		.status.Set("")
+		.On_RemoveAttachment()
 		}
 
 	On_Load()
 		{
+		if .sending
+			{
+			.AlertInfo(.Title,
+				"Please wait for the current response to finish " $
+					"before loading a conversation")
+			return
+			}
 		if false isnt filename = AiAgentLoadControl()
 			{
+			.resetLastShown()
 			.FindControl(#webView).Set(.page)
 			.agent.LoadConversation(filename)
+			.On_RemoveAttachment()
 			}
 		}
 
-	agent:         false
-	model:         false
-	selectedModel: false
+	agent:             false
+	model:             false
+	selectedModel:     false
+	effort:            false
+	selectedEffort:    false
+	lastResponseModel: false
+	lastEffort:        false
 	NewValue(value, source)
 		{
 		if source is .model and .agent isnt false
 			{
 			.agent.SetModel(value)
 			.selectedModel = value
+			}
+		if source is .effort and .agent isnt false
+			{
+			.setReasoning(value)
+			.selectedEffort = value
 			}
 		if source is ets = .FindControl(#enterToSend)
 			.enterToSend = ets.Get()
@@ -413,8 +567,12 @@ Controller
 		if type is #tool and
 			(chunk.Prefix?("**Edit Code** ") or chunk.Prefix?("**Create Code** "))
 			{
-			.editLib = chunk.AfterFirst('`').BeforeFirst('`')
-			.editName = chunk.AfterFirst("` `").BeforeFirst('`')
+			header = chunk.BeforeFirst('\n')
+			.editLib = header.AfterFirst('`').BeforeFirst('`')
+			// Create includes an optional folder before the name.
+			.editName = header.Prefix?("**Create Code** ")
+				? header.BeforeLast('`').AfterLast('`')
+				: header.AfterFirst("` `").BeforeFirst('`')
 			}
 		webview.InsertAdjacentHTML("base64-sink", #beforeend, html)
 		}
@@ -587,13 +745,14 @@ Controller
 				return; // e.g. focus is in the editor, not the output
 			const sel = window.getSelection();
 			const text = (sel ? sel.toString() : '').trim();
-			if (text === '')
+			if (text === '' || text.length > 100 /*=max name length*/)
 				return;
-			if (text.length > 100 /*=max name length*/)
-				return;
-			// image beacon so the browser does not navigate (see SuneidoAPP)
-			new Image().src = 'suneido:/eval?AiAgentControl.GoTo("' +
-				encodeURIComponent(text) + '")';
+			const url = '/eval?AiAgentControl.GoTo(' +
+				encodeURIComponent(JSON.stringify(text)) + ')';
+			if (typeof window.suIframeSend === 'function')
+				window.suIframeSend(btoa(url)); // webgui iframe bridge
+			else
+				new Image().src = 'suneido:' + url; // native, without navigating
 		});
 		function scrollToBottom() {
 			if (isAtBottom) chatWrapper.scrollTop = chatWrapper.scrollHeight;
@@ -758,6 +917,8 @@ Controller
 		{
 		if .selectedModel isnt false
 			UserSettings.Put(.modelSettingKey, .selectedModel)
+		if .selectedEffort isnt false
+			UserSettings.Put(.effortSettingKey, .selectedEffort)
 		UserSettings.Put(#AiAgentControl_EnterToSend, .enterToSend)
 		.agent.Close()
 		}

@@ -81,7 +81,7 @@ Controller
 		data.Set_default("")
 		sumFields = Object()
 		sums = .buildSumFields(data, sumFields)
-		query = QueryHelper.ExtendColumns(QueryStripSort(.query), .sf, sumFields)
+		query = QueryHelper.ExtendColumns(Query.StripSort(.query), .sf, sumFields)
 		results = Query1('(' $ query $ ") summarize count" $ sums)
 		if results is false
 			results = [count: 0]

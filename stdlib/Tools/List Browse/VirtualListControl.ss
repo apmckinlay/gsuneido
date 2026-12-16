@@ -51,6 +51,11 @@ CommandParent
 				)
 		}
 
+	GetBaseQuery()
+		{
+		return .baseQuery
+		}
+
 	selectName: ""
 	SetQuery(query, columns = #(), filters = false, customKey = false, selectName = "",
 		.asof = false, .useQuery = #auto, _accessGoTo? = false)

@@ -64,19 +64,19 @@ class
 		}
 
 	// Designed to be called from ContinuousTests
-	RunOnServer(libs)
+	RunOnServer(libs, logFile = false)
 		{
 		libs = .ensureSetup(libs)
 		serverObserver = TestObserverForServerTests()
-		serverObserver.SetValues(ServerEval("TestRunner.RunAllFromServer", libs))
+		serverObserver.SetValues(ServerEval("TestRunner.RunAllFromServer", libs, logFile))
 
 		return serverObserver.DisplayValue("errors") $
 			serverObserver.DisplayValue("warnings") $ serverObserver.FinalResults()
 		}
 
-	RunAllFromServer(libs)
+	RunAllFromServer(libs, logFile = false)
 		{
-		observer = TestObserverForServerTests()
+		observer = TestObserverForServerTests(logFile)
 		tests = Object()
 		for lib in libs
 			.ForeachTest(lib)
@@ -210,7 +210,6 @@ class
 		observer.BeforeTest(name)
 
 		transBefore = Database.Transactions().Size()
-		td = Database.TempDest()
 		nc = Database.Cursors()
 		before = check_tables ? SystemChanges.GetState() : false
 
@@ -230,7 +229,6 @@ class
 
 		.checkTransactions(transBefore, observer)
 		.checkTables(check_tables, before, observer)
-		.checkTempDest(td, observer)
 		.checkCursors(nc, observer)
 
 		observer.AfterTest(name, m.time, dbgrowth: m.dbgrowth, memory: m.memory)
@@ -252,14 +250,6 @@ class
 
 		if "" isnt s = SystemChanges.CompareState(before)
 			.error(observer, "", s)
-		}
-
-	checkTempDest(td, observer)
-		{
-		curTempDest = Database.TempDest()
-		if curTempDest > td
-			.error(observer, "",
-				"didn't close all queries (tempdest grew by " $ (curTempDest - td) $ ')')
 		}
 
 	checkCursors(nc, observer)

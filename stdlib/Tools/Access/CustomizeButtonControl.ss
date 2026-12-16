@@ -10,7 +10,9 @@ Controller
 	{
 	Controls: (EnhancedButton, command: Customize, image: "gear.emf",
 		mouseEffect:, imagePadding: .1, tip: Customize)
-	New(.disable_default = false) { }
+	New(.disable_default = false)
+		{
+		}
 
 	Startup()
 		{
@@ -71,8 +73,8 @@ Controller
 		{
 		tabFields = Object()
 		tabs.Each({ tabFields.MergeUnion(it.CollectFields(customizable)) })
-		cols = QueryColumns(
-			query).Filter({ .findHeaderControl(it) isnt false or tabFields.Has?(it) })
+		cols = QueryColumns(query).
+			Filter({ .findHeaderControl(it) isnt false or tabFields.Has?(it) })
 
 		if key isnt false
 			cols.MergeUnion(QueryList("customizable_fields where custfield_name is " $
@@ -118,12 +120,11 @@ Controller
 		{
 		custom_tabs = Object()
 		tabs.Each({ custom_tabs.MergeUnion(it.CustomizableTabs()) })
-		if false isnt ctrl = .findHeaderControl(#Customizable)
-			{
-			customHeader = ctrl.TabName is false ? #Header : ctrl.TabName
-			if customHeader isnt CustomizeExpandControl.LayoutName
-				custom_tabs.Remove(customHeader).Add(customHeader, at: 0)
-			}
+		if false is ctrl = .findHeaderControl(#Customizable)
+			return custom_tabs
+		customHeader = ctrl.TabName is false ? #Header : ctrl.TabName
+		if customHeader isnt CustomizeExpandControl.LayoutName
+			custom_tabs.Remove(customHeader).Add(customHeader, at: 0)
 		return custom_tabs
 		}
 

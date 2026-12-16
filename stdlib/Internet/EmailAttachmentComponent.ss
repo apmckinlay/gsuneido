@@ -81,14 +81,12 @@ HtmlDivComponent
 						{|err|
 						EmailAttachmentComponent.CloseOverlay()
 						Print(LoadPakoError: err)
-						SuUI.GetCurrentWindow().ResetLoadLog()
 						throw "Failed to load pako.min.js"
 						})
 				},
 				{|err|
 				EmailAttachmentComponent.CloseOverlay()
 				Print(loadImageMagickError: err)
-				SuUI.GetCurrentWindow().ResetLoadLog()
 				throw "Failed to load magickApi.js"
 				})
 		}

@@ -45,7 +45,9 @@ Component
 		.CodeMirror-overwrite .CodeMirror-cursor {
 			border-color: red;
 		}
-		.CodeMirror-selected  { background-color: #308dfc !important; }
+		.CodeMirror-selected {
+			background-color: var(--su-selection-background, #add6ff) !important;
+		}
 		.CodeMirror-selectedtext { color: white; }
 		.CodeMirror-activeline-background {
 			background-color: var(--active-line-bg-color)

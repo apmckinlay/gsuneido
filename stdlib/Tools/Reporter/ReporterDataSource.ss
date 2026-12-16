@@ -66,7 +66,7 @@ PassthruController
 
 	sources:     false
 	all_sources: false
-	Authorized?(source_name = false, userRoles = false)
+	Authorized?(source_name = false, _userRoles = false)
 		{
 		if source_name is false
 			source_name = .SourceName()

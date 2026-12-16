@@ -3,19 +3,19 @@
 // Based on RFC 959: File Transfer Protocol (FTP), by J. Postel and J. Reynolds
 class
 	{
-	scCtrl:			false
-	scData:			false
-	verbose:		false
-	supportsMDTM:	true
-	remCWD:			"/"
-	resText:		""
-	resCode:		""
-	realPath:		""
-	realBase:		""
-	portNo:			0
+	scCtrl:  false
+	scData:  false
+	verbose: false
+	supportsMDTM: true
+	remCWD:   '/'
+	resText:  ""
+	resCode:  ""
+	realPath: ""
+	realBase: ""
+	portNo:   0
 
-	New(ftp_server, user = "anonymous", pass = "anonymous@", acct = "",
-		timeout = 60, .verbose = false)
+	New(ftp_server, user = #anonymous, pass = "anonymous@", acct = "", timeout = 60,
+		.verbose = false)
 		{
 		Assert(String?(user) and String?(pass) and String?(acct))
 		Assert(Number?(timeout) and timeout > 0)
@@ -24,9 +24,9 @@ class
 		.getResponse()
 		.checkResponse("220", "error connecting to " $ ftp_server)
 		.loginAccount(user, pass, acct)
-		.sendCommand("TYPE I")	// don't realy need ASCII type, so to avoid switching,
-		.checkResponse("200")	// just stick with IMAGE (SIZE command needs this also)
-		.ChDir()				// get current directory
+		.sendCommand("TYPE I") // don't realy need ASCII type, so to avoid switching,
+		.checkResponse("200") // just stick with IMAGE (SIZE command needs this also)
+		.ChDir() // get current directory
 		}
 
 	loginAccount(user, pass, acct)
@@ -46,21 +46,21 @@ class
 		// Returns the (new) working directory
 		// Use wo name, "" or "." to get the current working directory
 		Assert(String?(name))
-		if name isnt "" and name isnt "."
+		if name isnt "" and name isnt '.'
 			{
 			.splitAndSetPath(name)
 			.sendCommand("CWD " $ .realPath $ .realBase)
 			.checkResponse("250")
 			}
-		.sendCommand("PWD")
+		.sendCommand(#PWD)
 		.checkResponse("257")
 		if false is (.remCWD = .resText.Extract('"(.*)"'))
 			throw "FTP: malformed PWD response: " $ .resText
-		.remCWD $= .remCWD.Suffix?('/') ? '' : '/'
+		.remCWD $= .remCWD.Suffix?('/') ? "" : '/'
 		return .remCWD
 		}
 
-	Del(fileName)				// Delete file
+	Del(fileName) // Delete file
 		{
 		Assert(String?(fileName))
 		.splitAndSetPath(fileName)
@@ -77,6 +77,12 @@ class
 		Assert(String?(path))
 		Assert(Boolean?(files) and Boolean?(details))
 		.remDir(path, files, details, caseSense: false)
+		}
+
+	GetDirCommand(path = "*.*")
+		{
+		ob = .splitPath(path, .remCWD)
+		return ("LIST " $ ob.realPath).RightTrim()
 		}
 
 	Get(remName, locName = "", resume = false, callBack = false, bufSize = 1024)
@@ -104,7 +110,7 @@ class
 		fileSize = dir[0].size
 		dir = Dir1(locName, files:)
 		if dir isnt false and dir isnt Paths.Basename(locName)
-			throw "FTP: local filename conflict (" $ dir $ ")"
+			throw "FTP: local filename conflict (" $ dir $ ')'
 
 		.download(remName, locName, resume, callBack, bufSize, dir, fileSize)
 		}
@@ -122,16 +128,16 @@ class
 			}
 		.createDataSocket()
 		if offset isnt 0 and .sendCommand("REST " $ offset) isnt "350"
-			offset = 0			// server doesn't support resuming
-		File(locName, offset is 0 ? "w" : "a")
+			offset = 0 // server doesn't support resuming
+		File(locName, offset is 0 ? 'w' : 'a')
 			{|f|
 			.sendCommand("RETR " $ remName)
 			.checkResponse("150|125")
-			while (offset < fileSize)
+			while offset < fileSize
 				{
-				if (false isnt callBack and not callBack(fileSize - offset))
+				if false isnt callBack and not callBack(fileSize - offset)
 					{
-					.sendCommand("ABOR")
+					.sendCommand(#ABOR)
 					break
 					}
 				buffer = .scData.Read(Min(bufSize, fileSize - offset))
@@ -142,7 +148,7 @@ class
 		.closeDataSocket()
 		}
 
-	MkDir(name)					// Make a directory
+	MkDir(name) // Make a directory
 		{
 		Assert(String?(name))
 		.splitAndSetPath(name)
@@ -159,15 +165,15 @@ class
 		Assert(Number?(bufSize) and bufSize > 0)
 		Assert(callBack is false or Function?(callBack))
 
-		if (false isnt (remName $ locName).Extract("[*?]+"))
+		if false isnt (remName $ locName).Extract("[*?]+")
 			throw "FTP: no wildcards allowed in path or filename"
 		dir = Dir1(locName, details:, files:)
 		if dir is false
 			throw "FTP: no such local file"
 		if Paths.Basename(remName) is ""
 			{
-			if (dir.name isnt Paths.Basename(locName).RightTrim())
-				throw "FTP: local filename conflict (" $ dir.name $ ")"
+			if dir.name isnt Paths.Basename(locName).RightTrim()
+				throw "FTP: local filename conflict (" $ dir.name $ ')'
 			remName $= dir.name
 			}
 		.splitAndSetPath(remName)
@@ -189,20 +195,20 @@ class
 		File(locName, 'r')
 			{|f|
 			.createDataSocket()
-			if (offset isnt 0 and .sendCommand("REST " $ offset) is "350")
-				f.seek(offset)		// server supports resuming
+			if offset isnt 0 and .sendCommand("REST " $ offset) is "350"
+				f.seek(offset) // server supports resuming
 			else
 				offset = 0
 			.sendCommand("STOR " $ remName)
 			.checkResponse("150|125")
-			while (offset < filesize)
+			while offset < filesize
 				{
-				if (false isnt callBack and not callBack(filesize - offset))
+				if false isnt callBack and not callBack(filesize - offset)
 					{
-					.sendCommand("ABOR")
+					.sendCommand(#ABOR)
 					break
 					}
-				buffer = f.Read( Min(bufSize, filesize - offset))
+				buffer = f.Read(Min(bufSize, filesize - offset))
 				.scData.Write(buffer)
 				offset += buffer.Size()
 				}
@@ -210,7 +216,7 @@ class
 			}
 		}
 
-	Ren(oldName, newName)		// Rename file or directory
+	Ren(oldName, newName) // Rename file or directory
 		{
 		Assert(String?(oldName) and String?(newName))
 		newName = newName.RightTrim()
@@ -227,21 +233,21 @@ class
 		.checkResponse("250")
 		}
 
-	RmDir(name)					// Remove a directory
+	RmDir(name) // Remove a directory
 		{
 		Assert(String?(name))
 		dir = .remDir(name)
 		if dir.Size() isnt 1 or not dir[0].Suffix?('/')
 			throw "FTP: no such remote directory"
-		.sendCommand("RMD " $ .realPath $ dir[0][.. -1])
+		.sendCommand("RMD " $ .realPath $ dir[0][..-1])
 		.checkResponse("250")
 		}
 
 	checkResponse(prefix, msg = "communication error")
 		{
-		if false is .resCode.Match("^" $ prefix)
+		if false is .resCode.Match('^' $ prefix)
 			if .resCode is "553"
-				throw "FTP: " $ .resText[4 ..]
+				throw "FTP: " $ .resText[4..]
 			else
 				throw "FTP: " $ msg $ " (Expected " $ prefix $ ", got " $ .resCode $ ')'
 		}
@@ -256,26 +262,26 @@ class
 
 	createDataSocket()
 		{
-		.sendCommand("PASV")
+		.sendCommand(#PASV)
 		.checkResponse("227")
 
 		ipAddress = ""
 		portNo = i = 0
-		if (false isnt ipSpecs = .resText.Extract("\d+,\d+,\d+,\d+,\d+,\d+"))
-			for part in ipSpecs.Split(",")
+		if false isnt ipSpecs = .resText.Extract("\d+,\d+,\d+,\d+,\d+,\d+")
+			for part in ipSpecs.Split(',')
 				if part.Number?()
 					{
 					val = Number(part)
-					if (val >= 0 and val <= 255)
-						if (++i < 5)
-							ipAddress $= val $ "."
+					if val >= 0 and val <= 255
+						if ++i < 5
+							ipAddress $= val $ '.'
 						else
 							portNo = (portNo << 8) + val
 					}
 		if i isnt 6
 			throw ("FTP: malformed PASV response: " $ .resText)
 		.portNo = portNo
-		.scData = SocketClient(ipAddress[.. -1], portNo)
+		.scData = SocketClient(ipAddress[..-1], portNo)
 		}
 
 	doVerbose(string)
@@ -289,10 +295,10 @@ class
 	getResponse()
 		{
 		.resText = resp = .scCtrl.Readline()
-		.resCode = .resText[.. 3]
+		.resCode = .resText[..3]
 		if .resCode !~ "^[1-5]\d\d"
 			throw "FTP: malformed response: " $ .resText
-		while (not resp.Prefix?(.resCode $ ' '))
+		while not resp.Prefix?(.resCode $ ' ')
 			{
 			resp = .scCtrl.Readline()
 			.resText $= '\n' $ resp
@@ -316,21 +322,22 @@ class
 			return false
 		dirEntry = Object(name: "", size: -1, date: Date("01/01/1970"), attr: 0)
 		// So .size defaults to -1  and .date to 01/01/1970 if not supplied
-		if line[0] is '+'		// EPLF
+		if line[0] is '+' // EPLF
 			return .eplf(line, dirEntry)
-		else if "bcdlps-".Has?(line[0])	// UNIX-style etc
+		else if "bcdlps-".Has?(line[0]) // UNIX-style etc
 			return .unix(line, dirEntry)
-		else if line =~ "^[01]\d-\d\d-\d\d  [01]\d:\d\d[AP]M"	// MSDOS
+		else if line =~ "^[01]\d-\d\d-\d\d  [01]\d:\d\d[AP]M" // MSDOS
 			return .mdos(line, dirEntry)
-		else if (false isnt part =
-			line.Extract("\d.*( [ 123]\d-[A-Z][A-Z][A-Z]-\d\d\d\d \d\d:\d\d(:\d\d)? )"))
-			if (false isnt dirEntry.date = Date(part))	// Multinet, non-Multinet Vms
+		else if false isnt part =
+			line.Extract("\d.*( [ 123]\d-[A-Z][A-Z][A-Z]-\d\d\d\d \d\d:\d\d(:\d\d)? )")
+			if false isnt dirEntry.date = Date(part)
+				// Multinet, non-Multinet Vms
 				{
 				dirEntry.name = line[.. line.Find("")]
 				if dirEntry.name.Suffix?(".DIR")
 					{
 					dirEntry.attr = FILE_ATTRIBUTE.DIRECTORY
-					dirEntry.name = dirEntry.name[.. -4]
+					dirEntry.name = dirEntry.name[..-4]
 					}
 				return dirEntry
 				}
@@ -361,8 +368,8 @@ class
 			dirEntry.attr |= line[0] is 'd' ? FILE_ATTRIBUTE.DIRECTORY : 0
 			part = line.Extract(" ([A-Z][a-z][a-z] [ 123]\d ( \d\d\d\d|[012]\d:\d\d)) ")
 			if part isnt false
-				if (false isnt dirEntry.date = Date(part))
-					if (dirEntry.date > Date() and dirEntry.date.MinusMonths(Date()) < 12)
+				if false isnt dirEntry.date = Date(part)
+					if dirEntry.date > Date() and dirEntry.date.MinusMonths(Date()) < 12
 						dirEntry.date = dirEntry.date.Plus(years: -1)
 			dirEntry.size = Number(line.Extract(" ([0-9]+) +" $ part $ ".*"))
 			return dirEntry
@@ -372,10 +379,10 @@ class
 
 	mdos(line, dirEntry)
 		{
-		if (false isnt dirEntry.date = Date(line[.. 17]))
+		if false isnt dirEntry.date = Date(line[..17])
 			{
 			dirEntry.name = line.Extract("[^ ]+$")
-			if (line.Has?("<DIR>"))
+			if line.Has?("<DIR>")
 				dirEntry.attr = FILE_ATTRIBUTE.DIRECTORY
 			else
 				dirEntry.size = Number(line.Extract(" \d\d* ").Trim())
@@ -408,10 +415,8 @@ class
 		forever
 			{
 			try
-				{
 				if false is resp = .scData.Readline()
 					break
-				}
 			catch
 				break
 			dir.Add(resp)
@@ -430,13 +435,13 @@ class
 			}
 		fmask = realBase
 		// empty mask and '"', '*' or '?' in path returns empty fmask
-		if fmask is ""  or false isnt realPath.Extract("[\"*?]+")
-			return ''
+		if fmask is "" or false isnt realPath.Extract('["*?]+')
+			return ""
 
 		if fmask.Size() > 2 and fmask.Suffix?(".*")
-			fmask = fmask[.. -2]
-		fmask = "(?q)" $ fmask.Replace("?", "(?-q).(?q)").
-			Replace("*", "(?-q).*(?q)") $ "(?-q)$"
+			fmask = fmask[..-2]
+		fmask = "(?q)" $ fmask.Replace('?', "(?-q).(?q)").Replace('*', "(?-q).*(?q)") $
+			"(?-q)$"
 		return (caseSense ? "" : "(?i)") $ fmask
 		}
 
@@ -451,9 +456,9 @@ class
 						continue
 					if 0 isnt (entry.attr & FILE_ATTRIBUTE.DIRECTORY)
 						{
-						if files or entry.name is "." or entry.name is ".."
+						if files or entry.name is '.' or entry.name is ".."
 							continue
-						entry.name $= "/"
+						entry.name $= '/'
 						}
 					else if details
 						.dirDetails(entry)
@@ -462,6 +467,7 @@ class
 					}
 		return list
 		}
+
 	dirDetails(entry)
 		{
 		// try to get filedate with MDTM command if not or
@@ -473,9 +479,9 @@ class
 				{
 				if .resText.Size() is 18
 					{
-					date = .resText[-14 ..]
+					date = .resText[-14..]
 					if date.Numeric?()
-						if false isnt (date = Date('#' $ date / 1000000))
+						if false isnt (date = Date('#' $ date/1_000_000))
 							{
 							entry.date = date
 							.supportsMDTM = true
@@ -491,7 +497,7 @@ class
 			{
 			.sendCommand("SIZE " $ .realPath $ entry.name)
 			.checkResponse("213")
-			entry.size = Number(.resText[4 ..])
+			entry.size = Number(.resText[4..])
 			}
 		}
 
@@ -513,14 +519,17 @@ class
 
 	splitPath(path, remCWD = '/')
 		{
-		if path.Has?(":")
+		if path.Has?(':')
 			throw "FTP: no ':' allowed in path"
 		// translate '\' to '/', remove repeating '/' (except at start),
 		// dummy spaces, only spaces as filename (at end) equals "."
-		path = path.Tr("\\", "/").Replace("(/[^/]+/)[/]+", "\1").Replace(" +/", "/").
+		path = path.
+			Tr('\\', '/').
+			Replace("(/[^/]+/)[/]+", "\1").
+			Replace(" +/", '/').
 			Replace("/ +$", "/.")
 		// prefix with CWD if not absolute
-		path = (path.Prefix?('/') ? '' : remCWD) $ path
+		path = (path.Prefix?('/') ? "" : remCWD) $ path
 		if path.Size() > 252
 			throw "FTP: path too long"
 
@@ -528,7 +537,7 @@ class
 		realPath = path.BeforeLast('/') $ '/'
 		if realPath.Prefix?(remCWD)
 			realPath = realPath.AfterFirst(remCWD)
-		if false isnt realPath.Extract("[\"*?<>|]+")
+		if false isnt realPath.Extract('["*?<>|]+')
 			throw "FTP: path contains invalid characters"
 
 		return Object(:realBase, :realPath)
@@ -536,17 +545,17 @@ class
 
 	Close()
 		{
-		if (.scCtrl isnt false)
+		if .scCtrl isnt false
 			{
 			try
 				{
-				.scCtrl.Writeline("ABORT")
-				if (.scData isnt false)
+				.scCtrl.Writeline(#ABORT)
+				if .scData isnt false
 					{
 					.scData.Close()
 					.scData = false
 					}
-				.scCtrl.Writeline("QUIT")
+				.scCtrl.Writeline(#QUIT)
 				}
 			.scCtrl.Close()
 			.scCtrl = false

@@ -1,12 +1,12 @@
 // Copyright (C) 2014 Suneido Software Corp. All rights reserved worldwide.
 class
 	{
-	title: "Onsite Continuous Tests"
-	Bucket: 'continuoustests'
+	title:  "Onsite Continuous Tests"
+	Bucket: #continuoustests
 	Run(testType, bookCheckOnly = false)
 		{
-		Database.SessionId('(continuous_tests)')
-		testGroup = Sys.Client?() ? 'Client/Server' : 'Standalone'
+		Database.SessionId("(continuous_tests)")
+		testGroup = Sys.Client?() ? "Client/Server" : #Standalone
 		if false is testInfoOb = .getTestInfo(testType)
 			{
 			.SendResults(.title $ " - FAILED invalid Go File - Invalid testType",
@@ -14,32 +14,31 @@ class
 			return
 			}
 
-		resultFileName = 'stillRunningResults.txt'
+		resultFileName = "stillRunningResults.txt"
 		if not FileExists?(resultFileName)
 			.putFile(resultFileName,
-				testGroup $ " Tests Started at " $ Display(date = Date()) $
-				' (' $ date.UTC() $ ')\r\n')
+				testGroup $ " Tests Started at " $ Display(date = Date()) $ " (" $
+					date.UTC() $ ")\r\n")
 
-		skipTags = Object('win32', 'installedSystem')
+		skipTags = [#win32, #installedSystem]
 		if not Sys.Windows?()
-			skipTags.Add('windows')
+			skipTags.Add(#windows)
 
-		if testInfoOb.Member?('additionalSkip')
+		if testInfoOb.Member?(#additionalSkip)
 			skipTags.Add(@testInfoOb.additionalSkip)
 
-		AddFile(resultFileName, "FAILED - " $ testInfoOb.type $
-			" started but did not finish\r\n")
-		ErrorLog(Timestamp().ShortDateTime() $ ' Started ' $ testInfoOb.type)
+		AddFile(resultFileName,
+			"FAILED - " $ testInfoOb.type $ " started but did not finish\r\n")
+		ErrorLog(Timestamp().ShortDateTime() $ " Started " $ testInfoOb.type)
 		results = .runTests(testInfoOb, skipTags, bookCheckOnly)
-
 		.addResultsToFile(testInfoOb.type, results, resultFileName)
 		}
 
 	getTestInfo(testType)
 		{
-		if testType is 'ServerContinuousTestInfo'
-			return ServerSuneido.Get('ServerContinuousTestInfo')
-		continuousTestTypes = GetContributions('ContinuousTestTypes')
+		if testType is #ServerContinuousTestInfo
+			return ServerSuneido.Get(#ServerContinuousTestInfo)
+		continuousTestTypes = GetContributions(#ContinuousTestTypes)
 		return continuousTestTypes.FindOne({ it.type is testType })
 		}
 
@@ -47,35 +46,35 @@ class
 		{
 		.DisableSuneidoVariables(testInfoOb)
 
-		results = ''
+		results = ""
 		try
 			{
 			// use tables - only stdlib, axonlib used at this point
 			// loop through testInfoOb.libs and use them.
 			if not Sys.Client?()
 				{
-				if Libraries().Has?('configlib')
-					Unuse('configlib')
+				if Libraries().Has?(#configlib)
+					Unuse(#configlib)
 				for lib in testInfoOb.libs
 					Use(lib)
 				LibraryTags.Reset()
 				}
 
 			additionalServerTests? =
-				testInfoOb.GetDefault('testGroup', '') is 'Client/Server'
+				testInfoOb.GetDefault(#testGroup, "") is "Client/Server"
 
-			results = ContinuousTests(noData?: testInfoOb.GetDefault('noData?', false),
-				currency: testInfoOb.GetDefault('currency', 'USD'),
+			results = ContinuousTests(noData?: testInfoOb.GetDefault(#noData?, false),
+				currency: testInfoOb.GetDefault(#currency, #USD),
 				:skipTags,
-				dept?: testInfoOb.GetDefault('dept?', true),
+				dept?: testInfoOb.GetDefault(#dept?, true),
 				:additionalServerTests?, :bookCheckOnly,
-				sujs?: testInfoOb.GetDefault('sujs?', false),
-				testType: testInfoOb.GetDefault('type', ''))
+				sujs?: testInfoOb.GetDefault(#sujs?, false),
+				testType: testInfoOb.GetDefault(#type, ""))
 			}
 		catch (err)
-			results = 'ERROR: ' $ err
+			results = "ERROR: " $ err
 
-		results $= '\r\n' $ ContinuousTests_ErrorLogs()
+		results $= "\r\n" $ ContinuousTests_ErrorLogs()
 		if not bookCheckOnly
 			results = .checkLibs(testInfoOb, results)
 		return .CheckBook(results, testInfoOb)
@@ -83,21 +82,21 @@ class
 
 	DisableSuneidoVariables(params)
 		{
-		if params.GetDefault('disableCompanyTableChecking?', false) is true
+		if params.GetDefault(#disableCompanyTableChecking?, false) is true
 			Suneido.DisableCompanyTableChecking = ""
 		}
 
 	checkLibs(testInfoOb, results)
 		{
-		if testInfoOb.GetDefault('skipLibCheck?', false) is false
+		if testInfoOb.GetDefault(#skipLibCheck?, false) is false
 			{
 			libs = Libraries()
-			if testInfoOb.Member?('additionalSkip')
+			if testInfoOb.Member?(#additionalSkip)
 				{
 				libs = libs.Difference(testInfoOb.additionalSkip)
-				results $= '\r\nChecking Libraries: ' $ libs.Join(',')
+				results $= "\r\nChecking Libraries: " $ libs.Join(',')
 				}
-			results $= '\r\n'
+			results $= "\r\n"
 			try
 				results $= Continuous_CheckLibraries(libs)
 			catch (err)
@@ -108,118 +107,115 @@ class
 
 	CheckBook(results, testInfoOb)
 		{
-ErrorLog(Timestamp().ShortDateTime() $ ' start book check')
-		if testInfoOb.GetDefault('skipBookCheck?', false) is false
+		ErrorLog(Timestamp().ShortDateTime() $ " start book check")
+		if testInfoOb.GetDefault(#skipBookCheck?, false) is false
 			try
-				{
-				Plugins().ForeachContribution('ContinuousTests', 'bookCheck', showErrors:)
-					{ |x|
+				Plugins().ForeachContribution(#ContinuousTests, #bookCheck, showErrors:)
+					{|x|
 					results $= (x.bookCheck)()
 					}
-				}
 			catch (err)
-				results $= '\r\n\r\n' $ err
+				results $= "\r\n\r\n" $ err
 
-ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
+		ErrorLog(Timestamp().ShortDateTime() $ " end book check")
 		return results
 		}
 
 	addResultsToFile(testType, results, resultFileName)
 		{
 		prevResults = .getFile(resultFileName)
-		prevResults = prevResults is false ? ''
-			: prevResults.Replace("FAILED - " $ testType $
-				" started but did not finish", "")
+		prevResults = prevResults is false
+			? ""
+			: prevResults.Replace("FAILED - " $ testType $ " started but did not finish",
+				"")
 
 		.putFile(resultFileName, prevResults $ .FormatResultContent(results, testType))
 		}
 
 	ErrorSpan: `<span class='error'>ERROR</span>`
-	WarnSpan: `<span class='warning'>WARNING</span>`
+	WarnSpan:  `<span class='warning'>WARNING</span>`
 
 	FormatResultContent(results, testSetName)
 		{
-		status = ''
+		status = ""
 		if results =~ .ErrorRegex
 			status = .ErrorSpan
-		else if results.Has?("WARNING")
+		else if results.Has?(#WARNING)
 			status = .WarnSpan
 
-		summary = Xml('summary', status $ .Padding $ testSetName $ .Padding)
+		summary = Xml(#summary, status $ .Padding $ testSetName $ .Padding)
 		text = Xml('p', results.Trim())
-		return Xml('details', summary $ text )
+		return Xml(#details, summary $ text)
 		}
 
 	// called from local continuous test script
 	SendEmail(testGroup, testType, newExes? = false)
 		{
-		testGroupLabel = testGroup $ (newExes? ? ' Latest Exe' : '')
-		for subfolder in #('timeout_gsport', 'timeout_gdev',
-			'sujsweb_gdev', 'sujsweb_gsport')
-			{
-			if DirExists?('../' $ subfolder)
+		testGroupLabel = testGroup $ (newExes? ? " Latest Exe" : "")
+		for subfolder in #(timeout_gsport, timeout_gdev,
+			sujsweb_gdev, sujsweb_gsport)
+			if DirExists?("../" $ subfolder)
 				{
-				extra = ''
-				if false is result =
-					.getFile('../' $ subfolder $ '/stillRunningResults.txt')
+				extra = ""
+				if false is
+					result = .getFile("../" $ subfolder $ "/stillRunningResults.txt")
 					{
 					extra = .snapshotTimeoutTesterFolder(subfolder)
-					result = 'ERROR: Missing Timeout/SuJsWeb Tester result from ' $
+					result = "ERROR: Missing Timeout/SuJsWeb Tester result from " $
 						subfolder $ extra
 					}
 				else if result =~ .ErrorRegex
 					extra = .snapshotTimeoutTesterFolder(subfolder)
-				AddFile('stillRunningResults.txt', '\r\n' $ result $ extra)
+				AddFile("stillRunningResults.txt", "\r\n" $ result $ extra)
 				}
-			}
 
-		AddFile('stillRunningResults.txt',
-			'\r\n' $ testGroupLabel $ ' Tests Ended at ' $ Display(Date()))
+		AddFile("stillRunningResults.txt",
+			"\r\n" $ testGroupLabel $ " Tests Ended at " $ Display(Date()))
 		fileName = .buildFileName(testType, newExes?)
-		fileOb = .buildFormatedResultsFile(.getFile('stillRunningResults.txt'),
+		fileOb = .buildFormatedResultsFile(.getFile("stillRunningResults.txt"),
 			fileName, testGroupLabel)
 
-		message = ''
-		Plugins().ForeachContribution('ContinuousTests', 'buildMessage')
-			{ |x|
+		message = ""
+		Plugins().ForeachContribution(#ContinuousTests, #buildMessage)
+			{|x|
 			message $= (x.buildMessage)(.title, fileOb.status, fileOb.filename)
 			}
 
-		.deleteFile('stillRunningResults.txt')
-		.SendResults(.title $ ' - ' $ fileOb.title, message)
+		.deleteFile("stillRunningResults.txt")
+		.SendResults(.title $ " - " $ fileOb.title, message)
 		}
 
 	buildFileName(testType, newExes?)
 		{
 		suffix = '_' $ testType
 		if newExes?
-			suffix $= '_latestExe'
-		return 'results' $ suffix $ '.txt'
+			suffix $= "_latestExe"
+		return "results" $ suffix $ ".txt"
 		}
 
 	snapshotTimeoutTesterFolder(timeoutFolder)
 		{
-		failedDir = '../' $ timeoutFolder $ '_failedbak'
+		failedDir = "../" $ timeoutFolder $ "_failedbak"
 		if DirExists?(failedDir)
 			DeleteDir(failedDir)
 		EnsureDir(failedDir)
 		try
-			failed = MirrorDir('../' $ timeoutFolder, failedDir)
+			failed = MirrorDir("../" $ timeoutFolder, failedDir)
 		catch (err)
-			failed = Object(err)
-		return '\r\nThe ' $ timeoutFolder $ ' is copied to ' $ failedDir $
-			Opt(', (Except ', failed.Join(','), ')')
+			failed = [err]
+		return "\r\nThe " $ timeoutFolder $ " is copied to " $ failedDir $
+			Opt(", (Except ", failed.Join(','), ')')
 		}
 
 	buildFormatedResultsFile(message, filename, testGroupLabel)
 		{
 		results = .htmlFormatResults(message)
-		results.filename = filename.Replace('.txt$', '') $
-			(results.status is 'FAILED' ? Display(Date()).Replace('#', '') : '') $ '.html'
+		results.filename = filename.Replace(".txt$", "") $
+			(results.status is "FAILED" ? Display(Date()).Replace('#', "") : "") $ ".html"
 		results.title = testGroupLabel $ ' ' $ results.status
 		headTag = '<html><head><meta charset="ascii"><title>' $
-			XmlEntityEncode(results.title) $ '</title>' $ .Style() $ '</head>'
-		results.text = headTag $ '<body><pre>' $ results.text $ '</pre></body></html>'
+			XmlEntityEncode(results.title) $ "</title>" $ .Style() $ "</head>"
+		results.text = headTag $ "<body><pre>" $ results.text $ "</pre></body></html>"
 		.putFile(results.filename, results.text)
 		return results
 		}
@@ -231,40 +227,40 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 		summary = `summary { display: flex; align-items: center;}` $
 			`summary::before { content: "\25B8"; font-size: 20px; }` $
 			`summary:hover { cursor: pointer; }`
-		return Xml('style', summary $ error $ warning )
+		return Xml(#style, summary $ error $ warning)
 		}
 
 	minTestResultSize: 8
-	ErrorRegex: "\<(ERROR|FAIL|FATAL)"
-	Padding: "===================="
+	ErrorRegex:        "\<(ERROR|FAIL|FATAL)"
+	Padding:           "===================="
 	htmlFormatResults(message, heading = false)
 		{
 		text = heading isnt false
 			? "<h3>" $ heading $ "</h3>"
 			: "<h3>Continuous Tests Results</h3>"
-		text $= Opt("<pre>",.GetChangeFileText().Trim(),"</pre>")
-		status = 'PASSED'
+		text $= Opt("<pre>", .GetChangeFileText().Trim(), "</pre>")
+		status = #PASSED
 		messageOb = message.Lines()
 		for line in messageOb
 			{
 			if .CheckForError(line)
 				{
-				line = '<span style="color: red">' $ line $ '</span>'
-				status = 'FAILED'
+				line = '<span style="color: red">' $ line $ "</span>"
+				status = #FAILED
 				}
 			else if .CheckForWarning(line)
 				{
-				line = '<span style="color: orange">' $ line $ '</span>'
-				if status isnt 'FAILED'
-					status = 'WARNING'
+				line = '<span style="color: orange">' $ line $ "</span>"
+				if status isnt #FAILED
+					status = #WARNING
 				}
-			text $= line $ '\r\n'
+			text $= line $ "\r\n"
 			}
 		if messageOb.RemoveIf(#Blank?).Size() < .minTestResultSize
 			{
 			text $= '<span style="color: red">Missing too much content, something went ' $
-				'wrong with the tests</span>'
-			status = 'FAILED'
+				"wrong with the tests</span>"
+			status = #FAILED
 			}
 		return Object(:status, :text)
 		}
@@ -276,25 +272,25 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 
 	CheckForWarning(line)
 		{
-		return line.Has?("WARNING") and line !~ .Padding
+		return line.Has?(#WARNING) and line !~ .Padding
 		}
 
 	GetChangeFileText()
 		{
 		if false is change = .getFile(`../` $ .ChangesResultFile)
-			change = ''
+			change = ""
 		else
-			change = 'Continuous Triggered by ' $ change
+			change = "Continuous Triggered by " $ change
 		return change
 		}
 
 	SendResults(subject, message)
 		{
-		if false is send = OptContribution('ContinuousTestSendResults', false)
+		if false is send = OptContribution(#ContinuousTestSendResults, false)
 			return
-		groups = Object('programmers')
-		if subject.Suffix?('FAILED') or message.Has?('ERROR:')
-			groups.Add('failed_continuous_tests')
+		groups = [#programmers]
+		if subject.Suffix?(#FAILED) or message.Has?("ERROR:")
+			groups.Add(#failed_continuous_tests)
 		send(groups, subject, message)
 		}
 
@@ -307,13 +303,13 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 			.copyExes(mem, copyMap[mem], errors, copyMap)
 
 		compareErrors = Object()
-		errors.Each({ compareErrors.Add('\t' $ it.Join('\r\n\t')) })
+		errors.Each({ compareErrors.Add('\t' $ it.Join("\r\n\t")) })
 		if compareErrors.RemoveIf({ it.Blank?() }).NotEmpty?()
-			.SendResults(.continuousTestType() $ ' - Check Latest Exes FAILED',
-				'Errors Encountered:\r\n' $ compareErrors.Join('\t\r\n'))
+			.SendResults(.continuousTestType() $ " - Check Latest Exes FAILED",
+				"Errors Encountered:\r\n" $ compareErrors.Join("\t\r\n"))
 
 		return copyMap.Any?({ it.NotEmpty?() })
-			? copyMap.Map!({ it.message }).Values().Join('\r\n\r\n')
+			? copyMap.Map!({ it.message }).Values().Join("\r\n\r\n")
 			: false
 		}
 
@@ -344,21 +340,21 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 	*/
 	compareExes()
 		{
-		return (OptContribution('ContinuousTest_CompareExes',
-			{ return [copyMap: #(), errors: #()] }))()
+		return (OptContribution(#ContinuousTest_CompareExes,
+		{ return [copyMap: #(), errors: #()] }))()
 		}
 
 	copyExes(exeVersion, exeMap, errors, copyMap)
 		{
 		#(client, server).Each()
 			{|exeType|
-			path = Paths.Combine(exeMap.stdExePath, exeMap[exeType $ 'ExeStd'])
+			path = Paths.Combine(exeMap.stdExePath, exeMap[exeType $ "ExeStd"])
 			try
-				.copyFile(path, './' $ exeMap[exeType $ 'ExeTest'])
+				.copyFile(path, "./" $ exeMap[exeType $ "ExeTest"])
 			catch (error)
 				{
-				errors[exeVersion].
-					Add('Failed to copy exe: ' $ path $ ', (' $ error $ ')')
+				errors[exeVersion].Add("Failed to copy exe: " $ path $ ", (" $ error $
+						')')
 				copyMap.Delete(exeVersion)
 				}
 			}
@@ -372,22 +368,22 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 		// make the copy fail the next time
 		from = `"` $ Paths.ToLocal(from) $ `"`
 		to = `"` $ Paths.ToLocal(to) $ `"`
-		copyCmd = Sys.Windows?() ? 'copy /Y ' : 'cp -p '
+		copyCmd = Sys.Windows?() ? "copy /Y " : "cp -p "
 		if 0 isnt result = System(copyCmd $ from $ ' ' $ to)
-			throw 'system command failed with result: ' $ result
+			throw "system command failed with result: " $ result
 		}
 
-	ChangesResultFile: 'getChangesSucceeded.txt'
-	ForceRunFile: 'forceRun.txt'
-	importTable: 'continuous_test_import_history'
-	importDelimiter: '~~~'
+	ChangesResultFile: "getChangesSucceeded.txt"
+	ForceRunFile:      "forceRun.txt"
+	importTable:       #continuous_test_import_history
+	importDelimiter:   "~~~"
 	GetVersionControlChanges(forcedRun? = false)
 		{
 		.EnsureImportHistoryTable()
-		EnsureDir('exeFolder')
+		EnsureDir(#exeFolder)
 		.deleteFile(.ChangesResultFile)
 		instance = .continuousTestType()
-		lastImport = ''
+		lastImport = ""
 		try
 			{
 			forcedRun? = .checkForceRunFile(forcedRun?)
@@ -401,15 +397,14 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 				changes = changes.BeforeFirst(.importDelimiter)
 				}
 
-			if changes is '' and latestSuneido is false and not forcedRun?
+			if changes is "" and latestSuneido is false and not forcedRun?
 				return
 			}
 		catch (err)
 			{
 			try
-				.SendResults(instance $
-					" - Import Version Control Changes FAILED", 'Instance: ' $
-					instance $ '\r\n' $ err)
+				.SendResults(instance $ " - Import Version Control Changes FAILED",
+					"Instance: " $ instance $ "\r\n" $ err)
 			return
 			}
 
@@ -421,19 +416,18 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 	//exported for tests
 	updateImportHistory(lastImport)
 		{
-		lastImportTime = lastImport is ''
+		lastImportTime = lastImport is ""
 			? Display(Timestamp())
 			: '#' $ lastImport
-		QueryDo('update ' $ .importTable $
-			' set ct_import_time = ' $ lastImportTime)
+		QueryDo("update " $ .importTable $ " set ct_import_time = " $ lastImportTime)
 		}
 
 	EnsureImportHistoryTable()
 		{
 		if false is TableExists?(.importTable)
 			{
-			Database('ensure ' $ .importTable $ '  (ct_import_time) key ()')
-			QueryOutput(.importTable, [ct_import_time: Timestamp().Minus(hours:12)])
+			Database("ensure " $ .importTable $ "  (ct_import_time) key ()")
+			QueryOutput(.importTable, [ct_import_time: Timestamp().Minus(hours: 12)])
 			}
 		}
 
@@ -445,35 +439,36 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 		return forcedRun?
 		}
 
-	exportDir: 'SvcChangesExported'
+	exportDir: #SvcChangesExported
 	getMasterChanges()
 		{
 		EnsureDir(.exportDir)
 
-		lastDate = QueryLast(.importTable $ ' sort ct_import_time').ct_import_time
+		lastDate = QueryLast(.importTable $ " sort ct_import_time").ct_import_time
 
 		if lastDate < Date().Minus(days: 14)
 			{
-			.SendResults('Out of date test instance', 'Last recorded import of code ' $
-				'was older than 14 days.  The following instance will need to be ' $
-				'manually fixed.\r\nFrom: ' $ GetCurrentDirectory())
+			.SendResults("Out of date test instance",
+				"Last recorded import of code " $
+					"was older than 14 days.  The following instance will need to be " $
+					"manually fixed.\r\nFrom: " $ GetCurrentDirectory())
 			return false
 			}
 
-		changes = ''
+		changes = ""
 		checksumOb = Object()
 		fileList = .getFileList(lastDate)
 		for file in fileList
 			{
 			.getZipFile(file)
 
-			Spawn(P.WAIT, 'unzip', '-o', 'SvcExports.zip', '-d', .exportDir)
+			Spawn(P.WAIT, #unzip, "-o", "SvcExports.zip", "-d", .exportDir)
 
-			changes $= .getFile(.exportDir $ '/Changes.txt')
-			.deleteFile(.exportDir $ '/Changes.txt')
+			changes $= .getFile(.exportDir $ "/Changes.txt")
+			.deleteFile(.exportDir $ "/Changes.txt")
 
 			checksumOb = .collectChecksums()
-			for file in Dir(.exportDir $ '/*')
+			for file in Dir(.exportDir $ "/*")
 				{
 				if not TableExists?(file)
 					LibTreeModel.Create(file)
@@ -482,14 +477,12 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 				}
 			}
 
-		if checksumOb.NotEmpty?() and '' isnt msg = .compareChecksums(checksumOb)
-			{
+		if checksumOb.NotEmpty?() and "" isnt msg = .compareChecksums(checksumOb)
 			.SendResults(.continuousTestType() $ " - Verify Library Checksums FAILED",
-				'From: ' $ GetCurrentDirectory() $ '\r\n' $ msg)
-			}
+				"From: " $ GetCurrentDirectory() $ "\r\n" $ msg)
 
 		if not fileList.Empty?()
-			changes = changes $ .importDelimiter $ fileList.Last().Extract('\d+\.?\d+')
+			changes = changes $ .importDelimiter $ fileList.Last().Extract("\d+\.?\d+")
 
 		return changes
 		}
@@ -501,24 +494,26 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 
 	getFileList(lastDate)
 		{
-		fileList = Dir(.svcExportPath() $ '/*')
-		fileList = fileList.Filter(
-			{
-			date = it.Extract('\d+\.?\d+')
-			Date(lastDate) < Date(date)
-			}).Sort!()
+		fileList = Dir(.svcExportPath() $ "/*")
+		fileList = fileList.
+			Filter(
+				{
+				date = it.Extract("\d+\.?\d+")
+				Date(lastDate) < Date(date)
+				}).
+			Sort!()
 		return fileList
 		}
 
 	svcExportPath()
 		{
-		return OptContribution('ContinuousTest_LocalExportPath', '')
+		return OptContribution(#ContinuousTest_LocalExportPath, "")
 		}
 
 	getZipFile(file)
 		{
 		from = Paths.Combine(.svcExportPath(), file)
-		to = Paths.Combine(ExeDir(), 'SvcExports.zip')
+		to = Paths.Combine(ExeDir(), "SvcExports.zip")
 		if FileExists?(to)
 			.deleteFile(to)
 		Retry(maxRetries: 3)
@@ -532,20 +527,20 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 		msgs = Object()
 		if latestSuneido isnt false
 			msgs.Add(latestSuneido)
-		if masterChanges isnt ''
-			msgs.Add('Version Control Changes:\r\n' $ masterChanges)
+		if masterChanges isnt ""
+			msgs.Add("Version Control Changes:\r\n" $ masterChanges)
 		else if forcedRun?
-			msgs.Add('Forcing test run - No Changes found')
+			msgs.Add("Forcing test run - No Changes found")
 
-		return msgs.Join('\r\n\r\n')
+		return msgs.Join("\r\n\r\n")
 		}
 
 	collectChecksums()
 		{
-		if false is s = .getFile(.exportDir $ '/checksums.json')
+		if false is s = .getFile(.exportDir $ "/checksums.json")
 			return #()
 
-		.deleteFile(.exportDir $ '/checksums.json')
+		.deleteFile(.exportDir $ "/checksums.json")
 		return Json.Decode(s)
 		}
 
@@ -568,22 +563,21 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 		chksumLen = 10
 		compareOb.Each()
 			{
-			msgOb.Add(it.lib.RightFill(libFill, ' ') $
-				' - svc ' $ it.svc.LeftFill(chksumLen, ' ')  $
-				'; local ' $ it.local)
+			msgOb.Add(it.lib.RightFill(libFill, ' ') $ " - svc " $
+				it.svc.LeftFill(chksumLen, ' ') $ "; local " $ it.local)
 			}
 		return msgOb.Empty?()
-			? ''
-			: 'Checksum mismatches:\r\n\t' $ msgOb.Join('\r\n\t')
+			? ""
+			: "Checksum mismatches:\r\n\t" $ msgOb.Join("\r\n\t")
 		}
 
 	libsToCheck()
 		{
 		libs = Object()
-		continuousTestTypes = GetContributions('ContinuousTestTypes')
+		continuousTestTypes = GetContributions(#ContinuousTestTypes)
 		for testSet in continuousTestTypes
 			libs.MergeUnion(testSet.libs)
-		libs.Remove('configlib').Add('stdlib', at: 0)
+		libs.Remove(#configlib).Add(#stdlib, at: 0)
 		return libs
 		}
 
@@ -591,7 +585,7 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 		{
 		cksum = cksumOb.FindOne({ it.lib is lib })
 		if cksum is false
-			return Object(:lib, cksum: 'missing')
+			return Object(:lib, cksum: #missing)
 		return cksum
 		}
 
@@ -600,14 +594,17 @@ ErrorLog(Timestamp().ShortDateTime() $ ' end book check')
 		{
 		PutFile(file, text)
 		}
+
 	getFile(filename)
 		{
 		return GetFile(filename)
 		}
+
 	deleteFile(file)
 		{
 		DeleteFile(file)
 		}
+
 	checksumLibraries(libs = false, record_results = false, books = false)
 		{
 		return ChecksumLibraries(libs, record_results, books)

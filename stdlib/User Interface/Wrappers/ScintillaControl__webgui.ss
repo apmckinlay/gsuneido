@@ -23,8 +23,6 @@ Control
 		.findreplacedata = []
 
 		.ComponentArgs = [readonly, height, tabthrough]
-
-		.lastEvents = Object().Set_default(Object())
 		}
 
 	BaseStyling()
@@ -64,29 +62,16 @@ Control
 		return .Act(#SetReadOnly, .setReadOnly = readonly)
 		}
 
-	lastDirtyCallstack: ""
-	lastDirtyParams:    ""
-	SetReadOnlyLogging(name) // Extra logging for suggestion 25689, and 37312
+	SetReadOnlyLogging(name)
 		{
-		try
-			{
-			SuneidoLog("ERROR: ScintillaControl SetReadonly(true) when dirty",
-				calls: .callStack(),
-				params: Object(
-						:name,
-						dirty: .dirty,
-						modify: .GetModify(),
-						alreadyReadOnly: .GetReadOnly(),
-						lastModify: .logging_lastModify,
-						modifyFocused?: .logging_focusedModify?).
-					Merge(.lastEvents))
-			SuneidoLog("INFO: Error follow up log, last .Dirty? call stack",
-				calls: .lastDirtyCallstack, params: .lastDirtyParams)
-			SuRenderBackend().DumpStatus("ScintillaControl SetReadonly(true) when dirty")
-			}
-		catch (error)
-			SuneidoLog("ERROR: ScintillaControl.SetReadOnlyLogging encountered an error",
-				calls:, params: Object(:error, :name))
+		SuneidoLog("ERROR: ScintillaControl SetReadonly(true) when dirty",
+			calls: .callStack(),
+			params: Object(
+				:name,
+				dirty: .dirty,
+				modify: .GetModify(),
+				alreadyReadOnly: .GetReadOnly()))
+		SuRenderBackend().DumpStatus("ScintillaControl SetReadonly(true) when dirty")
 		}
 
 	callStack(limit = 99)
@@ -224,11 +209,6 @@ Control
 		Assert(dirty is true or dirty is false or dirty is "")
 		if Boolean?(dirty)
 			.dirty = dirty
-		if dirty is true
-			{
-			.lastDirtyCallstack = .callStack(limit: 15)
-			.lastDirtyParams = Object(dirty_TS: Timestamp())
-			}
 		return .dirty
 		}
 
@@ -240,29 +220,13 @@ Control
 
 	EN_CHANGE()
 		{
-		.lastEvents.EN_CHANGE = Object(
-			eventId: SuRenderBackend().SuRenderBackend_eventId,
-			t: dirty_TS = Timestamp())
 		.Send(#EN_CHANGE)
 		.dirty = true
-		.lastDirtyCallstack = .callStack(limit: 25)
-		.lastDirtyParams = Object(:dirty_TS)
 		return 0
 		}
 
-	logging_lastModify:     false
-	logging_focusedModify?: false
-	SCN_MODIFIED(lParam)
+	SCN_MODIFIED(lParam/*unused*/)
 		{
-		try
-			.logging_lastModify = SCNotification(lParam).modificationType
-		catch (error)
-			.logging_lastModify = "Failed to get modification type: " $ error
-		.logging_focusedModify? = .HasFocus?()
-		.lastEvents.SCN_MODIFIED = Object(
-			eventId: SuRenderBackend().SuRenderBackend_eventId,
-			t: Timestamp(), readonly: .GetReadOnly(), focus: .HasFocus?(),
-			dirty?: .Dirty?())
 		// .Paste may change the value without having the focus in the field
 		if .GetReadOnly() is false and not .HasFocus?() and .Dirty?()
 			.Send(#NewValue, .Get())
@@ -278,13 +242,12 @@ Control
 		.Send(#Scintilla_LButtonUp, pos)
 		}
 
-	Scintilla_SetValue() { }
+	Scintilla_SetValue()
+		{
+		}
 
 	SCEN_KILLFOCUS()
 		{
-		.lastEvents.SCEN_KILLFOCUS = Object(
-			eventId: SuRenderBackend().SuRenderBackend_eventId,
-			t: Timestamp(), dirty?: .Dirty?())
 		.closePopup()
 		.Send(#Scintilla_KillFocus)
 		if .Dirty?()
@@ -299,9 +262,6 @@ Control
 
 	SCEN_SETFOCUS()
 		{
-		.lastEvents.SCEN_SETFOCUS = Object(
-			eventId: SuRenderBackend().SuRenderBackend_eventId,
-			t: Timestamp(), dirty?: .Dirty?())
 		.Send(#Scintilla_SetFocus)
 		return 0
 		}
@@ -319,7 +279,9 @@ Control
 		}
 
 	firstVisibleLine: 0
-	SU_SYNCFIRSTVISIBLELINE(.firstVisibleLine) { }
+	SU_SYNCFIRSTVISIBLELINE(.firstVisibleLine)
+		{
+		}
 
 	GetFirstVisibleLine()
 		{
@@ -478,7 +440,9 @@ Control
 		return .s.Size()
 		}
 
-	UPDATEUI() { }
+	UPDATEUI()
+		{
+		}
 
 	On_Find()
 		{
@@ -854,7 +818,9 @@ Control
 		.closeCallTip()
 		}
 
-	SetMargins(@unused) { }
+	SetMargins(@unused)
+		{
+		}
 
 	Default(@args)
 		{

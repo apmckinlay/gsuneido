@@ -1,11 +1,12 @@
 // Copyright (C) 2000 Suneido Software Corp. All rights reserved worldwide.
 CodeViewControl
 	{
-	addons: #(
+	addons: (
 		Addon_html:,
 		Addon_html_edit:,
 		Addon_html_display:,
 		Addon_show_whitespace:,
+		Addon_auto_delimit:,
 		Addon_go_to_help_page:,
 		Addon_svc:,
 		Addon_multiple_selection:,
@@ -17,8 +18,9 @@ CodeViewControl
 		Addon_brace_match: false,
 		Addon_class_outline: false,
 		Addon_speller: (ignore: (dl, dt, dd, ul, ol, li, href, br, pre,
-			suneido, Suneido, gSuneido, gsuneido, jSuneido, jsuneido,
-			https, stdlib, builtin, Builtin)))
+				suneido, Suneido, gSuneido, gsuneido, jSuneido, jsuneido,
+				https, stdlib, builtin, Builtin))
+		)
 	New(data, readonly = false, extraAddons = #())
 		{
 		super(:data, addons: .addons.Copy().Merge(extraAddons), :readonly)
@@ -53,15 +55,19 @@ CodeViewControl
 		}
 
 	MenuSelect(tip)
-		{ .Status(tip) }
+		{
+		.Status(tip)
+		}
 
-	Goto(name /*unused*/, source /*unused*/)
-		{ return 0 /* need this because BookEditControl has a Goto */ }
+	Goto(name/*unused*/, source/*unused*/)
+		{
+		return 0 /* need this because BookEditControl has a Goto */
+		}
 
 	Deletable?()
 		{
 		return .plugin?
-			? 'Cannot delete, item is from a pluigin'
-			: ''
+			? "Cannot delete, item is from a pluigin"
+			: ""
 		}
 	}

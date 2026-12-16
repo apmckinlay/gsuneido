@@ -294,6 +294,7 @@ class
 
 		lineItemWhere = ""
 		dynamicIgnoreHeader = ""
+		linkedConditions = Object()
 		for idx in linkedBrowses.Members().Sort!()
 			{
 			linked = linkedBrowses[idx]
@@ -331,11 +332,32 @@ class
 			if where.where isnt ""
 				lineItemWhere $= .semiJoinWhere(linkedBrowse,
 					lineItemSf.Joins(where.joinflds) $ where.where, access, q)
+
+			linkedConditions.Add(Object(:conditions, name: linked.name))
 			}
+
+		restrictionsWhere = .getRestrictionsWhere(linkedConditions, access)
 
 		if lineItemWhere is ""
 			return ""
-		return dynamicIgnoreHeader $ "\r\n" $ lineItemWhere
+		return restrictionsWhere $ "\r\n" $ dynamicIgnoreHeader $ "\r\n" $ lineItemWhere
+		}
+
+	// Some screens have extra restrictions where some subtables are hidden from the user,
+	// but only on some records, not all records. Need to handle the scenario when the
+	// user is filtering on one of those subtables. Get the Restrictions from the screen
+	// and apply the restriction to the main table if they have a filter on a restricted
+	// subtable
+	getRestrictionsWhere(linkedConditions, access)
+		{
+		restrictionsWhere = ""
+		if 0 is restrictions = access.Send(#GetRestrictions, linkedConditions)
+			return ""
+		for x in restrictions.Members()
+			if Object?(restrictions[x])
+				restrictionsWhere $=
+					" where " $ x $ " in (" $ restrictions[x].Join(", ") $ ')'
+		return restrictionsWhere
 		}
 
 	subtableQuery(linkedBrowse, access)
@@ -343,13 +365,20 @@ class
 		// if linkedBrowse is actualy a virtual list we CANNOT use .GetQuery
 		// here, as that has an aditional where on it that limits records
 		// to the current record. (BrowseControl.GetQuery does NOT have that issue)
-		// need to use .GetLinkedQuery as it returns the query without the
-		// additional where. BrowseControl does NOT have .GetLinkedQuery()
-		q = linkedBrowse.Base?(BrowseControl)
-			? linkedBrowse.GetQuery()
-			: linkedBrowse.GetLinkedQuery()
-
-		q = QueryHelper.StripSort(q)
+		// in order to get the query without the additional where
+		// try using .GetBaseQuery. Normally this should be set
+		// However if the Virtual List is a wrapper (i.e. LineItemControl)
+		// base query is not set, in that case we need to get the query from the wrapper
+		// we have .GetLinkedQuery to do that
+		// Note: BrowseControl does NOT have .GetLinkedQuery()
+		if linkedBrowse.Base?(BrowseControl)
+			q = linkedBrowse.GetQuery()
+		else if false is q = linkedBrowse.GetBaseQuery()
+			q = linkedBrowse.GetLinkedQuery()
+		// if q is 0 all we have is a virtual list that does NOT have a query set
+		// and does NOT have a wrapper that has the query (i.e. LineItemControl)
+		Assert(q isnt: 0, msg: Display(linkedBrowse.Parent) $ " missing GetLinkedQuery")
+		q = Query.StripSort(q)
 
 		overrides = Object()
 		subTablesConfig = access.SubTablesConfig()
@@ -423,8 +452,10 @@ class
 				"sides of the rename for the linked field"
 		// joinField should be the name from the SubTable that we are joining on
 		semiJoin = " semijoin by (" $ joinField $ ')'
-		extraRenames = .extraRenames(joinField, linkedField)
-		q = QueryHelper.StripSort(subTableQuery) $ extraRenames
+		extraRenames = ""
+		if linkedField isnt 0
+			extraRenames = .extraRenames(joinField, linkedField)
+		q = Query.StripSort(subTableQuery) $ extraRenames
 		return semiJoin $ " (" $ QueryHelper.AddWhere(q, where) $ ')'
 		}
 
@@ -451,9 +482,8 @@ class
 		return extraRenames
 		}
 
-	Layout(access, block)
+	Layout(access, linkedBrowses, block)
 		{
-		linkedBrowses = access.GetLinkedBrowseTabs()
 		subTablesConfig = access.SubTablesConfig()
 
 		// ensure that the SelectRepeats are added in the order
@@ -468,10 +498,14 @@ class
 			linkedBrowse = linked.browse
 			saveName = .subTableFilterName(linkedBrowse)
 
+			overrides = Object()
+			if Object?(subTablesConfig)
+				if subTablesConfig.Member?(linkedBrowse.Name)
+					overrides = subTablesConfig[linkedBrowse.Name]
+
 			// Need to filter the columns by the columns in the linkedBrowse Query
 			selectCols = linkedBrowse.GetColumns().Copy()
-			availableCols = .getAvailableColumns(linkedBrowse, selectCols,
-				subTablesConfig)
+			availableCols = .getAvailableColumns(linkedBrowse, selectCols, overrides)
 			columns = selectCols.Intersect(availableCols)
 
 			// Currently NOT in an instance of AccessSubtables, need to run this
@@ -481,14 +515,19 @@ class
 			selectMgr = access.SetSubtableSelectMgr(sf.Fields, saveName)
 			selectVals = selectMgr.Select_vals()
 
-			control = [#Expand, linked.name $ " Filters",
+			expandName = linked.name
+			if overrides.GetDefault(#forceAppendTableName, false) is true
+				expandName $= " - " $
+					Tables.GetTable(QueryGetTable(linkedBrowse.GetQuery()), "Name")
+
+			control = [#Expand, expandName $ " Filters",
 				[#SelectRepeat, sf, selectVals, linked.name],
 				saveExpandName: saveName $ " Filters"]
 			block(control, linked.name, saveName)
 			}
 		}
 
-	getAvailableColumns(linkedBrowse, selectCols, subTablesConfig)
+	getAvailableColumns(linkedBrowse, selectCols, overrides)
 		{
 		// we do NOT need to worry about the difference between GetQuery and
 		// GetLinkedQuery here as we ONLY use the query to get the columns, not data
@@ -498,11 +537,6 @@ class
 		// do be different that the control that exists in the List.
 		// using this to override renames in the query so we get the correct
 		// control
-		overrides = Object()
-		if Object?(subTablesConfig)
-			if subTablesConfig.Member?(linkedBrowse.Name)
-				overrides = subTablesConfig[linkedBrowse.Name]
-
 		extraRename = ""
 		if overrides.Member?(#renames)
 			{
@@ -523,7 +557,7 @@ class
 		extraRemoves = ""
 		if overrides.Member?(#removes)
 			extraRemoves = " remove " $ overrides.removes.Join(", ")
-		colQuery = QueryHelper.StripSort(colQuery)
+		colQuery = Query.StripSort(colQuery)
 		if extraRename isnt ""
 			colQuery = colQuery $ " rename " $ extraRename
 		colQuery $= extraRemoves

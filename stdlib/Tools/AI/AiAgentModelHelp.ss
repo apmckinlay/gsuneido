@@ -30,18 +30,15 @@ Controller
 		{
 		// the Link column is sized to fit the longest url
 		w0 = models.Members().Map({ .openrouterUrl(it).Size() }).Max()
-		w1 = 7
 		w2 = 5
 		w3 = 6
-		s = "Link".RightFill(w0) $ "Context".LeftFill(w1) $ "In".LeftFill(w2) $
-			"Out".LeftFill(w3) $ '\n'
-		s $= '-'.Repeat(w0 + w1 + w2 + w3) $ '\n'
+		s = "Link".RightFill(w0) $ "In".LeftFill(w2) $ "Out".LeftFill(w3) $ '\n'
+		s $= '-'.Repeat(w0 + w2 + w3) $ '\n'
 		for m in models.Members().Sort!()
 			{
 			x = models[m]
-			s $= .openrouterUrl(m).RightFill(w0) $ x.context.LeftFill(w1) $
-				x.in.Format("##.##").LeftFill(w2) $ x.out.Format("##.##").LeftFill(w3) $
-				'\n'
+			s $= .openrouterUrl(m).RightFill(w0) $ x.in.Format("##.##").LeftFill(w2) $
+				x.out.Format("##.##").LeftFill(w3) $ '\n'
 			}
 		return s
 		}

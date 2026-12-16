@@ -2,11 +2,10 @@
 Window
 	{
 	hSaveTimer: 0
-	Master?: false
-	option: ''
+	Master?:    false
+	option:     ""
 
-	New(control = false, master? = false, stateobject = #(), newset = false,
-		.option = '')
+	New(control = false, master? = false, stateobject = #(), newset = false, .option = "")
 		{
 		super(control: .Create(control, stateobject, newset), show: false, :newset)
 		// Perform persistence functions
@@ -24,6 +23,7 @@ Window
 		// Add 'this' to global persistent object list
 		Suneido.Persistent.Windows.Add(this)
 		}
+
 	ENDSESSION()
 		{
 		if .Master?
@@ -62,11 +62,12 @@ Window
 		// Inherited DESTROY
 		return super.DESTROY()
 		}
+
 	exit()
 		{
 		params = .collectWindows()
 		params.calls = FormatCallStack(GetCallStack(limit: 10), levels: 10)
-		BookLog('exit', :params)
+		BookLog(#exit, :params)
 		Exit()
 		}
 
@@ -91,38 +92,43 @@ Window
 	runExitContribs()
 		{
 		try
-			for func in Contributions('PersistentWindowExit')
+			for func in Contributions(#PersistentWindowExit)
 				func()
 		catch (e)
 			SuneidoLog("ERROR: PersistentWindowExit" $ e)
 		}
+
 	ensureSuneidoPersistentMember(set = false)
 		{
-		if not Suneido.Member?('Persistent')
-			Suneido.Persistent = Object(Exit: false Windows: Object())
+		if not Suneido.Member?(#Persistent)
+			Suneido.Persistent = Object(Exit: false, Windows: Object())
 		if set isnt false
 			Suneido.Persistent.Set = set
-		if not Suneido.Persistent.Member?('Set')
-			SuneidoLog('ERROR: Should not missing persistent set', calls:)
+		if not Suneido.Persistent.Member?(#Set)
+			SuneidoLog("ERROR: Should not missing persistent set", calls:)
 		}
+
 	EnsureTableOK()
 		{
 		// Ensure persistent table exists and has proper format
-		Database('ensure persistent (keynum, classname, option, classstate, pos,
+		Database("ensure persistent (keynum, classname, option, classstate, pos,
 			last, set, user)
 			index(user, set) key(keynum)
-			index(set)')
+			index(set)")
 		}
+
 	IsStateData?(x)
 		{
-		return x.Member?('classname') and String?(x.classname) and
-				x.Member?('classstate') and Object?(x.classstate) and
-				x.Member?('pos') and Object?(x.pos)
+		return x.Member?(#classname) and String?(x.classname) and
+			x.Member?(#classstate) and Object?(x.classstate) and x.Member?(#pos) and
+			Object?(x.pos)
 		}
+
 	IsPersistentWindow?(x)
 		{
-		return BaseClass(x) is this.Base()
+		return BaseClass(x) is .Base()
 		}
+
 	state_pos: ()
 	GetState()
 		{
@@ -135,24 +141,25 @@ Window
 			classname: Display(.Ctrl.Base()),
 			classstate: .Ctrl.GetState(),
 			pos: Object(
-				rect: wpPlace.rcNormalPosition,
-				showcmd: .showCmd(wpPlace),
-				master: (.Master?) ? Libraries() : false
-				).MergeNew(.state_pos), // keep other resolutions
+					rect: wpPlace.rcNormalPosition,
+					showcmd: .showCmd(wpPlace),
+					master: (.Master?) ? Libraries() : false).
+				MergeNew(.state_pos), // keep other resolutions
 			last: false,
 			set: Suneido.Persistent.Set,
-			option: .option
-			user: Suneido.User_Loaded
-			)
-		state.pos[.resolution()] =  state.pos.rect.Copy()
+			option: .option,
+			user: Suneido.User_Loaded)
+		state.pos[.resolution()] = state.pos.rect.Copy()
 		state.pos[.resolution()].showcmd = state.pos.showcmd
 		return state
 		}
+
 	showCmd(wpPlace)
 		{
 		// don't restore "minimized" state - confusing to users
 		return wpPlace.showCmd isnt SW.SHOWMINIMIZED ? wpPlace.showCmd : SW.NORMAL
 		}
+
 	SetState(stateobject)
 		{
 		.state_pos = stateobject.pos // keep other resolutions
@@ -194,17 +201,20 @@ Window
 			wpPlace.showCmd = SW.MAXIMIZE
 		SetWindowPlacement(.Hwnd, wpPlace)
 		}
+
 	loadFont(stateobject)
 		{
 		mLogName = GetCustomFontSaveName()
 		if stateobject.classstate.Member?(mLogName)
 			stateobject.classstate.logfont = stateobject.classstate[mLogName]
 		}
+
 	resolution()
 		{
 		wa = GetWorkArea()
 		return (wa.right - wa.left) $ 'x' $ (wa.bottom - wa.top) $ '@' $ GetDpiFactor()
 		}
+
 	saveAllStates()
 		{
 		.ensureSuneidoPersistentMember()
@@ -212,10 +222,10 @@ Window
 		RetryTransaction()
 			{|t|
 			// Delete previous open persistent windows from this set
-			t.QueryDo('delete ' $ .query(set: Suneido.Persistent.Set, last: "false"))
+			t.QueryDo("delete " $ .query(set: Suneido.Persistent.Set, last: "false"))
 			keynum = .Next(t)
 			// Write each control to persistent table
-			q = t.Query('persistent')
+			q = t.Query(#persistent)
 			for w in Suneido.Persistent.Windows
 				{
 				new_record = w.GetState()
@@ -224,7 +234,8 @@ Window
 				}
 			}
 		}
-	Load(set = "IDE")
+
+	Load(set = #IDE)
 		{
 		n = 0
 		// Save persistent set name
@@ -246,6 +257,7 @@ Window
 		// Return number of windows loaded from database
 		return n
 		}
+
 	load(t, query)
 		{
 		n = 0
@@ -263,7 +275,7 @@ Window
 
 	loadHiddenWorkspace(t, set)
 		{
-		x =	t.QueryFirst(.query(:set, last: "true",
+		x = t.QueryFirst(.query(:set, last: "true",
 			classname: "WorkSpaceControl /* stdlib class : Controller */", sort?:))
 		if x is false
 			x = t.QueryFirst(.query(defaultuser:, :set, last: "true",
@@ -280,23 +292,25 @@ Window
 		{
 		.EnsureTableOK()
 		if not QueryEmpty?(.query(:set))
-			throw 'persistent set already exists'
+			throw "persistent set already exists"
 		// Save current persistent set
 		.CloseSet()
 		// Create a new set if a string for the "newset" argument of .New was given
 		.ensureSuneidoPersistentMember(set)
 		// Set current user name:
-		if Suneido.User_Loaded isnt "default"
+		if Suneido.User_Loaded isnt #default
 			{
-			Alert("You were previously logged-in as \"" $ Suneido.User_Loaded $
-				"\".\n\nYou are now logged-in as the default user.", "New Set",
+			Alert(
+				'You were previously logged-in as "' $ Suneido.User_Loaded $
+					"\".\n\nYou are now logged-in as the default user.", "New Set",
 				flags: MB.ICONINFORMATION)
-			Suneido.User = Suneido.User_Loaded = "default"
+			Suneido.User = Suneido.User_Loaded = #default
 			}
 		}
+
 	CloseSet()
 		{
-		if not Suneido.Member?('Persistent')
+		if not Suneido.Member?(#Persistent)
 			return
 		.saveAllStates()
 		// Close all current persistent windows...
@@ -304,11 +318,12 @@ Window
 		for w in Suneido.Persistent.Windows.Copy()
 			{
 			if w.Master?
-				w.Master? = false	// So master doesn't close Suneido
+				w.Master? = false // So master doesn't close Suneido
 			w.Destroy()
 			}
 		Suneido.Persistent.Exit = false
 		}
+
 	Create(control, stateobject, newset)
 		{
 		.EnsureTableOK()
@@ -328,6 +343,7 @@ Window
 		.runStartupContribs()
 		return ctrl
 		}
+
 	restoreLibs(stateobject)
 		{
 		if not Object?(stateobject.pos.master)
@@ -337,33 +353,39 @@ Window
 				Use(library)
 			catch (err)
 				Alert(err, "", flags: MB.ICONWARNING)
+		Auth.Reset()
 		LibraryTags.Reset()
 		}
+
 	runStartupContribs()
 		{
 		try
-			for func in Contributions('PersistentWindowStartup')
+			for func in Contributions(#PersistentWindowStartup)
 				func()
 		catch (e)
-			SuneidoLog('ERROR: PersistentWindowStartup ' $ e)
+			SuneidoLog("ERROR: PersistentWindowStartup " $ e)
 		}
+
 	Next(t) // public since it's used by Persistent_DemoData
 		{
-		return t.QueryMax('persistent', 'keynum', 0) + 1
+		return t.QueryMax(#persistent, #keynum, 0) + 1
 		}
+
 	saveState()
 		{
 		.EnsureTableOK()
 		Transaction(update:)
 			{|t|
-			t.QueryDo('delete ' $ .query(set: Suneido.Persistent.Set,
-				classname: Display(.Ctrl.Base()), option: .option))
+			t.QueryDo("delete " $
+				.query(set: Suneido.Persistent.Set,
+					classname: Display(.Ctrl.Base()), option: .option))
 			new_record = .GetState()
 			new_record.last = true
 			new_record.keynum = .Next(t)
-			t.QueryOutput('persistent', new_record)
+			t.QueryOutput(#persistent, new_record)
 			}
 		}
+
 	loadState()
 		{
 		.EnsureTableOK()
@@ -375,23 +397,24 @@ Window
 			}
 		return x
 		}
+
 	query(defaultuser = false, set = false, last = false, classname = false,
 		option = false, sort? = false)
 		{
-		query = 'persistent where user = ' $
+		query = "persistent where user = " $
 			Display(defaultuser ? "default" : Suneido.User_Loaded)
 		if set isnt false
 			query $= ' and set = "' $ set $ '"'
 		// Last MUST be the STRING "true" or the string "false",
 		// or the boolean value false
 		if last isnt false
-			query $= ' and last = ' $ last
+			query $= " and last = " $ last
 		if classname isnt false
 			query $= ' and classname = "' $ classname $ '"'
 		if option isnt false
-			query $= ' and option = ' $ Display(option)
+			query $= " and option = " $ Display(option)
 		if sort?
-			query $= ' sort keynum'
+			query $= " sort keynum"
 		return query
 		}
 	}

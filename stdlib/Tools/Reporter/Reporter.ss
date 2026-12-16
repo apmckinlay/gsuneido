@@ -393,16 +393,22 @@ Controller
 			orig_prompts.Add(.rpt.GetSelectFields().FieldToPrompt(f))
 		prompts = Object()
 		form_ob = Object()
+		formulas = Object()
 		for row in .Data.Get().formulas
 			{
 			field = row.calc.Trim()
 			formula = row.formula.Trim()
 			form_val = row.form_val
 			if field isnt "" and (formula isnt "" or form_val is true)
+				{
 				if "" isnt result = .validFormula(row, field, prompts, orig_prompts,
 					form_ob)
 					return result
+				formulas.Add(Object(formula: row, prompt: field))
+				}
 			}
+		if "" isnt result = .validateFormulaCode(formulas)
+			return result
 		return .validateFormulaValues(form_ob)
 		}
 
@@ -412,9 +418,6 @@ Controller
 			return "Format is required for formula: " $ prompt
 
 		if "" isnt valid = .validateFormulaName(prompt, prompts, orig_prompts)
-			return valid
-
-		if "" isnt valid = .validateFormulaCode(formula, prompt)
 			return valid
 
 		if formula.form_val is true
@@ -443,34 +446,66 @@ Controller
 			"Please rename the formula."
 		}
 
-	validateFormulaCode(formula, prompt)
+	validateFormulaCode(formulas)
 		{
+		if formulas.Empty?()
+			return ""
 		sf = .rpt.GetSelectFields()
+		response = ConfiglibHttp.Run(#ReporterValidateFormulaCode, sf.Serialize(),
+			formulas)
+		for name in response.unload
+			LibUnload(name)
+		return response.msg
+		}
+
+	// Called by ConfiglibHttp on the server.
+	ValidateFormulaCode(serializedSf, formulas)
+		{
+		sf = SelectFields.Deserialize(serializedSf)
+		response = Object(msg: "", unload: Object())
+		for item in formulas
+			{
+			result = .checkFormulaCode(sf, item.formula, item.prompt)
+			response.unload.MergeUnion(result.unload)
+			response.msg = result.msg
+			if response.msg isnt ""
+				break
+			}
+		return response
+		}
+
+	checkFormulaCode(sf, formula, prompt)
+		{
+		// A prompt may conflict with a field added by a join.
 		field = sf.PromptToField(prompt)
 		// check here again in case the prompt gives us a standard field name, which
 		// means the prompt given for the formula conflicts with field not in the
 		// original select fields (before joins, could be a _abbrev or _name field)
 		if field !~ "^calc\d+$"
-			return .fieldNameInUseMsg(prompt)
-		newFn = FormulaEditor.ConstructFormula(sf, prompt, formula.type, formula.formula,
-			field, quiet:)
+			return Object(msg: .fieldNameInUseMsg(prompt), unload: Object())
+		newFn = .constructFormula(sf, prompt, formula.type, formula.formula, field)
 		if newFn.formulaCode is false or
 			(newFn.formulaCode is "" and formula.form_val isnt true)
-			{
+			msg = "Invalid or missing operators in formula " $ formula.calc $ '.'
+		else if Object?(newFn.formulaCode) and newFn.formulaCode.Member?(#err)
+			msg = newFn.formulaCode.err
+		else
+			msg = .extraFormulaCheck(newFn.formulaCode)
+		if msg isnt ""
 			.DeleteDD(newFn.ddName)
-			return "Invalid or missing operators in formula " $ formula.calc $ '.'
-			}
-		if Object?(newFn.formulaCode) and newFn.formulaCode.Member?(#err)
-			{
-			.DeleteDD(newFn.ddName)
-			return newFn.formulaCode.err
-			}
-		if "" isnt msg = CustomizeField.ExtraCheck(newFn.formulaCode)
-			{
-			.DeleteDD(newFn.ddName)
-			return msg
-			}
-		return ""
+		return Object(:msg, unload: [newFn.ddName])
+		}
+
+	// for test
+	constructFormula(sf, prompt, type, formula, field)
+		{
+		return FormulaEditor.ConstructFormula(sf, prompt, type, formula, field, quiet:)
+		}
+
+	// for test
+	extraFormulaCheck(code)
+		{
+		return CustomizeField.ExtraCheck(code)
 		}
 
 	DeleteDD(name)

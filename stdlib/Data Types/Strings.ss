@@ -93,7 +93,9 @@ class
 	sig_UnCapitalize: "() :string"
 	UnCapitalize()
 		{
-		return this[0].Lower() $ this[1..]
+		return this[0] =~ `\A[[:upper:]]`
+			? this[0].Lower() $ this[1..]
+			: this
 		}
 
 	sig_CapitalizeWords: "(lower = true) :string"

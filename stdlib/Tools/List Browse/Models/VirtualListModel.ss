@@ -516,7 +516,7 @@ class
 			return false
 		if stopLoadAll
 			return false
-		queryNoSort = QueryStripSort(.query)
+		queryNoSort = Query.StripSort(.query)
 		sort = Query.GetSort(.query)
 		if .loadAll?
 			{
@@ -860,7 +860,7 @@ class
 	// ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 	GetKeyQuery(rec, save? = false)
 		{
-		query = QueryHelper.StripSort(save? is true ? .GetSaveQuery() : .baseQuery)
+		query = Query.StripSort(save? is true ? .GetSaveQuery() : .baseQuery)
 		return query $
 			Opt(" where ",
 				.keys(query).Map({ it $ " is " $ Display(rec[it]) }).Join(" and "))
@@ -1003,7 +1003,7 @@ class
 		if col isnt .checkBoxColumn and forceCheck isnt true
 			return
 		if false is rec = .data.FindOne({ key is it[.keyField] })
-			if false is rec = Query1(QueryStripSort(.baseQuery) $ " where " $ .keyField $
+			if false is rec = Query1(Query.StripSort(.baseQuery) $ " where " $ .keyField $
 				" is " $ Display(key))
 				return
 		.CheckBoxColModel.CheckRecord(rec)
@@ -1281,7 +1281,7 @@ class
 
 	SelectableIndexes()
 		{
-		query = QueryStripSort(.baseQuery)
+		query = Query.StripSort(.baseQuery)
 		allCols = .ColModel.GetAvailableColumns(query)
 		return SlowQuery.SelectableIndexes(query, allCols)
 		}

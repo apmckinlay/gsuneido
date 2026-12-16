@@ -73,6 +73,7 @@ class
 			{
 			if Sys.Win32Standalone?()
 				.useInitLibs()
+			Auth.Reset()
 			.startupFromCmdline(cmd)
 			}
 		}

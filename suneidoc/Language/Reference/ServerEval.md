@@ -30,8 +30,8 @@ ob.limit = limit
 ServerEval(@ob)
 ```
 
+**Note**: ServerEval [Permit](<Permit.md>) must be set up in Auth before it will be allowed.
+
 **Note**: An instance method, e.g. "x.Func" will <u>not</u> work since "x" will not be available on the server.
 
-Unlike [string.ServerEval](<String/string.ServerEval.md>), ServerEval() cannot be used to evaluate expressions like "Suneido.member". But it is better to put the code you want to run on the server into a function anyway.
-
-**Warning**: It is not a good idea to ServerEval anything that could "block" (e.g. System, Sleep, RunPiped) since this will prevent the server from responding to other users' requests.
+See also: [Permit.ServerEval](<Permit/Permit.ServerEval.md>)

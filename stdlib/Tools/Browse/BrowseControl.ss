@@ -604,7 +604,7 @@ PassthruController
 		if data.Size() is 0
 			return .saveResult(true)
 
-		query = QueryHelper.StripSort(.query)
+		query = Query.StripSort(.query)
 		deletes = Object()
 		outputs = Object()
 		oldrecs = Object()
@@ -855,8 +855,7 @@ PassthruController
 		keyRestrictions = Object()
 		for fld in .key
 			keyRestrictions.Add(fld $ " = " $ Display(x[fld]))
-		return QueryHelper.StripSort(query) $
-			Opt(" where ", keyRestrictions.Join(" and "))
+		return Query.StripSort(query) $ Opt(" where ", keyRestrictions.Join(" and "))
 		}
 
 	Browse_InvalidateFields(@fields)

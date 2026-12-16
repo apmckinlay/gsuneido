@@ -550,16 +550,15 @@ ListBodyBaseComponent
 				block()
 			row = .getRow(target)
 			col = .header.ToControlColIndex(Number(target.GetAttribute("data-x")))
+			mouseEventId = ++.mouseEventId
 			.Parent.RunWhenNotFrozen()
 				{
 				if freeze?
 					.Parent.EventWithFreeze(name, row, col,
-						shift: event.shiftKey, control: event.ctrlKey,
-						mouseEventId: ++.mouseEventId)
+						shift: event.shiftKey, control: event.ctrlKey, :mouseEventId)
 				else
 					.Parent.Event(name, row, col,
-						shift: event.shiftKey, control: event.ctrlKey,
-						mouseEventId: ++.mouseEventId)
+						shift: event.shiftKey, control: event.ctrlKey, :mouseEventId)
 				}
 		default:
 			skipBlock()
@@ -779,7 +778,9 @@ ListBodyBaseComponent
 		}
 
 	showEditButton?: true
-	SetShowEditButton?(.showEditButton?) { }
+	SetShowEditButton?(.showEditButton?)
+		{
+		}
 
 	MeasureWidth(i)
 		{

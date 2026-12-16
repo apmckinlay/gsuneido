@@ -20,14 +20,14 @@ Component
 		{
 		.accels = Object().Set_default(Object())
 		}
+
 	SetAccels(accels)
 		{
 		.accels = Object().Set_default(Object())
 		for ac in accels
-			{
 			.accels[ac.idx][ac.key] = ac.cmd
-			}
 		}
+
 	GetAccelCmd(ctrl, alt, shift, key)
 		{
 		idx = (ctrl ? 0x100 : 0) | (alt ? 0x10 : 0) | (shift ? 0x1 : 0)
@@ -44,6 +44,7 @@ Component
 		// into one to reduce layout reflow
 		.refreshTimer = SuDelayed(0, .refresh)
 		}
+
 	refreshTimer: false
 	refresh()
 		{
@@ -52,6 +53,7 @@ Component
 			return
 		.BottomUp(#Recalc)
 		}
+
 	// run the delayed refresh before ShowWindow/UpdateWindow to avoid flickering
 	RunPendingRefresh()
 		{
@@ -71,7 +73,7 @@ Component
 			viewport = SuRender().GetClientRect()
 			w = Max(Min(w, viewport.width - 2), .Ctrl.Xmin)
 			h = Max(Min(h, viewport.height - 2), .Ctrl.Ymin)
-			.SetStyles([ width: w $ 'px', height: h $ 'px' ])
+			.SetStyles([width: w $ "px", height: h $ "px"])
 			.TopDownWindowResize()
 			}
 		}
@@ -89,9 +91,11 @@ Component
 		midYView = (viewportRect.top + viewportRect.bottom) / 2
 		containerEl = .GetContainerEl()
 		rect = SuRender.GetClientRect(.El)
-		.SetStyles([
-			top: Max(midYView - rect.height / 2, viewportRect.top) $ 'px',
-			left: Max(midXView - rect.width / 2, viewportRect.left) $ 'px'], containerEl)
+		.SetStyles(
+			[
+				top: Max(midYView - rect.height / 2, viewportRect.top) $ "px",
+				left: Max(midXView - rect.width / 2, viewportRect.left) $ "px"],
+			containerEl)
 		}
 
 	GetContainerEl()
@@ -101,7 +105,7 @@ Component
 
 	RegisterActiveWindow()
 		{
-		.GetContainerEl().AddEventListener('mousedown', .DoActivate, useCapture:)
+		.GetContainerEl().AddEventListener(#mousedown, .DoActivate, useCapture:)
 		SuRender().RegisterWindow(.UniqueId, this)
 		}
 
@@ -113,6 +117,11 @@ Component
 	Enable(by)
 		{
 		.disabledBy.Remove(by)
+		}
+
+	Disabled?()
+		{
+		return .disabledBy.NotEmpty?()
 		}
 
 	DoActivate(event, target = false)
@@ -143,28 +152,27 @@ Component
 		{
 		info = Object()
 		for id in .disabledBy
-			{
 			if false is window = SuRender().GetRegisteredComponent(id)
-				info[id] = 'Component not found'
+				info[id] = "Component not found"
 			else
 				{
 				try
-					modal = window.AnchorEl.matches(':modal')
+					modal = window.AnchorEl.matches(":modal")
 				catch (e)
 					modal = e
 				info[id] = modal
 				}
-			}
-		Print('DetectActivationOnDisabled', info)
-		.Event('DetectActivationOnDisabled', info)
+		Print(#DetectActivationOnDisabled, info)
+		.Event(#DetectActivationOnDisabled, info)
 		}
 
 	windowContains?(target)
 		{
 		return .findIf(target)
-			{ |element, continue?|
+			{|element, continue?|
 			match = 0
-			try match = Same?(this, element.Window())
+			try
+				match = Same?(this, element.Window())
 			match is 0 ? continue? : match
 			}
 		}
@@ -172,7 +180,7 @@ Component
 	focusable(target)
 		{
 		clicked = .findIf(target)
-			{ |element, continue?|
+			{|element, continue?|
 			component = false
 			try
 				{
@@ -197,7 +205,8 @@ Component
 				return res
 
 			newtarget = false
-			try newtarget = target.parentElement
+			try
+				newtarget = target.parentElement
 			if newtarget is false
 				return false
 			target = newtarget
@@ -206,7 +215,7 @@ Component
 
 	UpdateOrder(order, active?)
 		{
-		.GetContainerEl().SetStyle('z-index', order)
+		.GetContainerEl().SetStyle("z-index", order)
 		if active? is true
 			{
 			SuRender().ActiveWindow = this

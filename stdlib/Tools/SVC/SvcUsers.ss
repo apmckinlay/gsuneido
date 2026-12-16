@@ -28,12 +28,12 @@ class
 		if sc.Readline() isnt SvcSocketClient.ValidServer
 			{
 			sc.Close()
-			throw 'SvcUsers - Error: ' $ SvcSocketClient.InvalidServer
+			throw "SvcUsers - Error: " $ SvcSocketClient.InvalidServer
 			}
 		return sc
 		}
 
-	svcUsersTable: svc_users
+	svcUsersTable: #svc_users
 	// Login does not have a client side specific request.
 	// As the SocketClient needs to be validated before prior use, a (possibly temporary)
 	// SocketClient must be initalized and used for this request.
@@ -53,9 +53,11 @@ class
 		}
 
 	passwordMatch?(key, serverSide, clientSide)
-		{ return Sha256(key $ serverSide) is clientSide }
+		{
+		return Sha256(key $ serverSide) is clientSide
+		// Client Call
+		}
 
-	// Client Call
 	AddUser(serverPassword, svcuser_id, userPassword)
 		{
 		sc = .socketClient()
@@ -67,7 +69,7 @@ class
 
 	encrypt(sc, password)
 		{
-		passhash = PassHash('', password)
+		passhash = PassHash("", password)
 		return Sha256(.send(sc, [#NONCE]) $ passhash)
 		}
 
@@ -81,8 +83,9 @@ class
 			}
 		catch (e)
 			{
-			try sc.Close()
-			throw 'SvcUsers - Error during send: ' $ e
+			try
+				sc.Close()
+			throw "SvcUsers - Error during send: " $ e
 			}
 		if close?
 			sc.Close()
@@ -97,22 +100,22 @@ class
 			return msg
 		rec = [:svcuser_id, :svcuser_passhash]
 		return false is QueryOutputIfNew(.svcUsersTable, rec)
-			? 'User already exists'
+			? "User already exists"
 			: true
 		}
 
 	// Server requires the table svc_passwords with a password prior to setting up users
-	svcPasswordTable: svc_passwords
+	svcPasswordTable: #svc_passwords
 	verifyServer(key, serverPassword)
 		{
-		if not TableExists?(.svcPasswordTable) or QueryCount(.svcPasswordTable) is 0
-			return 'Server is not secure'
+		if not TableExists?(.svcPasswordTable) or QueryEmpty?(.svcPasswordTable)
+			return "Server is not secure"
 		QueryApply(.svcPasswordTable)
 			{
 			if .passwordMatch?(key, it.svc_password, serverPassword)
 				return true
 			}
-		return 'Invalid Server Password'
+		return "Invalid Server Password"
 		}
 
 	// Client Call
@@ -135,7 +138,7 @@ class
 		QueryApply1(.svcUsersTable, :svcuser_id)
 			{
 			if oldPasshash isnt it.svcuser_passhash
-				return 'Old password does not match the saved password'
+				return "Old password does not match the saved password"
 			it.svcuser_passhash = newPasshash
 			it.Update()
 			return true
