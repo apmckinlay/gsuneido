@@ -39,7 +39,9 @@ func TestQuery(t *testing.T) {
 	}
 	// sk.print()
 	m := sk.Query(0.5)
-	assert.Msg(m - 32767).That(ints.Abs(m-32767) < 800)
+	// The sketch is randomized so tolerances are about 6 standard deviations
+	// to avoid sporadic failures.
+	assert.Msg(m - 32767).That(ints.Abs(m-32767) < 1700) // 2.6%, sd ~280
 
 	sk = New[int]()
 	for range 5000 {
@@ -47,7 +49,7 @@ func TestQuery(t *testing.T) {
 	}
 	// sk.print()
 	m = sk.Query(.5)
-	assert.Msg(m - 500).That(ints.Abs(m-500) < 25) // 2.5%
+	assert.Msg(m - 500).That(ints.Abs(m-500) < 50) // 5%, sd ~8
 }
 
 func TestQuantiles(t *testing.T) {
@@ -188,7 +190,7 @@ func TestSample(t *testing.T) {
 
 		// Check randomness: roughly equal odd and even samples
 		diff := ints.Abs(oddCount - evenCount)
-		tolerance := sampledCount / 5 // 20% tolerance
+		tolerance := sampledCount * 2 / 5 // 40%, sd is 16 of 256 at rate 8
 		assert.Msg("rate", rate, "odd", oddCount, "even", evenCount).
 			That(diff <= tolerance)
 	}
