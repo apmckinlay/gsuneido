@@ -1319,7 +1319,18 @@ func (w *Where) slowQueries() {
 	}
 }
 func (w *Where) slow() bool {
-	return w.nIn > 100 && w.nIn > w.nOut*100
+	limit := 100
+	if w.FirstIndex() {
+		limit = 200 // reading by the first (physical) index is faster
+	}
+	return w.nIn > limit && w.nIn > w.nOut*limit
+}
+
+// FirstIndex returns whether the source is a table
+// that is being read by its first (physical) index
+func (w *Where) FirstIndex() bool {
+	tbl, ok := w.source.(*Table)
+	return ok && tbl.FirstIndex()
 }
 
 func (w *Where) InCount() int {

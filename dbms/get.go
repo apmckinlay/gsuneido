@@ -20,6 +20,16 @@ type Sels = qry.Sels
 
 var slow = map[Dir]int{Only: 100, Any: 2000}
 
+// slowLimit returns the number of records read before a get is slow.
+// Reading by the first (physical) index is faster,
+// so it is allowed twice as many.
+func slowLimit(dir Dir, firstIndex bool) int {
+	if firstIndex {
+		return 2 * slow[dir]
+	}
+	return slow[dir]
+}
+
 func get(th *Thread, tran qry.QueryTran, args Value, dir Dir) (Row, *Header, string, uint64) {
 	defer UseMainSuneido(th)()
 
@@ -70,7 +80,8 @@ func get(th *Thread, tran qry.QueryTran, args Value, dir Dir) (Row, *Header, str
 	}
 	row := q.Get(th, d)
 	if dir == Only || dir == Any {
-		if w, ok := q.(*qry.Where); ok && w.InCount() > slow[dir] {
+		if w, ok := q.(*qry.Where); ok &&
+			w.InCount() > slowLimit(dir, w.FirstIndex()) {
 			Warning(dir, "slow:", w.InCount(), query)
 		}
 	}
@@ -235,7 +246,7 @@ func getIndex(th *Thread, tran qry.QueryTran, table *qry.Table,
 			for n := 0; ; n++ {
 				row := table.Get(th, Next)
 				if row.Eof() || !filter(sels, row).Eof() {
-					if n > slow[dir] {
+					if n > slowLimit(dir, table.FirstIndex()) {
 						Warning(dir, "slow:", n, table, formatFieldsVals(sels))
 					}
 					return row
@@ -263,7 +274,9 @@ func getIndex(th *Thread, tran qry.QueryTran, table *qry.Table,
 				if row.Eof() ||
 					(!row.EqualRecs(prevRow) && !filter(sels, row).Eof()) {
 					trace.QueryOpt.Println(dir, "multi", tbl)
-					if n > slow[dir] {
+					// not the first index limit, regardless of which finished,
+					// because the other index(es) have also read n records
+					if n > slowLimit(dir, false) {
 						Warning(dir, "slow:", n, tbl, formatFieldsVals(sels))
 					}
 					prevRow = row

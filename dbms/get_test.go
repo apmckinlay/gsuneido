@@ -4,6 +4,7 @@
 package dbms
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -219,6 +220,101 @@ func TestGetOnlyUniqueIndexEmpty(t *testing.T) {
 	assert.T(t).Msg("strategy").
 		True(!strings.Contains(strat, "unique index"))
 	assert.T(t).Msg("lookup row").This(getfn()).Isnt(nil)
+}
+
+func TestSlowLimit(t *testing.T) {
+	assert.T(t).This(slowLimit(Only, false)).Is(100)
+	assert.T(t).This(slowLimit(Only, true)).Is(200)
+	assert.T(t).This(slowLimit(Any, false)).Is(2000)
+	assert.T(t).This(slowLimit(Any, true)).Is(4000)
+}
+
+// TestSlowFirstIndex verifies detection of reading by the first index,
+// which gets double the slow threshold
+func TestSlowFirstIndex(t *testing.T) {
+	db := db19.CreateDb(stor.HeapStor(8192))
+	db19.StartConcur(db, 50*time.Millisecond)
+	defer db.Close()
+	qry.DoAdminTest(db, "create tmp (a, b, c) key(a) index(b)")
+	tran := db.NewReadTran(AllPerms)
+	defer tran.Complete()
+	th := &Thread{}
+
+	// fastGet
+	test := func(col string, expected bool) {
+		t.Helper()
+		tbl := qry.NewTable(tran, "tmp")
+		sels := Sels{qry.NewSel(col, Pack(SuStr("x")))}
+		_, _, getfn := getIndex(th, tran, tbl, sels, Only)
+		assert.T(t).Msg(col).That(getfn != nil)
+		assert.T(t).Msg(col).This(tbl.FirstIndex()).Is(expected)
+	}
+	test("a", true)
+	test("b", false)
+
+	// normal path (where)
+	testq := func(query string, expected bool) {
+		t.Helper()
+		q := qry.ParseQuery(query, tran, nil)
+		q, _, _ = qry.Setup1(q, qry.ReadMode, tran)
+		w, ok := q.(*qry.Where)
+		assert.T(t).Msg(query).That(ok)
+		assert.T(t).Msg(query).This(w.FirstIndex()).Is(expected)
+	}
+	testq("tmp where a > 1 and c is 2", true)
+	testq("tmp where b is 1 and c is 2", false)
+	testq("tmp where c is 2", true)
+}
+
+// TestSlowWarning verifies when reading actually gives a slow warning
+func TestSlowWarning(t *testing.T) {
+	db := db19.CreateDb(stor.HeapStor(8192))
+	db19.StartConcur(db, 50*time.Millisecond)
+	defer db.Close()
+	qry.DoAdminTest(db, "create tmp (a, b, c, d, k) key(a,k) index(b,c)")
+	ut := db.NewUpdateTran(AllPerms)
+	insert := func(a, b, k int) {
+		qry.DoAction(nil, ut, fmt.Sprintf(
+			"insert { a: %d, b: %d, c: 0, d: 0, k: %d } into tmp", a, b, k))
+	}
+	for k := range 150 {
+		insert(5, 0, k)
+	}
+	for k := range 300 {
+		insert(0, 5, k)
+	}
+	insert(5, 5, 999) // last for both a is 5 and b is 5
+	ut.Commit()
+
+	tran := db.NewReadTran(AllPerms)
+	defer tran.Complete()
+	th := &Thread{}
+
+	prevWarn := options.WarningsThrow.Load()
+	options.WarningsThrow.Store(regex.Compile("slow:"))
+	defer options.WarningsThrow.Store(prevWarn)
+
+	test := func(strategy, col1 string, val1 int, col2 string, val2 int,
+		expected bool) {
+		t.Helper()
+		sels := Sels{qry.NewSel(col1, Pack(IntVal(val1))),
+			qry.NewSel(col2, Pack(IntVal(val2)))}
+		_, strat, getfn := getIndex(th, tran, qry.NewTable(tran, "tmp"),
+			sels, Only)
+		assert.T(t).This(strat).Like(strategy)
+		if expected {
+			assert.T(t).Msg(strat).This(func() { getfn() }).Panics("slow:")
+		} else {
+			getfn()
+		}
+	}
+	// single index, no matches
+	test("only tmp^(a,k)", "a", 5, "d", 9, false)    // first, 151 records
+	test("only tmp^(a,k)", "a", 0, "d", 9, true)     // first, 300 records
+	test("only tmp^(b,c,a,k)", "b", 0, "d", 9, true) // secondary, 150 records
+	// the first index finds the match after 150 records
+	// but the secondary index has also read 150, which is over its limit
+	test("multiple indexes: tmp (a,k) (b,c,a,k)", "a", 5, "b", 5, true)
 }
 
 func TestFindAll(t *testing.T) {

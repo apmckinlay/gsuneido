@@ -298,6 +298,12 @@ func (tbl *Table) SetIndex(index []string, mode Mode) {
 	tbl.req = Require{use: ReqAny}
 }
 
+// FirstIndex returns whether the table is being read by its first index,
+// which is the physical order of the data
+func (tbl *Table) FirstIndex() bool {
+	return tbl.index != nil && tbl.iIndex == 0
+}
+
 // IndexEncodes returns whether the index key is encoded
 // (multi-field or non-key, i.e. has BestKey appended or Fields2)
 func (tbl *Table) IndexEncodes(index []string) bool {

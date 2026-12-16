@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apmckinlay/gsuneido/compile/ast"
 	. "github.com/apmckinlay/gsuneido/core"
@@ -20,6 +21,7 @@ import (
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/db19/meta"
 	"github.com/apmckinlay/gsuneido/db19/stats"
+	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/util/assert"
 )
 
@@ -1787,4 +1789,39 @@ func (hdb *heapdb) queryCompare(t *testing.T, query string) {
 		fmt.Println()
 	}
 	assert.T(t).This(hg.Result(true)).Is(hs.Result(true))
+}
+
+// TestWhere_slowFirstIndex verifies that reading by the first (physical)
+// index gets double the slow query threshold
+func TestWhere_slowFirstIndex(t *testing.T) {
+	db := db19.CreateDb(stor.HeapStor(8192))
+	db19.StartConcur(db, 50*time.Millisecond)
+	defer db.Close()
+	DoAdminTest(db, "create tmp (a, b, c) key(a) index(b)")
+	tran := db.NewReadTran(AllPerms)
+	defer tran.Complete()
+	setup := func(query string) *Where {
+		t.Helper()
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		return q.(*Where)
+	}
+	test := func(w *Where, nIn, nOut int, expected bool) {
+		t.Helper()
+		w.nIn, w.nOut = nIn, nOut
+		assert.T(t).Msg(nIn, nOut).This(w.slow()).Is(expected)
+	}
+	first := setup("tmp where a > 1 and c is 2")
+	assert.T(t).That(first.FirstIndex())
+	test(first, 150, 1, false)
+	test(first, 201, 1, true)
+	test(first, 300, 2, false)
+	test(first, 401, 2, true)
+
+	other := setup("tmp where b is 1 and c is 2")
+	assert.T(t).That(!other.FirstIndex())
+	test(other, 100, 1, false)
+	test(other, 150, 1, true)
+	test(other, 200, 2, false)
+	test(other, 300, 2, true)
 }
