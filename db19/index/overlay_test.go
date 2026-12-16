@@ -437,3 +437,30 @@ func BenchmarkOverlayRangeFrac(b *testing.B) {
 		}
 	})
 }
+
+func TestOverlayCheckMerged(t *testing.T) {
+	assert := assert.T(t)
+	empty := &ixbuf.T{}
+	nonEmpty := &ixbuf.T{}
+	nonEmpty.Insert("key", 1)
+	merged := func(layers ...*ixbuf.T) {
+		t.Helper()
+		(&Overlay{layers: layers}).CheckMerged()
+	}
+	notMerged := func(layers ...*ixbuf.T) {
+		t.Helper()
+		ov := &Overlay{layers: layers}
+		assert.This(ov.CheckMerged).Panics("index not merged")
+	}
+	merged(empty)
+	notMerged(nonEmpty)
+	notMerged(empty, nonEmpty)
+	notMerged(nonEmpty, empty)
+	notMerged(nonEmpty, nonEmpty)
+	notMerged(empty, empty)
+
+	ov := (&Overlay{layers: []*ixbuf.T{empty}}).Mutable()
+	ov.CheckMerged()
+	ov.Insert("key", 1)
+	assert.This(ov.CheckMerged).Panics("index not merged")
+}

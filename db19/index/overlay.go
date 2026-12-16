@@ -280,8 +280,13 @@ func (ov *Overlay) WithSaved(bt *btree.T) *Overlay {
 
 //-------------------------------------------------------------------
 
+// CheckMerged panics unless all changes are in the btree
+// i.e. there is only the base ixbuf and it is empty,
+// and there are no uncommitted changes in mut.
+// This is required before CheckBtree since it ignores the layers and mut.
 func (ov *Overlay) CheckMerged() {
-	if len(ov.layers) != 1 && ov.layers[0].Len() != 0 {
+	if len(ov.layers) != 1 || ov.layers[0].Len() != 0 ||
+		(ov.mut != nil && ov.mut.Len() != 0) {
 		panic("index not merged")
 	}
 }
