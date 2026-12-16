@@ -42,9 +42,19 @@ func (t *triggers) enabled(table string) bool {
 
 func (t *triggers) CallTrigger(th *Thread, tran *UpdateTran, table string,
 	oldrec, newrec Record) {
+	// check for a trigger before building the arguments
+	// since most tables don't have one
+	if !t.enabled(table) {
+		return
+	}
+	name := "Trigger_" + table
+	fn := Global.FindName(th, name)
+	if fn == nil {
+		return
+	}
 	sutran := MakeSuTran(tran)
 	hdr := SimpleHeader(tran.GetSchema(table).Columns)
-	t.call2(th, sutran, table,
+	callTrigger(th, fn, name, sutran,
 		suRec(oldrec, hdr, sutran), suRec(newrec, hdr, sutran))
 }
 
@@ -55,16 +65,8 @@ func suRec(rec Record, hdr *Header, tran *SuTran) Value {
 	return SuRecordFromRow(NewRow(rec), hdr, "", tran, 0)
 }
 
-func (t *triggers) call2(th *Thread, tran *SuTran, table string,
+func callTrigger(th *Thread, fn Value, name string, tran *SuTran,
 	oldrec, newrec Value) {
-	if !t.enabled(table) {
-		return
-	}
-	name := "Trigger_" + table
-	fn := Global.FindName(th, name)
-	if fn == nil {
-		return
-	}
 	// run trigger with all permissions
 	perms := th.SetPerms(AllPerms)
 	newPerms := th.SetNewPerms(nil)
