@@ -4,7 +4,6 @@
 package db19
 
 import (
-	"context"
 	"log"
 	"sync/atomic"
 	"time"
@@ -12,16 +11,15 @@ import (
 	"github.com/apmckinlay/gsuneido/util/dbg"
 	"github.com/apmckinlay/gsuneido/util/exit"
 	"github.com/apmckinlay/gsuneido/util/queue"
-	"golang.org/x/time/rate"
 )
 
 // CheckCo is the concurrent, channel based interface to Check
 type CheckCo struct {
 	pq           *queue.PriorityQueue
 	allDone      chan void
-	checker      *Check        // reference to access outstanding count
-	rateLimiter  *rate.Limiter // for rate limiting (thread-safe)
-	lastLoggedAt atomic.Int32  // atomic for concurrent logging
+	checker      *Check       // reference to access outstanding count
+	waiting      atomic.Int32 // callers sleeping in slowStart above capStartAt
+	lastLoggedAt atomic.Int32 // atomic for concurrent logging
 }
 
 // message types
@@ -115,43 +113,86 @@ const (
 	highPriority   = 3 // commit, abort
 )
 
-var bgndCtx = context.Background()
-
 func (ck *CheckCo) StartTran() *CkTran {
-	outstanding := int(ck.checker.outstanding.Load())
-
-	// log on multiples of 100
-	lastLog := ck.lastLoggedAt.Load()
-	nextLog := lastLog + 100
-	if outstanding >= 200 && outstanding >= int(nextLog) {
-		if ck.lastLoggedAt.CompareAndSwap(lastLog, nextLog) {
-			log.Println("outstanding transactions exceeded", nextLog,
-				"limiting rate")
-		}
+	if n := int(ck.checker.outstanding.Load()); n >= slowStartAt {
+		ck.slowStart(n)
 	}
-
-	ck.rateLimiter.SetLimit(rateForOutstanding(outstanding))
-	ck.rateLimiter.Wait(bgndCtx)
-
 	ret := make(chan *CkTran, 1)
 	ck.pq.Put(lowPriority, 0, &ckStart{ret: ret})
 	return <-ret
 }
 
-// rateForOutstanding returns the desired rate limit based solely on the
-// outstanding transaction count. It is a pure calculation with no side effects.
-// - < 200  => Inf (no limit)
-// - 200..499 => linearly decreases from 100/sec at 200 to ~1/sec at 499
-// - >= 500 => 1/sec
-func rateForOutstanding(outstanding int) rate.Limit {
-	if outstanding >= 500 {
-		return 1
+// Outstanding transaction counts that slow down starting update transactions,
+// to apply back pressure and prevent runaway outstanding.
+// The checker gets slower as outstanding grows.
+const (
+	// slowStartAt is where StartTran starts to sleep
+	slowStartAt = 200
+	// capStartAt is where starts are also limited server-wide
+	capStartAt = 400
+	// maxStartDelay limits how long one caller will sleep, same as MaxAge
+	maxStartDelay = 20 * time.Second
+	// wakeCheck is how often a sleeping caller rechecks outstanding
+	wakeCheck = 100 * time.Millisecond
+)
+
+// slowStart sleeps for startDelay.
+// The sleep is not booked or queued, it only depends on the current state.
+// It rechecks outstanding every wakeCheck so callers wake early if it falls,
+// e.g. after a long transaction is aborted.
+// The delay is only shortened, never lengthened,
+// and waiting is kept from the start.
+func (ck *CheckCo) slowStart(n int) {
+	// log on multiples of 100
+	lastLog := ck.lastLoggedAt.Load()
+	nextLog := max(lastLog+100, slowStartAt)
+	if n >= int(nextLog) {
+		if ck.lastLoggedAt.CompareAndSwap(lastLog, nextLog) {
+			log.Println("outstanding transactions exceeded", nextLog,
+				"slowing starts")
+		}
 	}
-	if outstanding >= 200 {
-		// Linear interpolation: 100/sec at 200, ~1/sec at 499
-		return rate.Limit(100.0 - float64(outstanding-200)*99.0/299.0)
+	waiting := 0
+	if n > capStartAt {
+		waiting = int(ck.waiting.Add(1))
+		defer ck.waiting.Add(-1)
 	}
-	return rate.Inf
+	slept := time.Duration(0)
+	for {
+		d := startDelay(n, waiting) - slept
+		if d <= 0 {
+			return
+		}
+		d = min(d, wakeCheck)
+		time.Sleep(d)
+		slept += d
+		n = min(n, int(ck.checker.outstanding.Load()))
+	}
+}
+
+// startDelay returns how long StartTran should sleep
+// for n outstanding transactions with waiting callers (above capStartAt).
+//
+// From slowStartAt each caller sleeps 3ms per transaction over 199,
+// i.e. 3ms at 200, 300ms at 299, 900ms at 499, 1.5s at 699.
+//
+// Above capStartAt, starts are also limited server-wide.
+// gap is the target time between starts for the whole server,
+// from 0 at 400 to 200ms (5 per second) at 500 and rising after that.
+// Each caller sleeps waiting * gap so the total rate is about 1 / gap
+// regardless of how many callers there are.
+// e.g. a long update transaction can keep committed transactions
+// outstanding until it is aborted after MaxAge (20 seconds).
+func startDelay(n, waiting int) time.Duration {
+	if n < slowStartAt {
+		return 0
+	}
+	d := time.Duration(n-slowStartAt+1) * 3 * time.Millisecond
+	if n > capStartAt {
+		gap := time.Duration(n-capStartAt) * 2 * time.Millisecond
+		d = max(d, time.Duration(waiting)*gap)
+	}
+	return min(d, maxStartDelay)
 }
 
 func (ck *CheckCo) Read(t *CkTran, table string, index int, from, to string) bool {
@@ -262,10 +303,9 @@ func StartCheckCo(db *Database, mergeChan chan todo, allDone chan void) *CheckCo
 	go tickGenerator(pq, stopTicker)
 	go checker(ck, pq, mergeChan, stopTicker)
 	return &CheckCo{
-		pq:          pq,
-		allDone:     allDone,
-		checker:     ck,
-		rateLimiter: rate.NewLimiter(rate.Inf, 1),
+		pq:      pq,
+		allDone: allDone,
+		checker: ck,
 	}
 }
 

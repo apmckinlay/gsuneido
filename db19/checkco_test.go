@@ -5,7 +5,6 @@ package db19
 
 import (
 	"fmt"
-	"math"
 	"math/rand"
 	"strconv"
 	"sync"
@@ -16,7 +15,6 @@ import (
 	"github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/util/assert"
-	"golang.org/x/time/rate"
 )
 
 func TestCheckCoTimeout(t *testing.T) {
@@ -125,41 +123,33 @@ func randRange() (string, string) {
 	return strconv.Itoa(from), strconv.Itoa(to)
 }
 
-func TestRateForOutstanding(t *testing.T) {
-	// Below threshold => Inf
-	if r := rateForOutstanding(0); r != rate.Inf {
-		t.Fatalf("expected Inf for 0, got %v", r)
+func TestStartDelay(t *testing.T) {
+	assert := assert.T(t)
+	ms := time.Millisecond
+	assert.This(startDelay(0, 0)).Is(0)
+	assert.This(startDelay(199, 0)).Is(0)
+	assert.This(startDelay(200, 0)).Is(3 * ms)
+	assert.This(startDelay(299, 0)).Is(300 * ms)
+	assert.This(startDelay(399, 0)).Is(600 * ms)
+	// no step at capStartAt
+	assert.This(startDelay(400, 100)).Is(603 * ms)
+	assert.This(startDelay(401, 1)).Is(606 * ms)
+	assert.This(startDelay(401, 100)).Is(606 * ms)
+	// server-wide limit takes over with more waiters
+	assert.This(startDelay(450, 5)).Is(753 * ms)
+	assert.This(startDelay(450, 100)).Is(10 * time.Second)
+	assert.This(startDelay(500, 5)).Is(1 * time.Second) // 5 per second
+	assert.This(startDelay(500, 10)).Is(2 * time.Second)
+	// capped
+	assert.This(startDelay(500, 100)).Is(maxStartDelay)
+	assert.This(startDelay(8000, 0)).Is(maxStartDelay)
+	assert.This(startDelay(5000, 1000)).Is(maxStartDelay)
+	// non-decreasing in n and waiting
+	prev := time.Duration(0)
+	for n := range 1000 {
+		d := startDelay(n, 10)
+		assert.That(d >= prev)
+		assert.That(startDelay(n, 11) >= d)
+		prev = d
 	}
-	if r := rateForOutstanding(199); r != rate.Inf {
-		t.Fatalf("expected Inf for 199, got %v", r)
-	}
-
-	// At 200 => 100/sec
-	if r := rateForOutstanding(200); !almostEqual(float64(r), 100.0) {
-		t.Fatalf("expected 100 for 200, got %v", r)
-	}
-
-	// Midpoint ~ (200+499)/2 => around ~50.5/sec
-	mid := (200 + 499) / 2 // 349
-	expectedMid := 100.0 - float64(mid-200)*99.0/299.0
-	if r := rateForOutstanding(mid); !almostEqual(float64(r), expectedMid) {
-		t.Fatalf("expected %v for %v, got %v", expectedMid, mid, r)
-	}
-
-	// At 499 => ~1/sec
-	if r := rateForOutstanding(499); !almostEqual(float64(r), 1.0) {
-		t.Fatalf("expected ~1 for 499, got %v", r)
-	}
-
-	// At/above 500 => 1/sec
-	if r := rateForOutstanding(500); !almostEqual(float64(r), 1.0) {
-		t.Fatalf("expected 1 for 500, got %v", r)
-	}
-	if r := rateForOutstanding(1000); !almostEqual(float64(r), 1.0) {
-		t.Fatalf("expected 1 for 1000, got %v", r)
-	}
-}
-
-func almostEqual(a, b float64) bool {
-	return math.Abs(a-b) < 1e-6
 }
