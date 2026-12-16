@@ -103,7 +103,6 @@ func main() {
 		if mode == "gui" {
 			Fatal("Please use gsport for server mode")
 		}
-		mainThread.SetPerms(AllPerms)
 		runServer() // does not return
 	case "dump":
 		t := time.Now()
@@ -303,7 +302,7 @@ func sendErrorLog(d IDbms, sessionId string) {
 // runServer does not return
 func runServer() {
 	dbmsLocal := openDbms()
-	mainThread.SetDbms(dbmsLocal)
+	mainThread.SetDbms(dbms.Unauth(dbmsLocal))
 	startHttpStatus(dbmsLocal)
 	run("Init()")
 	options.DbStatus.Store("")
