@@ -227,7 +227,11 @@ func (s *scanner) scanner(store *stor.Stor) {
 		s.lock.Unlock()
 		s.cond.Signal()
 	}
+	// set done while holding the lock so getUpTo can't check done
+	// and then miss this wakeup before it starts waiting
+	s.lock.Lock()
 	s.stop()
+	s.lock.Unlock()
 	s.cond.Signal()
 }
 

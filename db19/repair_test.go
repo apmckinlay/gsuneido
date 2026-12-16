@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"testing"
+	"time"
 
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/util/assert"
@@ -152,5 +153,28 @@ func TestScanner(t *testing.T) {
 			break
 		}
 		fmt.Println(i, offsets[i])
+	}
+}
+
+// TestScannerNoLostWakeup checks that getUpTo returns once the scanner
+// finishes, even if it finishes while getUpTo is about to wait.
+// Before the fix, the scanner set done and signalled without holding
+// the lock, so the wakeup could be lost and getUpTo would block forever.
+func TestScannerNoLostWakeup(t *testing.T) {
+	store := stor.HeapStor(8192) // no states, so the scanner finishes at once
+	for range 20000 {
+		s := newScanner(store)
+		result := make(chan bool, 1)
+		go func() {
+			_, done := s.getUpTo(0)
+			result <- done
+		}()
+		select {
+		case done := <-result:
+			assert.T(t).That(done)
+		case <-time.After(5 * time.Second):
+			t.Fatal("getUpTo missed the scanner's final wakeup")
+		}
+		s.close()
 	}
 }
