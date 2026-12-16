@@ -302,6 +302,29 @@ func SkipScanEmptyPrefixPrevTest(t *testing.T, makeIter func([]KeyOff) Iter) {
 	runSkipScan(t, makeIter(keys), keys, iface.All, iface.Range{Org: "01", End: "04"}, 1, nil)
 }
 
+func SkipScanSeekPastLastGroupTest(t *testing.T, makeIter func([]KeyOff) Iter) {
+	t.Helper()
+	first := ixkey.CompKey("b", "02")
+	last := ixkey.CompKey("b", "03")
+	it := makeIter([]KeyOff{
+		{Key: ixkey.CompKey("a", "02"), Off: 1},
+		{Key: first, Off: 2},
+		{Key: last, Off: 3},
+	})
+	seek := it.(interface{ Seek(string) }).Seek
+	it.SkipScan(iface.All, iface.Range{Org: "02", End: "04"}, 1)
+
+	seek(ixkey.CompKey("a", "99"))
+	key, _ := it.Cur()
+	assert.T(t).This(key).Is(first)
+
+	seek(ixkey.CompKey("z", "99"))
+	key, _ = it.Cur()
+	assert.T(t).This(key).Is(last)
+	it.Next()
+	assert.T(t).That(it.Eof())
+}
+
 func SkipScanEmptyStringSuffixTest(t *testing.T, makeIter func([]KeyOff) Iter) {
 	t.Helper()
 	packStr := func(s string) string {

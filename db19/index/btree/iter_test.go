@@ -470,6 +470,10 @@ func TestSkipScanEmptyPrefixPrev(t *testing.T) {
 	itertest.SkipScanEmptyPrefixPrevTest(t, makeIter)
 }
 
+func TestSkipScanSeekPastLastGroup(t *testing.T) {
+	itertest.SkipScanSeekPastLastGroupTest(t, makeIter)
+}
+
 // TestSkipScanRangeQuery simulates a range query like:
 // "start_date <= X and end_date >= X" using skip scan on a composite (start,end,num) index.
 // The 'num' field is a unique key appended to make the index unique.

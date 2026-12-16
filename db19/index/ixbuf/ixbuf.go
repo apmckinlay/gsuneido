@@ -731,12 +731,10 @@ func (it *Iterator) skipSeekOrg(prefix string) {
 // skipSeekNext seeks past group prefix to the first key of the next group.
 // Sets eof if no keys beyond this group exist.
 func (it *Iterator) skipSeekNext(prefix string) {
-	it.seekRaw(ixkey.JoinPrefixSuffix(prefix, it.skipStart, ixkey.Max))
-	if it.state.Within() {
-		p, _ := ixkey.SplitPrefixSuffix(it.cur.key, it.skipStart)
-		if p == prefix {
-			it.setEof()
-		}
+	target := ixkey.JoinPrefixSuffix(prefix, it.skipStart, ixkey.Max)
+	it.seekRaw(target)
+	if it.cur.key < target { // seekRaw can clamp to the last key
+		it.setEof()
 	}
 }
 

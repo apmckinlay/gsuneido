@@ -526,6 +526,10 @@ func TestSkipScanNext(t *testing.T) {
 	assert.T(t).This(got).Is([]string{"a:03", "b:02", "c:03", "d:02"})
 }
 
+func TestSkipScanSeekPastLastGroup(t *testing.T) {
+	itertest.SkipScanSeekPastLastGroupTest(t, makeIter)
+}
+
 func TestSkipScanEmptyPrefix(t *testing.T) {
 	itertest.SkipScanEmptyPrefixTest(t, makeIter)
 }
