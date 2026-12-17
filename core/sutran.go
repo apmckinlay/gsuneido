@@ -16,6 +16,9 @@ type SuTran struct {
 	data      *SuObject
 	updatable bool
 	status    stStatus
+	// asofCount is incremented when Asof changes the snapshot,
+	// so SuQuery can detect it
+	asofCount int
 }
 
 type stStatus int
@@ -76,9 +79,13 @@ func (st *SuTran) Asof(val Value) Value {
 		}
 		asof = int64(d.UnixMilli())
 	}
+	get := asof == 0
 	asof = st.itran.Asof(asof)
 	if asof == 0 {
 		return False
+	}
+	if !get {
+		st.asofCount++
 	}
 	return SuDateFromUnixMilli(int(asof))
 }

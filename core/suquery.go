@@ -94,10 +94,12 @@ type SuQuery struct {
 	ValueBase[SuQuery]
 	tran *SuTran
 	SuQueryCursor
+	asofCount int // the tran.asofCount when the query was created
 }
 
 func NewSuQuery(th *Thread, tran *SuTran, query string, iquery IQuery) *SuQuery {
-	q := &SuQuery{tran: tran, query: query, iqc: iquery}
+	q := &SuQuery{tran: tran, query: query, iqc: iquery,
+		asofCount: tran.asofCount}
 	q.SuQueryCursor.ckActive = q.ckActive
 	return q
 }
@@ -138,6 +140,10 @@ func (q *SuQuery) Lookup(_ *Thread, method string) Value {
 // and Next after hitting eof going Prev will return the first record
 func (q *SuQuery) GetRec(th *Thread, dir Dir) Value {
 	q.ckActive()
+	// not in ckActive because Close should still work
+	if q.asofCount != q.tran.asofCount {
+		panic("can't read from query after transaction.Asof change")
+	}
 	if dir == q.eof {
 		return False
 	}
