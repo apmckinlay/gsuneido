@@ -638,6 +638,8 @@ const (
 // maxBatchTime is when to stop adding rows to a batch.
 // If rows are slow (e.g. a selective where on a big table) then a round trip
 // is relatively cheap, and reading a row the client doesn't want is not.
+// It also means that when the server is overloaded, batches get smaller,
+// and the extra round trips slow down clients doing large reads.
 // It is a variable so tests can override it.
 var maxBatchTime = 5 * time.Millisecond
 
