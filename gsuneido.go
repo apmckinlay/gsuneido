@@ -512,10 +512,6 @@ func libload(th *Thread, name string) (result Value, e any) {
 		lib := str.BeforeLast(libtag, "__")
 		tag := libtag[len(lib):]
 		src := defs[i+1]
-		//TODO remove this after switching to tags
-		if mode == "gui" && strings.HasSuffix(lib, "webgui") {
-			continue
-		}
 		if lib == ovLib {
 			src = ovSrc
 			ovSrc = "" // only compile once
