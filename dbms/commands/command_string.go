@@ -45,11 +45,12 @@ func _() {
 	_ = x[WriteCount-34]
 	_ = x[EndSession-35]
 	_ = x[Asof-36]
+	_ = x[GetBatch-37]
 }
 
-const _Command_name = "AbortAdminAuthCheckCloseCommitConnectionsCursorCursorsEraseExecStrategyFinalGetGetOneHeaderInfoKeysKillLibGetLibrariesLogOrderOutputQueryReadCountActionRewindSessionIdSizeTimestampTransactionTransactionsUpdateWriteCountEndSessionAsof"
+const _Command_name = "AbortAdminAuthCheckCloseCommitConnectionsCursorCursorsEraseExecStrategyFinalGetGetOneHeaderInfoKeysKillLibGetLibrariesLogOrderOutputQueryReadCountActionRewindSessionIdSizeTimestampTransactionTransactionsUpdateWriteCountEndSessionAsofGetBatch"
 
-var _Command_index = [...]uint8{0, 5, 10, 14, 19, 24, 30, 41, 47, 54, 59, 63, 71, 76, 79, 85, 91, 95, 99, 103, 109, 118, 121, 126, 132, 137, 146, 152, 158, 167, 171, 180, 191, 203, 209, 219, 229, 233}
+var _Command_index = [...]uint8{0, 5, 10, 14, 19, 24, 30, 41, 47, 54, 59, 63, 71, 76, 79, 85, 91, 95, 99, 103, 109, 118, 121, 126, 132, 137, 146, 152, 158, 167, 171, 180, 191, 203, 209, 219, 229, 233, 241}
 
 func (i Command) String() string {
 	idx := int(i) - 0

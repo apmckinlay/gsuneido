@@ -45,4 +45,5 @@ const (
 	WriteCount
 	EndSession
 	Asof
+	GetBatch
 )

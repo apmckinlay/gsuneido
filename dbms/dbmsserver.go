@@ -625,6 +625,117 @@ func maybeSqueeze(rec Record, hdr *Header) (Record, []string) {
 	return rb.Trim().Build(), fields
 }
 
+// GetBatch limits. Batch sizes start at 1 and are grown by the client
+// (see muxQuery.Get) so queries that only read a few rows don't pay
+// for rows they never use.
+const (
+	maxBatchRows = 64
+	// maxBatchBytes is when to stop adding rows,
+	// the last row can take a batch over this, by up to maxRec
+	maxBatchBytes = 64 * 1024
+)
+
+// maxBatchTime is when to stop adding rows to a batch.
+// If rows are slow (e.g. a selective where on a big table) then a round trip
+// is relatively cheap, and reading a row the client doesn't want is not.
+// It is a variable so tests can override it.
+var maxBatchTime = 5 * time.Millisecond
+
+// cmdGetBatch returns up to n rows from a query in one response,
+// to avoid a round trip per row.
+//
+// Request: query num, dir, skip, n.
+// skip is the number of unconsumed items (rows or eof) the client discarded
+// from its previous batch because it changed direction. The query is
+// stepped skip times in the new direction to bring it back to the client's
+// position before getting rows. It must be less than the maximum batch size,
+// i.e. always zero for update transactions.
+//
+// Response: count, then count items, each 'r' off table rec, 'e' (eof),
+// or 'x' error (an error after at least one row, so the earlier rows
+// are still delivered and the error is raised where it occurred).
+//
+// Read-ahead is only done for read-only transactions.
+// Update transactions get one row per request, as with Get,
+// because reading ahead would widen the transaction's read set
+// (more conflicts) and could return rows that the client's own
+// writes in the same transaction would have changed.
+func cmdGetBatch(ss *serverSession) {
+	qn := ss.GetInt()
+	dir := Dir(ss.GetByte())
+	skip := ss.GetInt()
+	n := ss.GetInt()
+	q := ss.queries[qn]
+	if q == nil {
+		ss.error("dbms server: query not found")
+	}
+	if dir != Next && dir != Prev {
+		ss.error("dbms server: GetBatch expected Next or Prev")
+	}
+	limit := maxBatchRows
+	if _, ok := ss.trans[ss.queryTrans[qn]].(*ReadTranLocal); !ok {
+		limit = 1
+	}
+	// The client always consumes at least one item of a batch.
+	// Reject rather than clamp, which would give the wrong position.
+	if skip < 0 || skip >= limit {
+		ss.error("dbms server: GetBatch invalid skip")
+	}
+	n = max(1, min(n, limit))
+	hdr := q.Header()
+	th := ss.thread
+	for range skip {
+		q.Get(th, dir)
+	}
+	type item struct {
+		tbl string
+		err string
+		rec Record
+		off uint64
+		tag byte
+	}
+	items := make([]item, 0, n)
+	size := 0
+	start := time.Now()
+	func() {
+		defer func() {
+			if e := recover(); e != nil {
+				if len(items) == 0 {
+					panic(e) // let request handle it as usual
+				}
+				LogInternalError(th, ss.sessionId.Load(), e)
+				items = append(items, item{tag: 'x', err: errToStr(e)})
+			}
+		}()
+		for len(items) < n {
+			row, tbl, off := q.Get(th, dir)
+			if row.Eof() {
+				items = append(items, item{tag: 'e'})
+				return
+			}
+			rec, _ := rowToRecord(row, hdr)
+			if len(rec) > maxRec {
+				panic("result too large")
+			}
+			items = append(items, item{tag: 'r', tbl: tbl, rec: rec, off: off})
+			size += len(rec) + len(tbl) + 16
+			if size >= maxBatchBytes || time.Since(start) >= maxBatchTime {
+				return
+			}
+		}
+	}()
+	ss.PutBool(true).PutInt(len(items))
+	for _, it := range items {
+		ss.PutByte(it.tag)
+		switch it.tag {
+		case 'r':
+			ss.PutInt(int(it.off)).PutStr(it.tbl).PutRec(it.rec)
+		case 'x':
+			ss.PutStr(it.err)
+		}
+	}
+}
+
 func cmdGetOne(ss *serverSession) {
 	var dir Dir
 	switch ss.GetChar() {
@@ -903,9 +1014,10 @@ var cmds = []command{ // order must match commmands.go
 	cmdWriteCount,
 	cmdEndSession,
 	cmdAsof,
+	cmdGetBatch,
 	nil,
 }
 
 func init() {
-	assert.That(cmds[commands.Asof] != nil && cmds[commands.Asof+1] == nil)
+	assert.That(cmds[commands.GetBatch] != nil && cmds[commands.GetBatch+1] == nil)
 }

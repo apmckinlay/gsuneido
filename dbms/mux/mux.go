@@ -186,7 +186,10 @@ func (*conn) putHdr(buf []byte, id uint32, size int, final bool) {
 	}
 }
 
-const maxSize = 1024 * 1024 // 1 mb
+// maxSize is the maximum message size.
+// It must allow for a maximum size (1 mb) record plus overhead,
+// and for GetBatch, up to 64 kb of preceding rows.
+const maxSize = (1024 + 128) * 1024
 
 // reader reads from one connection
 // and calls handler when it has a complete message.

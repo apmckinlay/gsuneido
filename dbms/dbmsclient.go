@@ -446,24 +446,96 @@ func (qc *muxQueryCursor) Tree() Value {
 // muxQuery implements IQuery ------------------------------------
 type muxQuery struct {
 	muxQueryCursor
+	// buf holds rows read ahead by GetBatch, pos is the next one to return
+	buf    []batchItem
+	pos    int
+	bufDir Dir
+	// batch is the size of the next batch to request.
+	// It starts at 1 and doubles while the client keeps reading
+	// in the same direction.
+	batch int
 }
 
+type batchItem struct {
+	table string
+	err   string
+	row   Row
+	off   uint64
+	tag   byte
+}
+
+const maxClientBatch = 64 // the server also limits this
+
 func (ms *muxSession) newClientQuery(qn int) *muxQuery {
-	return &muxQuery{muxQueryCursor{muxSession: ms, id: qn, qc: query}}
+	return &muxQuery{muxSession: ms, id: qn, qc: query}
 }
 
 var _ IQuery = (*muxQuery)(nil)
 
+// Get returns the next row in the given direction.
+// It requests rows in batches (GetBatch) and returns them from buf
+// to avoid a round trip per row.
+// The server only reads ahead for read-only transactions.
 func (q *muxQuery) Get(_ *Thread, dir Dir) (Row, string, uint64) {
-	q.PutCmd(commands.Get).PutByte(byte(dir)).PutInt(0).PutInt(q.id)
-	q.Request()
-	if !q.GetBool() {
-		return Row{}, "", 0
+	if dir != q.bufDir || q.pos >= len(q.buf) {
+		q.fetch(dir)
 	}
-	off := q.GetInt()
-	table := q.GetStr()
-	row := q.getRow()
-	return row, table, uint64(off)
+	it := q.buf[q.pos]
+	q.pos++
+	switch it.tag {
+	case 'e':
+		return Row{}, "", 0
+	case 'x':
+		panic(it.err + " (from server)")
+	}
+	return it.row, it.table, it.off
+}
+
+// fetch gets the next batch of rows from the server.
+// If the direction has changed, the unconsumed items are discarded
+// and the server is told to step back over them.
+func (q *muxQuery) fetch(dir Dir) {
+	skip := len(q.buf) - q.pos
+	if dir == q.bufDir {
+		q.batch = min(2*q.batch, maxClientBatch)
+	} else {
+		q.batch = 1
+	}
+	q.clearBuf()
+	q.PutCmd(commands.GetBatch).PutInt(q.id).PutByte(byte(dir)).
+		PutInt(skip).PutInt(q.batch)
+	q.Request()
+	n := q.GetInt()
+	for range n {
+		it := batchItem{tag: q.GetByte()}
+		switch it.tag {
+		case 'r':
+			it.off = uint64(q.GetInt())
+			it.table = q.GetStr()
+			it.row = q.getRow()
+		case 'x':
+			it.err = q.GetStr()
+		}
+		q.buf = append(q.buf, it)
+	}
+	q.bufDir = dir
+}
+
+func (q *muxQuery) clearBuf() {
+	clear(q.buf) // allow rows to be garbage collected
+	q.buf = q.buf[:0]
+	q.pos = 0
+	q.bufDir = 0
+}
+
+func (q *muxQuery) Rewind() {
+	q.clearBuf()
+	q.muxQueryCursor.Rewind()
+}
+
+func (q *muxQuery) Close() {
+	q.clearBuf()
+	q.muxQueryCursor.Close()
 }
 
 func (q *muxQuery) Output(_ *Thread, rec Record) {
