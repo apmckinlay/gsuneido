@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -196,7 +197,12 @@ func TestLastOffset2(t *testing.T) {
 }
 
 func TestStress(*testing.T) {
-	var nThreads = 101
+	// Keep goroutines close to the number of cores. 
+	// With many more a goroutine descheduled between allocChunk.Load and
+	// size.Add can lose the race 3 times in a row on a busy machine
+	// and Alloc panics with "too many retries".
+	// 2x cores still gives contention and descheduling.
+	var nThreads = 2 * runtime.NumCPU()
 	var nIterations = 1_000_000
 	const allocSize = 1024
 	if testing.Short() {
@@ -217,6 +223,47 @@ func TestStress(*testing.T) {
 				n := r.Intn(allocSize) + 1
 				s.Alloc(n)
 			}
+		})
+	}
+	wg.Wait()
+}
+
+// TestStressWithWork is closer to a busy server: many goroutines
+// (like the unlimited request workers) doing CPU work between allocations.
+// It uses busy work rather than sleeps,
+// since a sleep would give its CPU to the others.
+func TestStressWithWork(*testing.T) {
+	var nThreads = 101
+	var nIterations = 50_000
+	const work = 1000 // about 2 us
+	const allocSize = 1024
+	if testing.Short() {
+		nThreads = 2
+		nIterations = 1000
+	}
+	var wg sync.WaitGroup
+	s, err := MmapStor("stor.tmp", Create)
+	defer os.Remove("stor.tmp")
+	defer s.Close(true)
+	if err != nil {
+		panic(err.Error())
+	}
+	var sink atomic.Uint64
+	for range nThreads {
+		wg.Go(func() {
+			r := rand.New(rand.NewSource(time.Now().UnixNano()))
+			x := r.Uint64() | 1
+			for range nIterations {
+				for range work { // xorshift as stand-in for processing
+					x ^= x << 13
+					x ^= x >> 7
+					x ^= x << 17
+				}
+				n := r.Intn(allocSize) + 1
+				_, buf := s.Alloc(n)
+				x += uint64(len(buf))
+			}
+			sink.Add(x)
 		})
 	}
 	wg.Wait()
