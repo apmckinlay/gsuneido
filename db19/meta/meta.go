@@ -159,18 +159,26 @@ func (m *Meta) Put(ts *Schema, ti *Info) *Meta {
 
 // PutNew is called by Database create which is called by Create and Ensure.
 func (m *Meta) PutNew(ts *Schema, ti *Info, ac *schema.Schema) *Meta {
-	// set created so drop knows it doesn't need a tombstone
-	if _, ok := m.schema.Get(ts.Table); !ok {
-		ts.created = m.schema.Clock
-	}
-	if _, ok := m.info.Get(ti.Table); !ok {
-		ti.created = m.info.Clock
-	}
+	m.setCreated(ts, ti)
 	mu := newMetaUpdate(m)
 	mu.putSchema(ts)
 	mu.putInfo(ti)
 	m.createFkeys(mu, &ts.Schema, ac)
 	return mu.freeze()
+}
+
+// setCreated sets created so Drop knows whether it needs a tombstone.
+// It depends on the name, not the table, because if there is an existing entry
+// (i.e. a tombstone) then older chunks may contain that name.
+func (m *Meta) setCreated(ts *Schema, ti *Info) {
+	ts.created = 0
+	if _, ok := m.schema.Get(ts.Table); !ok {
+		ts.created = m.schema.Clock
+	}
+	ti.created = 0
+	if _, ok := m.info.Get(ti.Table); !ok {
+		ti.created = m.info.Clock
+	}
 }
 
 //-------------------------------------------------------------------
@@ -343,6 +351,7 @@ func (m *Meta) RenameTable(from, to string) *Meta {
 	assert.That(ok && ti != nil)
 	tiNew := *ti // copy
 	tiNew.Table = to
+	m.setCreated(&tsNew, &tiNew) // don't keep created from the old name
 
 	m.setFkeyIIndex(&tsNew)
 	mu := newMetaUpdate(m)
@@ -378,7 +387,7 @@ func (m *Meta) Drop(name string) *Meta {
 	} else {
 		mu.putSchema(m.newSchemaTomb(name))
 	}
-	ti := m.schema.MustGet(ts.Table)
+	ti := m.info.MustGet(ts.Table)
 	if ti.created != 0 && ti.created == m.info.Clock {
 		// not persisted so no need for tombstone
 		mu.info = mu.meta.info.Mutable()
