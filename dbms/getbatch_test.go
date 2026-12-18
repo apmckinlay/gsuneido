@@ -242,6 +242,142 @@ func TestGetBatchError(t *testing.T) {
 	tran.Complete()
 }
 
+// TestGetBatchErrorsMatchLocal checks that the position is correct
+// after errors are caught, including when the first Get
+// after a direction change (with rows to skip) fails.
+func TestGetBatchErrorsMatchLocal(t *testing.T) {
+	dbmsLocal, ses, _ := batchSetup(t, 100)
+	defBoom(func(k int) bool { return k%9 == 5 })
+	th := &Thread{}
+	th.SetPerms(AllPerms)
+	ltran := dbmsLocal.Transaction(false, AllPerms)
+	lq := ltran.Query("tbl extend z = Boom(k)", nil)
+	ctran := ses.Transaction(false, nil)
+	cq := ctran.Query("tbl extend z = Boom(k)", nil).(*muxQuery)
+	r := rand.New(rand.NewPCG(3, 4))
+	hits := 0
+	for range 1000 {
+		dir := Next
+		if r.IntN(2) == 0 {
+			dir = Prev
+		}
+		for range 1 + r.IntN(25) {
+			skipping := dir != cq.bufDir && cq.pos < len(cq.buf)
+			expected := tryGet(lq, th, dir)
+			assert.T(t).This(tryGet(cq, th, dir)).Is(expected)
+			if skipping && expected == "boom" {
+				hits++
+			}
+		}
+	}
+	assert.T(t).That(hits > 0)
+	cq.Close()
+	lq.Close()
+	ctran.Complete()
+	ltran.Complete()
+}
+
+// TestGetBatchSkipError checks that if skipping fails, further Get's fail,
+// rather than returning the wrong rows, until Rewind.
+func TestGetBatchSkipError(t *testing.T) {
+	_, ses, _ := batchSetup(t, 100)
+	var failAt atomic.Int64
+	failAt.Store(-1)
+	defBoom(func(k int) bool { return int64(k) == failAt.Load() })
+	tran := ses.Transaction(false, nil)
+	q := tran.Query("tbl extend z = Boom(k)", nil).(*muxQuery)
+	test := func(k int64) {
+		t.Helper()
+		q.Rewind()
+		q.batch = 0        // restart batch sizes
+		for i := range 4 { // batches are 1, 2, 4 rows
+			assert.T(t).This(tryGet(q, nil, Next)).Is(fmt.Sprint(i))
+		}
+		// server is at 6, so Prev skips 5, 4, 3
+		assert.T(t).This(len(q.buf) - q.pos).Is(3)
+		failAt.Store(k)
+		assert.T(t).This(tryGet(q, nil, Prev)).Is("boom")
+		failAt.Store(-1)
+		for _, dir := range []Dir{Prev, Next, Next} {
+			assert.T(t).This(tryGet(q, nil, dir)).Like(
+				"query position lost due to previous error, Rewind required")
+		}
+	}
+	for range 3 { // repeat to check that it can be lost again after Rewind
+		test(5) // first skipped row
+		test(4) // second skipped row, i.e. partially repositioned
+	}
+	q.Rewind()
+	for i := range 10 {
+		assert.T(t).This(tryGet(q, nil, Next)).Is(fmt.Sprint(i))
+	}
+	q.Close()
+	tran.Complete()
+}
+
+// TestSkipRowsReusesWrapper checks that repeated errors and rewinds
+// do not nest lostQuery wrappers.
+func TestSkipRowsReusesWrapper(t *testing.T) {
+	base := &errQuery{}
+	ss := &serverSession{queries: map[int]IQuery{1: base}}
+	var first IQuery
+	for range 3 {
+		err := assert.Catch(func() { ss.skipRows(1, ss.queries[1], Prev, 1) })
+		assert.T(t).This(err).Is("boom")
+		lq := ss.queries[1].(*lostQuery)
+		assert.T(t).That(lq.lost)
+		assert.T(t).That(lq.IQuery == IQuery(base))
+		if first == nil {
+			first = lq
+		}
+		assert.T(t).That(ss.queries[1] == first)
+		lq.Rewind()
+		assert.T(t).That(!lq.lost)
+	}
+}
+
+// errQuery is an IQuery where Get always fails
+type errQuery struct {
+	IQuery
+}
+
+func (*errQuery) Get(*Thread, Dir) (Row, string, uint64) {
+	panic("boom")
+}
+
+func (*errQuery) Rewind() {
+}
+
+// defBoom defines a Boom function that returns its argument,
+// or panics if fn returns true
+func defBoom(fn func(k int) bool) {
+	Global.TestDef("Boom", &SuBuiltin1{
+		Fn: func(k Value) Value {
+			if fn(ToInt(k)) {
+				panic("boom")
+			}
+			return k
+		},
+		BuiltinParams: BuiltinParams{ParamSpec: ParamSpec1}})
+}
+
+// tryGet returns the k value, "eof", or the error
+func tryGet(q IQuery, th *Thread, dir Dir) (result string) {
+	if th != nil {
+		defer th.RestoreState(th.GetState()) // like a Suneido catch
+	}
+	defer func() {
+		if e := recover(); e != nil {
+			result = strings.TrimSuffix(fmt.Sprint(e), " (from server)")
+		}
+	}()
+	row, _, _ := q.Get(th, dir)
+	if row.Eof() {
+		return "eof"
+	}
+	return fmt.Sprint(row.Get(0).GetVal(0))
+}
+
 // TestGetBatchSkipLimit checks that the server rejects skip values
 // that a valid client could not send.
 func TestGetBatchSkipLimit(t *testing.T) {

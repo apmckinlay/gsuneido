@@ -652,6 +652,7 @@ var maxBatchTime = 5 * time.Millisecond
 // stepped skip times in the new direction to bring it back to the client's
 // position before getting rows. It must be less than the maximum batch size,
 // i.e. always zero for update transactions.
+// If skipping fails the query is unusable until Rewind, see skipRows.
 //
 // Response: count, then count items, each 'r' off table rec, 'e' (eof),
 // or 'x' error (an error after at least one row, so the earlier rows
@@ -686,9 +687,7 @@ func cmdGetBatch(ss *serverSession) {
 	n = max(1, min(n, limit))
 	hdr := q.Header()
 	th := ss.thread
-	for range skip {
-		q.Get(th, dir)
-	}
+	ss.skipRows(qn, q, dir, skip)
 	type item struct {
 		tbl string
 		err string
@@ -736,6 +735,46 @@ func cmdGetBatch(ss *serverSession) {
 			ss.PutStr(it.err)
 		}
 	}
+}
+
+// skipRows steps the query back to the client's position.
+// If it fails part way, the server no longer matches the client's position
+// so we make further Get's fail, rather than return the wrong rows.
+func (ss *serverSession) skipRows(qn int, q IQuery, dir Dir, skip int) {
+	done := false
+	defer func() {
+		if done {
+			return
+		}
+		if lq, ok := q.(*lostQuery); ok {
+			lq.lost = true // reuse, so repeated errors don't nest wrappers
+		} else {
+			ss.queries[qn] = &lostQuery{IQuery: q, lost: true}
+		}
+	}()
+	for range skip {
+		q.Get(ss.thread, dir)
+	}
+	done = true
+}
+
+// lostQuery wraps a query whose position was lost by an error in skipRows.
+// Rewind makes it usable again because it gives a known position.
+type lostQuery struct {
+	IQuery
+	lost bool
+}
+
+func (q *lostQuery) Get(th *Thread, dir Dir) (Row, string, uint64) {
+	if q.lost {
+		panic("query position lost due to previous error, Rewind required")
+	}
+	return q.IQuery.Get(th, dir)
+}
+
+func (q *lostQuery) Rewind() {
+	q.IQuery.Rewind()
+	q.lost = false
 }
 
 func cmdGetOne(ss *serverSession) {
