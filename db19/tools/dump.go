@@ -69,8 +69,7 @@ func Dump(db *Database, to, publicKey string) (nTables, nViews int, err error) {
 	if err := w.Flush(); err != nil {
 		return 0, 0, fmt.Errorf("dump failed: %v", err)
 	}
-	f.Close()
-	if err := system.RenameBak(tmpfile, to); err != nil {
+	if err := dumpCloseRename(f, to); err != nil {
 		return 0, 0, fmt.Errorf("dump failed: %v", err)
 	}
 	return nTables, nViews, nil
@@ -143,8 +142,7 @@ func DumpDbTable(db *Database, table, to, publicKey string) (nrecs int, err erro
 	if err := w.Flush(); err != nil {
 		return 0, err
 	}
-	f.Close()
-	if err := system.RenameBak(tmpfile, to); err != nil {
+	if err := dumpCloseRename(f, to); err != nil {
 		return 0, err
 	}
 	return nrecs, nil
@@ -174,6 +172,28 @@ func dumpOpen(to, publicKey string) (*os.File, WriterPlus, error) {
 	}
 	w.WriteString(dumpVersion)
 	return f, w, nil
+}
+
+// dumpFile is the part of *os.File used by dumpCloseRename.
+// It is an interface so tests can inject errors.
+type dumpFile interface {
+	Name() string
+	Sync() error
+	Close() error
+}
+
+// dumpCloseRename replaces to with the completed temporary file.
+// It syncs and checks for errors before renaming
+// so an incomplete dump never replaces a good one.
+// e.g. network shares may not report write errors until sync or close.
+func dumpCloseRename(f dumpFile, to string) error {
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return system.RenameBak(f.Name(), to)
 }
 
 func pgpck(err error) {
