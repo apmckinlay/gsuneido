@@ -625,6 +625,32 @@ func TestCreateIndexOnExistingTable(*testing.T) {
 	db.MustCheck()
 }
 
+// TestCreateIndexDuringMerge creates indexes right after a commit
+// so the commit may be merged while the index is being built.
+// The new index must end up with the same layers as the existing ones,
+// otherwise later commits are not fully merged and persisted.
+func TestCreateIndexDuringMerge(t *testing.T) {
+	test := func(cmd string) {
+		t.Helper()
+		for range 100 {
+			store := stor.HeapStor(8192)
+			db := db19.CreateDb(store)
+			db19.StartConcur(db, 50*time.Millisecond)
+			doAdmin(db, "create tmp (a,b) key(a)")
+			act(db, "insert { a: 1, b: 2 } into tmp")
+			doAdmin(db, cmd)
+			act(db, "insert { a: 3, b: 4 } into tmp")
+			db.CloseKeepMapped()
+			// reopen to check what was actually saved
+			db, err := db19.OpenDbStor(store, stor.Read, false)
+			assert.T(t).This(err).Is(nil)
+			db.MustCheck()
+		}
+	}
+	test("alter tmp create index(b)")
+	test("ensure tmp index(b)")
+}
+
 func TestNoColumns(*testing.T) {
 	store := stor.HeapStor(8192)
 	db := db19.CreateDb(store)

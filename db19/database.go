@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -358,16 +359,13 @@ func (db *Database) Ensure(sch *schema.Schema) {
 			panic(e)
 		}
 	}()
-	ovs := db.buildIndexes(sch.Table, sch.Columns, newIdxs)
+	bts := db.buildIndexes(sch.Table, sch.Columns, newIdxs)
 	db.RunEndExclusive(sch.Table, func() {
 		db.UpdateState(func(state *DbState) {
 			_, meta := state.Meta.Ensure(sch, db.Store) // final run
 			// now meta and table info are copies
-			if ovs != nil {
-				// add newly created indexes
-				ti := meta.GetRoInfo(sch.Table) // not actually read-only
-				i := len(ti.Indexes) - len(ovs)
-				copy(ti.Indexes[i:], ovs)
+			if bts != nil {
+				installIndexes(meta.GetRoInfo(sch.Table), bts)
 			}
 			state.Meta = meta
 		})
@@ -429,10 +427,26 @@ func (db *Database) RunExclusive(table string, fn func()) {
 	}
 }
 
-// buildIndexes creates the new btrees & overlays when there is existing data.
+// installIndexes replaces the empty overlays for newly created indexes
+// (at the end of ti.Indexes) with ones for the btrees from buildIndexes.
+// ti must be a copy, it is modified.
+//
+// The number of layers must match the existing indexes as of now,
+// not as of buildIndexes, because commits from before the table was exclusive
+// may have been merged while the indexes were being built.
+// Extra layers would never get merged, and so would not be persisted.
+func installIndexes(ti *meta.Info, bts []*btree.T) {
+	nlayers := ti.Indexes[0].Nlayers()
+	nold := len(ti.Indexes) - len(bts)
+	for i, bt := range bts {
+		ti.Indexes[nold+i] = index.OverlayForN(bt, nlayers)
+	}
+}
+
+// buildIndexes creates the new btrees when there is existing data.
 // It is used by Ensure and AlterCreate.
 func (db *Database) buildIndexes(table string,
-	newCols []string, newIdxs []schema.Index) []*index.Overlay {
+	newCols []string, newIdxs []schema.Index) []*btree.T {
 	if len(newIdxs) == 0 {
 		return nil
 	}
@@ -456,9 +470,9 @@ func (db *Database) buildIndexes(table string,
 	}
 
 	nold := len(ts.Indexes)
-	ts.Indexes = append(ts.Indexes, newIdxs...)
+	// Clip to force a copy because SetupNewIndexes modifies existing entries
+	ts.Indexes = append(slices.Clip(ts.Indexes), newIdxs...)
 	newIdxs = ts.SetupNewIndexes(nold)
-	nlayers := ti.Indexes[0].Nlayers()
 	list := sortlist.NewSorting(func(x uint64) bool { return x == 0 },
 		MakeLess(db.Store, &newIdxs[0].Ixspec))
 	iter := rt.IndexIter(table, 0) // read first index (preexisting)
@@ -467,7 +481,7 @@ func (db *Database) buildIndexes(table string,
 		list.Add(off)
 	}
 	list.Finish()
-	ovs := make([]*index.Overlay, len(newIdxs))
+	bts := make([]*btree.T, len(newIdxs))
 	for i := range newIdxs {
 		ix := &newIdxs[i]
 		fk := &ix.Fk
@@ -496,10 +510,9 @@ func (db *Database) buildIndexes(table string,
 				}
 			}
 		}
-		bt := bldr.Finish()
-		ovs[i] = index.OverlayForN(bt, nlayers)
+		bts[i] = bldr.Finish()
 	}
-	return ovs
+	return bts
 }
 
 // MakeLess handles _lower! but not rules.
@@ -578,16 +591,13 @@ func (db *Database) AlterCreate(sch *schema.Schema) {
 	}()
 	// buildIndexes is potentially slow (if there's a lot of data)
 	// so we don't want to do it inside UpdateState
-	ovs := db.buildIndexes(sch.Table, sch.Columns, sch.Indexes)
+	bts := db.buildIndexes(sch.Table, sch.Columns, sch.Indexes)
 	db.RunEndExclusive(sch.Table, func() {
 		db.UpdateState(func(state *DbState) {
 			meta := state.Meta.AlterCreate(sch, db.Store)
 			// now meta and table info are copies
-			if ovs != nil {
-				// add newly created indexes
-				ti := meta.GetRoInfo(sch.Table) // not really read-only
-				i := len(ti.Indexes) - len(ovs)
-				copy(ti.Indexes[i:], ovs)
+			if bts != nil {
+				installIndexes(meta.GetRoInfo(sch.Table), bts)
 			}
 			state.Meta = meta
 		})
