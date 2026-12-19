@@ -119,6 +119,8 @@ func TestVersionIndexKeys(t *testing.T) {
 	query.DoAdminTest(db, "create hdr (a, b) key(a, b)")
 	query.DoAdminTest(db, "create dtl (n, a, b) key(n) "+
 		"index(a, b) in hdr cascade")
+	query.DoAdminTest(db, "create unq (n, a, b) key(n) "+
+		"index unique(a, b) in hdr cascade")
 	query.DoAdminTest(db, "create lin (n, a, b, u) key(n) "+
 		"index(a, b) index unique(u)")
 	ut := db.NewUpdateTran(core.AllPerms)
@@ -127,13 +129,13 @@ func TestVersionIndexKeys(t *testing.T) {
 		for _, b := range vals {
 			query.DoAction(nil, ut,
 				fmt.Sprintf("insert {a: %s, b: %s} into hdr", a, b))
-			for range 2 {
+			for i := range 2 {
 				rec := fmt.Sprintf("insert {n: %d, a: %s, b: %s} into ", n, a, b)
 				query.DoAction(nil, ut, rec+"lin")
-				// full check does not handle foreign keys
-				// with trailing empty values
-				if b != "''" {
-					query.DoAction(nil, ut, rec+"dtl")
+				query.DoAction(nil, ut, rec+"dtl")
+				// unique indexes allow multiple all-empty entries
+				if i == 0 || (a == "''" && b == "''") {
+					query.DoAction(nil, ut, rec+"unq")
 				}
 				n++
 			}
@@ -171,12 +173,12 @@ func TestVersionIndexKeys(t *testing.T) {
 		}
 		for i, a := range vals {
 			ut := db.NewUpdateTran(core.AllPerms)
-			b := vals[1+i%(len(vals)-1)]
+			b := vals[(i+1)%len(vals)] // includes trailing empty
 			where := " where a is " + a + " and b is " + b
 			assert.This(query.DoAction(nil, ut, "delete hdr"+where)).Is(1)
 			assert.Msg("cascade", a).
 				This(query.DoAction(nil, ut, "delete dtl where a is "+a)).
-				Is(2 * (len(vals) - 2))
+				Is(2 * (len(vals) - 1))
 			ut.Abort()
 		}
 	}

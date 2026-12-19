@@ -518,8 +518,11 @@ func Make(row Row, hdr *Header, cols []string, th *Thread, st *SuTran) string {
 // that converts a key from spec1 to spec2
 // i.e. possibly removing fields, possibly decoding
 // - spec1 length >= spec2 length
-// - comp may not be missing empty trailing fields
+// - spec2 must not have Fields2 (foreign keys must point to keys)
+// - trailing separators (empty fields) are trimmed, to match Spec.Key
 func TruncFunc(spec1, spec2 Spec) func(string) string {
+	assert.That(len(spec2.Fields2) == 0)
+	
 	// Single field to single field - both don't encode
 	if !spec1.Encodes() && !spec2.Encodes() {
 		return func(s string) string { return s }
@@ -531,11 +534,12 @@ func TruncFunc(spec1, spec2 Spec) func(string) string {
 	}
 
 	// Both multi-field with same number of fields
-	if len(spec1.Fields) == len(spec2.Fields) {
+	// (Fields2 is an extra suffix that must be removed)
+	if len(spec1.Fields) == len(spec2.Fields) && len(spec1.Fields2) == 0 {
 		return func(s string) string { return s }
 	}
 
-	// Multi-field to multi-field with fewer fields
+	// Multi-field to multi-field, removing trailing fields
 	n := len(spec2.Fields)
 	newFormat := readNew.Load()
 	sepLen := len(separator(newFormat))
@@ -552,6 +556,6 @@ func TruncFunc(spec1, spec2 Spec) func(string) string {
 		if end == -1 {
 			return comp
 		}
-		return comp[:end]
+		return trimSeps(comp[:end], newFormat)
 	}
 }

@@ -327,6 +327,28 @@ func TestTruncFunc(t *testing.T) {
 		Spec{Fields: []int{0, 1}},
 		"a\x00\x01x\x00\x00b\x00\x01y\x00\x00c\x00\x00d",
 		"a\x00\x01x\x00\x00b\x00\x01y")
+
+	// the result must be the same as building the key with the shorter spec
+	for _, newFormat := range []bool{false, true} {
+		withFormat(newFormat, func() {
+			testRec := func(spec1 Spec, vals ...string) {
+				t.Helper()
+				rec := mkrec(vals...)
+				spec2 := Spec{Fields: []int{0, 1}}
+				testTruncFunc(spec1, spec2, spec1.Key(rec), spec2.Key(rec))
+			}
+			for _, a := range []string{"", "a", "a\x00"} {
+				for _, b := range []string{"", "b", "\x00"} {
+					testRec(Spec{Fields: []int{0, 1}}, a, b)
+					testRec(Spec{Fields: []int{0, 1, 2}}, a, b, "c")
+					testRec(Spec{Fields: []int{0, 1, 2}}, a, b, "")
+					// unique index
+					testRec(Spec{Fields: []int{0, 1}, Fields2: []int{2}},
+						a, b, "c")
+				}
+			}
+		})
+	}
 }
 
 func TestJoinPrefixSuffix(t *testing.T) {
