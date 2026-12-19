@@ -74,6 +74,10 @@ func TestParse(t *testing.T) {
 
 	test("-check", "check")
 	test("-compact", "compact")
+	test("-compact=old", "compact old")
+	test("-compact=new", "compact new")
+	test("-compact=foo", "error compact should be")
+	test("-compact old", "compact old")
 
 	test("-load -client", "error only one action is allowed")
 	test("-load", "load")

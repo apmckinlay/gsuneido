@@ -13,11 +13,14 @@ import "github.com/apmckinlay/gsuneido/util/hacks"
 // Similar to strings.Builder.
 type Encoder struct {
 	buf []byte
+	// OldVersion forces the old pack format.
+	// TODO remove, see core.PackOldVersion
+	OldVersion bool
 }
 
 // NewEncoder returns an Encoder with a buffer of the specified capacity
 func NewEncoder(size int) *Encoder {
-	return &Encoder{make([]byte, 0, size)}
+	return &Encoder{buf: make([]byte, 0, size)}
 }
 
 func NewEncBuf(buf []byte) *Encoder {

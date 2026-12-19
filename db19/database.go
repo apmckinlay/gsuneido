@@ -61,9 +61,19 @@ type Database struct {
 	// schemaCache holds recent schema-table materializations, keyed by
 	// schema HAMT identity. See schema.go.
 	schemaCache schemaCache
+
+	// newPackFormat is true if the database uses the new pack format (magicNew)
+	newPackFormat bool
 }
 
-const magic = "gsndo004"
+// magicOld is the database version with the old pack format
+const magicOld = "gsndo004"
+
+// magicNew is the database version with the new pack format.
+// See core.SetNewPackFormat
+const magicNew = "gsndo005"
+
+const magicLen = len(magicOld)
 const magicBase = "gsndo"
 const tailSize = 8 // len(shutdown/corrupt)
 const shutdown = "\x2b\xc1\x85\x63\x8d\x71\x65\x6d"
@@ -75,28 +85,56 @@ const maxTables = 4000
 // column statistics used by the query optimizer.
 const StatsTableName = "_stats_"
 
-// CreateDatabase creates an empty database in the named file.
+// CreateDatabase creates an empty database in the named file
+// with the old pack format.
 // NOTE: The returned Database does not have a checker.
 func CreateDatabase(filename string) (*Database, error) {
+	return CreateDatabaseVersion(filename, false)
+}
+
+// CreateDatabaseVersion creates an empty database in the named file
+// with the old or new pack format.
+// NOTE: The returned Database does not have a checker.
+func CreateDatabaseVersion(filename string, newPackFormat bool) (*Database, error) {
 	store, err := stor.MmapStor(filename, stor.Create)
 	if err != nil {
 		return nil, err
 	}
-	db := CreateDb(store)
+	db := CreateDbVersion(store, newPackFormat)
 	db.filename = filename
 	return db, nil
 }
 
-// CreateDb creates an empty database in the store.
+// CreateDb creates an empty database in the store
+// with the old pack format.
 // NOTE: The returned Database does not have a checker.
 func CreateDb(store *stor.Stor) *Database {
+	return CreateDbVersion(store, false)
+}
+
+// CreateDbVersion creates an empty database in the store
+// with the old or new pack format.
+// NOTE: The returned Database does not have a checker.
+func CreateDbVersion(store *stor.Stor, newPackFormat bool) *Database {
 	var db Database
 	db.state.set(&DbState{store: store, Meta: &meta.Meta{}})
-	_, buf := store.Alloc(len(magic))
-	copy(buf, magic)
+	_, buf := store.Alloc(magicLen)
+	if newPackFormat {
+		copy(buf, magicNew)
+	} else {
+		copy(buf, magicOld)
+	}
 	db.Store = store
 	db.mode = stor.Create
+	db.newPackFormat = newPackFormat
 	return &db
+}
+
+// NewPackFormat returns whether the database uses the new pack format.
+// Values written to the database must be packed in this format,
+// see core.SetNewPackFormat
+func (db *Database) NewPackFormat() bool {
+	return db.newPackFormat
 }
 
 // OpenDatabase opens the database in the named file for read & write.
@@ -123,8 +161,8 @@ func OpenDbStor(store *stor.Stor, mode stor.Mode, check bool) (db *Database, err
 			store.Close(true)
 		}
 	}()
-	version(store)
-	db = &Database{Store: store, mode: mode}
+	newPackFormat := version(store)
+	db = &Database{Store: store, mode: mode, newPackFormat: newPackFormat}
 	var size uint64
 	switch db.readTail() {
 	case shutdown:
@@ -153,14 +191,20 @@ func OpenDbStor(store *stor.Stor, mode stor.Mode, check bool) (db *Database, err
 }
 
 // version checks the version of the database
-func version(store *stor.Stor) {
+// and returns whether it uses the new pack format
+func version(store *stor.Stor) (newPackFormat bool) {
 	buf := store.Data(0)
-	if !bufHasPrefix(buf, magic) {
-		if bufHasPrefix(buf, magicBase) {
-			core.Fatal("unsupported database version - run compact")
-		}
-		core.Fatal("not a valid database file")
+	if bufHasPrefix(buf, magicOld) {
+		return false
 	}
+	if bufHasPrefix(buf, magicNew) {
+		return true
+	}
+	if bufHasPrefix(buf, magicBase) {
+		core.Fatal("unsupported database version - run compact")
+	}
+	core.Fatal("not a valid database file")
+	return false
 }
 
 func bufHasPrefix(buf []byte, prefix string) bool {

@@ -26,6 +26,7 @@ import (
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/cksum"
 	"github.com/apmckinlay/gsuneido/util/errs"
+	"github.com/apmckinlay/gsuneido/util/hacks"
 	"github.com/apmckinlay/gsuneido/util/openpgputil"
 	"github.com/apmckinlay/gsuneido/util/sortlist"
 	"github.com/apmckinlay/gsuneido/util/system"
@@ -57,9 +58,10 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 			err = errs.From(e)
 		}
 	}()
-	f, r := loadOpen(from, privateKey, passphrase)
+	f, r, newPackFormat := loadOpen(from, privateKey, passphrase)
 	defer f.Close()
-	db, tmpfile := tmpdb()
+	// create the database with the dump's pack format (no conversion)
+	db, tmpfile := tmpdb(newPackFormat)
 	defer func() { db.Close(); os.Remove(tmpfile) }()
 
 	// start the workers that build the indexes
@@ -83,7 +85,7 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 		}
 		sch := query.NewAdminParser(schema).Schema()
 		ts := &meta.Schema{Schema: sch}
-		nrecs, size, list := loadTable1(db, r, schema)
+		nrecs, size, list := loadTable1(db, r, schema, false)
 		if strings.HasPrefix(schema, "views ") {
 			nViews = nrecs
 			nTables--
@@ -120,7 +122,7 @@ func (job *loadJob) load(errVal *atomic.Value) {
 			errVal.Store(fmt.Errorf("error loading %s: %v", job.ts.Table, e))
 		}
 	}()
-	loadTable2(job.db, job.ts, job.nrecs, job.size, job.list, false)
+	loadTable2(job.db, job.ts, job.nrecs, job.size, job.list, false, false)
 }
 
 // LoadTable is used by -load <table>
@@ -128,7 +130,12 @@ func LoadTable(table, dbfile string) (int, error) {
 	var db *Database
 	var err error
 	if _, err = os.Stat(dbfile); os.IsNotExist(err) {
-		db, err = CreateDatabase(dbfile)
+		// create the database with the dump's pack format (no conversion)
+		var newPackFormat bool
+		newPackFormat, err = dumpNewPackFormat(table + ".su")
+		if err == nil {
+			db, err = CreateDatabaseVersion(dbfile, newPackFormat)
+		}
 	} else {
 		db, err = OpenDatabase(dbfile)
 	}
@@ -171,19 +178,24 @@ func loadDbTable(table, from, privateKey, passphrase string,
 			err = fmt.Errorf("error loading %s: %v", table, e)
 		}
 	}()
-	f, r := loadOpen(from, privateKey, passphrase)
+	f, r, newPackFormat := loadOpen(from, privateKey, passphrase)
 	defer f.Close()
 	schema := table + " " + readLinePrefixed(r, "====== ")
 	ts := tableSchema(db, schema)
-	nrecs, size, list := loadTable1(db, r, schema)
-	loadTable2(db, ts, nrecs, size, list, true)
+	// convert if the dump's pack format differs from the database
+	convert := newPackFormat != db.NewPackFormat()
+	nrecs, size, list := loadTable1(db, r, schema, convert)
+	loadTable2(db, ts, nrecs, size, list, true, convert)
 	return nrecs, nil
 }
 
-func loadOpen(filename, privateKey, passphrase string) (*os.File, *bufio.Reader) {
+// loadOpen opens a dump file and checks its version.
+// newPackFormat is true if the dump is from a database
+// with the new pack format.
+func loadOpen(filename, privateKey, passphrase string) (
+	f *os.File, r *bufio.Reader, newPackFormat bool) {
 	f, err := os.Open(filename)
 	ck(err)
-	var r *bufio.Reader
 	if privateKey == "" {
 		r = bufio.NewReader(f)
 	} else {
@@ -196,10 +208,23 @@ func loadOpen(filename, privateKey, passphrase string) (*os.File, *bufio.Reader)
 	if !strings.HasPrefix(s, dumpVersionBase) {
 		panic("not a valid dump file")
 	}
-	if s != dumpVersion && s != dumpVersionPrev {
+	if s != dumpVersion && s != dumpVersionPrev && s != dumpVersionNew {
 		panic("invalid dump version")
 	}
-	return f, r
+	return f, r, s == dumpVersionNew
+}
+
+// dumpNewPackFormat returns whether an (unencrypted) dump file
+// is from a database with the new pack format
+func dumpNewPackFormat(filename string) (newPackFormat bool, err error) {
+	defer func() {
+		if e := recover(); e != nil {
+			err = errs.From(e)
+		}
+	}()
+	f, _, newPackFormat := loadOpen(filename, "", "")
+	f.Close()
+	return newPackFormat, nil
 }
 func tableSchema(db *Database, schem string) *meta.Schema {
 	sch := query.NewAdminParser(schem).Schema()
@@ -214,8 +239,9 @@ func tableSchema(db *Database, schem string) *meta.Schema {
 	return ts
 }
 
-// loadTable1 reads the data
-func loadTable1(db *Database, r *bufio.Reader, schema string) (
+// loadTable1 reads the data.
+// If convert is true, values are converted to the database's pack format.
+func loadTable1(db *Database, r *bufio.Reader, schema string, convert bool) (
 	nrows int, size int, list *sortlist.Builder[uint64]) {
 	trace(schema)
 	if strings.HasPrefix(schema, "views ") {
@@ -223,7 +249,11 @@ func loadTable1(db *Database, r *bufio.Reader, schema string) (
 	}
 	store := db.Store
 	list = sortlist.NewUnsorted(func(x uint64) bool { return x == 0 })
-	nrows, size = readRecords(r, store, list)
+	if convert {
+		nrows, size = readRecordsConvert(r, store, list, db.NewPackFormat())
+	} else {
+		nrows, size = readRecords(r, store, list)
+	}
 	trace("nrecs", nrows, "data size", size)
 	list.Finish()
 	return nrows, size, list
@@ -232,8 +262,8 @@ func loadTable1(db *Database, r *bufio.Reader, schema string) (
 // loadTable2 builds the indexes.
 // It is multi-threaded when loading an entire database
 func loadTable2(db *Database, ts *meta.Schema,
-	nrows int, size int, list *slBuilder, overwrite bool) {
-	indexes := buildIndexes(ts, list, db, nrows)
+	nrows int, size int, list *slBuilder, overwrite, converted bool) {
+	indexes := buildIndexes(ts, list, db, nrows, converted)
 	ti := meta.NewInfo(ts.Table, indexes, nrows, size)
 	if overwrite {
 		db.OverwriteTable(ts, ti)
@@ -278,14 +308,58 @@ func readRecords(in *bufio.Reader, store *stor.Stor, list *slBuilder) (
 	return nrecs, size
 }
 
+// readRecordsConvert is like readRecords
+// but converts values to the old or new pack format
+func readRecordsConvert(in *bufio.Reader, store *stor.Stor, list *slBuilder,
+	newPackFormat bool) (nrecs int, size int) {
+	intbuf := make([]byte, 4)
+	var recbuf []byte
+	for { // each record
+		_, err := io.ReadFull(in, intbuf)
+		if err == io.EOF {
+			break
+		}
+		ck(err)
+		n := int(binary.BigEndian.Uint32(intbuf))
+		if n == 0 {
+			break
+		}
+		if cap(recbuf) < n {
+			recbuf = make([]byte, n)
+		}
+		_, err = io.ReadFull(in, recbuf[:n])
+		ck(err)
+		// ConvertRecordPackFormat returns recbuf itself if there are no changes
+		rec := core.ConvertRecordPackFormat(core.Record(hacks.BStoS(recbuf[:n])), newPackFormat)
+		n = len(rec)
+		off, buf := store.Alloc(n + cksum.Len)
+		copy(buf, rec)
+		cksum.Update(buf)
+		list.Add(off)
+		nrecs++
+		size += n
+	}
+	return nrecs, size
+}
+
+// buildIndexes builds the btrees for a table.
+// converted is true if the pack format of the records was converted.
+// Conversion must preserve the order of simple values
+// but it may not preserve the order of objects
+// (because packed members have a length prefix).
+// We don't expect keys like that so it is an error rather than handled.
 func buildIndexes(ts *meta.Schema, list *slBuilder, db *Database,
-	nrecs int) []*index.Overlay {
+	nrecs int, converted bool) []*index.Overlay {
 	i := -1
 	defer func() {
 		if e := recover(); e != nil {
 			index := ""
 			if i != -1 {
 				index = ts.Indexes[i].String() + " "
+			}
+			if converted && e == btree.KeysOutOfOrder {
+				e = "pack format conversion changed the key order " +
+					"(objects in keys may not be supported)"
 			}
 			panic(fmt.Sprintf("%s%v", index, e))
 		}

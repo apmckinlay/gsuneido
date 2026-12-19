@@ -37,7 +37,11 @@ import (
 // to collects stats about "busy" columns
 // and to select the most scanned index for physical order (faster)
 // and move it to first (indexes[0])
-func Compact(dbfile string) (nTables, nViews int, oldSize, newSize uint64, err error) {
+//
+// newPackFormat selects the pack format of the new database.
+// If it differs from the source, the values in each record are converted.
+// Compacting with newPackFormat false is the way to go back to the old format.
+func Compact(dbfile string, newPackFormat bool) (nTables, nViews int, oldSize, newSize uint64, err error) {
 	defer func() {
 		if e := recover(); e != nil {
 			err = fmt.Errorf("compact failed: %v", e)
@@ -48,7 +52,7 @@ func Compact(dbfile string) (nTables, nViews int, oldSize, newSize uint64, err e
 	ck(err)
 	defer src.Close()
 	oldSize = src.Store.Size()
-	dst, tmpfile := tmpdb()
+	dst, tmpfile := tmpdb(newPackFormat)
 	defer func() { dst.Close(); os.Remove(tmpfile) }()
 
 	state := src.GetState()
@@ -99,12 +103,12 @@ func Compact(dbfile string) (nTables, nViews int, oldSize, newSize uint64, err e
 	return nTables, nViews, oldSize, newSize, nil
 }
 
-func tmpdb() (*Database, string) {
+func tmpdb(newPackFormat bool) (*Database, string) {
 	dst, err := os.CreateTemp(".", "gs*.tmp")
 	ck(err)
 	tmpfile := dst.Name()
 	dst.Close()
-	db, err := CreateDatabase(tmpfile)
+	db, err := CreateDatabaseVersion(tmpfile, newPackFormat)
 	ck(err)
 	return db, tmpfile
 }
@@ -135,6 +139,7 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 	}()
 	ts.Check(state.Meta.GetRoSchema)
 	hasdel := ts.HasDeleted()
+	convert := src.NewPackFormat() != dst.NewPackFormat()
 	info := state.Meta.GetRoInfo(ts.Table)
 	ixi := compactIndex(ts.Indexes, info.Nrows, scans[ts.Table])
 	statsCols := buildStatsCols(ts.Table, ts.Columns, busy, stats)
@@ -150,9 +155,18 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 		buf = buf[:n+cksum.Len]
 		cksum.MustCheck(buf)
 		rec := core.Record(hacks.BStoS(buf[:n]))
+		changed := false
+		if convert {
+			// stats and indexes must use the converted values
+			r2 := core.ConvertRecordPackFormat(rec, dst.NewPackFormat())
+			changed = r2 != rec
+			rec = r2
+		}
 		addStats(rec, statsCols)
-		if hasdel {
-			rec = squeeze(rec, ts.Columns)
+		if hasdel || changed {
+			if hasdel {
+				rec = squeeze(rec, ts.Columns)
+			}
 			n = len(rec)
 			off2, dstbuf = dst.Store.Alloc(n + cksum.Len)
 			copy(dstbuf, rec)
@@ -186,7 +200,7 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 		copy(ts.Indexes[1:ixi+1], ts.Indexes[:ixi])
 		ts.Indexes[0] = ix
 	}
-	indexes := buildIndexes(ts, list, dst, nrows)
+	indexes := buildIndexes(ts, list, dst, nrows, convert)
 	ti := meta.NewInfo(ts.Table, indexes, nrows, size)
 	dst.AddNewTable(ts, ti)
 }

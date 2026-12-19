@@ -56,7 +56,7 @@ func TestCompactScanOrder(t *testing.T) {
 		if busy != "" {
 			assert.T(t).This(os.WriteFile("busycols.txt", []byte(busy), 0644)).Is(nil)
 		}
-		_, _, _, _, err := tools.Compact(dbName)
+		_, _, _, _, err := tools.Compact(dbName, false)
 		assert.T(t).This(err).Is(nil)
 		assert.T(t).This(db19.CheckDatabase(dbName, true)).Is(nil)
 		db, err := db19.OpenDb(dbName, stor.Read, false)
@@ -139,7 +139,7 @@ func TestStaleBestKey(t *testing.T) {
 	assert.T(t).This(db19.CheckDatabase("loaded.tmp", true)).Is(nil)
 	assert.T(t).This(bestKey("loaded.tmp")).Is([]string{"c"})
 
-	_, _, _, _, err = tools.Compact(dbName)
+	_, _, _, _, err = tools.Compact(dbName, false)
 	assert.T(t).This(err).Is(nil)
 	assert.T(t).This(db19.CheckDatabase(dbName, true)).Is(nil)
 	assert.T(t).This(bestKey(dbName)).Is([]string{"c"})
@@ -158,7 +158,7 @@ func TestTools(t *testing.T) {
 	_, _, err = tools.DumpDatabase("loaded_"+dbName, "dump2_"+dbName)
 	ck(err)
 	compare("dump_"+dbName, "dump2_"+dbName)
-	_, _, _, _, err = tools.Compact(dbName)
+	_, _, _, _, err = tools.Compact(dbName, false)
 	ck(err)
 	ck(db19.CheckDatabase(dbName, true))
 	compareDb(dbName, "loaded_"+dbName)

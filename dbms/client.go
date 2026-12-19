@@ -39,13 +39,15 @@ func ConnectClient(addr string, port string) net.Conn {
 		cantConnect(err.Error())
 	}
 	conn.Write(hello())
-	errmsg := checkHello(conn)
+	errmsg, flags := readHello(conn)
 	if errmsg != "" {
 		if strings.HasPrefix(errmsg, "version mismatch") {
 			clientVersionMismatch(conn)
 		}
 		cantConnect(errmsg)
 	}
+	// pack values with the server database's pack format
+	SetNewPackFormat(isNewPackFormat(flags))
 	// Upgrade to TLS after successful hello
 	tlsConn := tls.Client(conn, clientTLSConfig())
 	if err := tlsConn.Handshake(); err != nil {

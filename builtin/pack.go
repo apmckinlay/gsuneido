@@ -7,16 +7,21 @@ import (
 	. "github.com/apmckinlay/gsuneido/core"
 )
 
+// The Pack and PackSize builtins always use the old pack format
+// because the result may be sent to or read by an older version
+// that does not handle the new format. Unpack accepts either.
+// TODO change to new version after everyone is running the new version
+
 var _ = builtin(packSize, "(value) :number")
 
 func packSize(arg Value) Value {
-	return IntVal(PackSize(arg))
+	return IntVal(PackSizeOld(arg))
 }
 
 var _ = builtin(pack, "(value) :string")
 
 func pack(arg Value) Value {
-	return StrVal(PackValue(arg))
+	return StrVal(PackOld(arg))
 }
 
 var _ = builtin(unpack, "(string :string) :unknown")

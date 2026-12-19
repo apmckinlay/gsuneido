@@ -120,14 +120,14 @@ func TestSuStrPPack(t *testing.T) {
 
 	sp := NewSuStrP("hello")
 	assert(sp.PackSize(nil)).Is(6)
-	assert(sp.PackSize2(nil, nil)).Is(6)
+	assert(sp.PackSize2(nil, PackStack{})).Is(6)
 	packed := Pack(sp)
 	assert(len(packed)).Is(6)
 	assert(Unpack(packed)).Is(SuStr("hello"))
 
 	empty := NewSuStrP("")
 	assert(empty.PackSize(nil)).Is(0)
-	assert(empty.PackSize2(nil, nil)).Is(0)
+	assert(empty.PackSize2(nil, PackStack{})).Is(0)
 	assert(Pack(empty)).Is("")
 	a.This(Unpack(Pack(empty))).Is(EmptyStr)
 }

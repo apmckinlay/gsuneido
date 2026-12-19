@@ -6,6 +6,7 @@ package core
 import (
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/apmckinlay/gsuneido/util/pack"
 	"github.com/apmckinlay/gsuneido/util/str"
@@ -23,6 +24,23 @@ type Packable interface {
 	PackSize2(hash *uint64, stack PackStack) int
 	// Pack appends the value to the Encoder
 	Pack(hash *uint64, buf *pack.Encoder)
+}
+
+// newPackFormat selects the new pack format (database version gsndo005).
+// It is set once at startup to match the database
+// (by OpenDatabase users, or from the server for a client).
+// Packed values are compared as raw bytes in indexes,
+// so everything written to one database must use the same format.
+var newPackFormat atomic.Bool
+
+// SetNewPackFormat sets whether values are packed in the new format
+func SetNewPackFormat(b bool) {
+	newPackFormat.Store(b)
+}
+
+// NewPackFormat returns whether values are packed in the new format
+func NewPackFormat() bool {
+	return newPackFormat.Load()
 }
 
 // Packed values start with one of the following type tags,
@@ -44,29 +62,35 @@ const (
 	// it on read to resolve the referenced column.
 )
 
-type PackStack []Value
+// PackStack is passed down through nested PackSize2 calls
+type PackStack struct {
+	vals []Value
+	// oldVersion forces the old pack format.
+	// TODO remove after everyone is running the new version
+	oldVersion bool
+}
 
 func newPackStack() PackStack {
 	// initialSize should handle almost all cases without further allocation
 	const initialSize = 16
-	return make([]Value, 0, initialSize)
+	return PackStack{vals: make([]Value, 0, initialSize)}
 }
 
 const nestingLimit = 16
 
 func (ps *PackStack) push(x Value) {
-	if len(*ps) >= nestingLimit {
+	if len(ps.vals) >= nestingLimit {
 		panic("object nesting overflow")
 	}
-	for _, v := range *ps {
+	for _, v := range ps.vals {
 		if x == v { // NOTE: == not Equals
 			panic("can't pack object/record containing itself")
 		}
 	}
-	*ps = append(*ps, x)
+	ps.vals = append(ps.vals, x)
 }
 
-// Note: no pop required because of passing slice by value
+// Note: no pop required because of passing PackStack by value
 
 var PackedTrue = string([]byte{PackTrue})
 var PackedFalse = string([]byte{PackFalse})
@@ -77,6 +101,47 @@ var packedZero = string([]byte{PackPlus})
 // WARNING: It's possible to get a buffer overflow if a mutable value
 // (e.g. object) is modified between/during PackSize and Pack.
 func Pack(x Packable) string {
+	return packWith(x, false)
+}
+
+// PackOld is like PackValue but always uses the old pack format,
+// regardless of the database. The result must not be stored as a field value.
+//
+// TODO remove once everything that reads the output of the Pack builtin
+// (older versions, JavaScript client, etc.) accepts the new pack format:
+//   - change the Pack and PackSize builtins to use PackValue and PackSize
+//   - remove PackOld, PackSizeOldVersion, and packSizeOldVersion
+//   - merge packWith back into Pack
+//   - remove PackStack.oldVersion (PackStack can go back to being a slice)
+//   - remove pack.Encoder.OldVersion
+//   - remove any oldVersion checks in PackSize2 and Pack methods
+//   - remove TestPackOldVersion
+//
+// This does not depend on databases being converted,
+// the old format must still be supported for them.
+func PackOld(v Value) string {
+	if p, ok := v.(Packable); ok {
+		return packWith(p, true)
+	}
+	panic("can't pack " + ErrType(v))
+}
+
+// PackSizeOld returns the size of the result of PackOldVersion
+func PackSizeOld(v Value) int {
+	if p, ok := v.(Packable); ok {
+		hash := uint64(17)
+		return packSizeOld(p, &hash)
+	}
+	panic("can't pack " + ErrType(v))
+}
+
+func packSizeOld(x Packable, hash *uint64) int {
+	stack := newPackStack()
+	stack.oldVersion = true
+	return x.PackSize2(hash, stack)
+}
+
+func packWith(x Packable, oldVersion bool) string {
 	switch x {
 	case EmptyStr:
 		return ""
@@ -88,9 +153,15 @@ func Pack(x Packable) string {
 		return packedZero
 	}
 	hash1 := uint64(17)
-	size := x.PackSize(&hash1)
+	var size int
+	if oldVersion {
+		size = packSizeOld(x, &hash1)
+	} else {
+		size = x.PackSize(&hash1)
+	}
 	CheckStringSize("Pack", size)
 	buf := pack.NewEncoder(size)
+	buf.OldVersion = oldVersion
 	hash2 := uint64(17)
 	x.Pack(&hash2, buf)
 	if hash1 != hash2 || len(buf.Buffer()) != size {
