@@ -6,6 +6,7 @@ package db19
 import (
 	"fmt"
 	"math/rand/v2"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,19 +14,24 @@ import (
 	"github.com/apmckinlay/gsuneido/util/assert"
 )
 
-func TestRepair(*testing.T) {
+func TestRepair(t *testing.T) {
 	// go test -tags portable -run ^TestRepair$ ./db19 -v -vet=off -count=1
-	if testing.Short() {
-		return
+	assert.TestOnlyIndividually(t)
+	dbfile := assert.TempCopy(t, "../suneido.db")
+	// Repair creates its temp file in the current directory and renames it,
+	// which requires the same file system
+	t.Chdir(filepath.Dir(dbfile))
+	msg, err := Repair(dbfile, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	Repair("../suneido.db", nil)
+	fmt.Println(msg)
 }
 
-func TestSearch(*testing.T) {
+func TestSearch(t *testing.T) {
 	// go test -tags portable -run ^TestSearch$ ./db19 -v -vet=off -count=1
-	if testing.Short() {
-		return
-	}
+	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../suneido.db")
 	store, err := stor.MmapStor("../suneido.db", stor.Read)
 	if err != nil {
 		fmt.Println(err)
@@ -41,17 +47,15 @@ func TestSearch(*testing.T) {
 
 func TestPrintStates(t *testing.T) {
 	// go test -tags portable -run ^TestPrintStates$ ./db19 -v -vet=off -count=1
-	if testing.Short() {
-		return
-	}
+	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../suneido.db")
 	PrintStates("../suneido.db", true)
 }
 
 func TestStates(t *testing.T) {
 	// go test -tags portable -run ^TestStates$ ./db19 -v -vet=off -count=1
-	if testing.Short() {
-		return
-	}
+	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../suneido.db")
 	store, err := stor.MmapStor("../suneido.db", stor.Read)
 	if err != nil {
 		t.Fatal(err)
@@ -136,10 +140,9 @@ func TestBisect(t *testing.T) {
 }
 
 func TestScanner(t *testing.T) {
-	if testing.Short() {
-		return
-	}
 	// go test -tags portable -run ^TestScanner$ ./db19 -v -vet=off -count=1
+	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../suneido.db")
 	store, err := stor.MmapStor("../suneido.db", stor.Read)
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 
 // BenchmarkAligned1024 reads 1024-byte aligned blocks from suneido.db
 func BenchmarkAligned1024(b *testing.B) {
+	assert.SkipIfMissing(b, "../../suneido.db")
 	s, err := MmapStor("../../suneido.db", Read)
 	if err != nil {
 		b.Fatal(err)
@@ -42,6 +43,7 @@ func BenchmarkAligned1024(b *testing.B) {
 
 // BenchmarkRandom512to1536 reads random blocks of 512 to 1536 bytes from suneido.db
 func BenchmarkRandom512to1536(b *testing.B) {
+	assert.SkipIfMissing(b, "../../suneido.db")
 	s, err := MmapStor("../../suneido.db", Read)
 	if err != nil {
 		b.Fatal(err)

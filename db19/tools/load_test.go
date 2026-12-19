@@ -76,8 +76,9 @@ func TestLoadDatabaseTruncatedRecord(t *testing.T) {
 
 func TestLoadTable(t *testing.T) {
 	assert.TestOnlyIndividually(t)
+	dbfile := assert.TempCopy(t, "../../suneido.db") // dump can mark as corrupt
 	defer os.Remove("tmp.su")
-	_, err := DumpTable("../../suneido.db", "configlib", "tmp.su")
+	_, err := DumpTable(dbfile, "configlib", "tmp.su")
 	ck(err)
 	start := time.Now()
 	defer os.Remove("tmp.db")
@@ -90,8 +91,9 @@ func TestLoadTable(t *testing.T) {
 
 func TestLoadDbTable(t *testing.T) {
 	assert.TestOnlyIndividually(t)
+	dbfile := assert.TempCopy(t, "../../suneido.db") // dump can mark as corrupt
 	defer os.Remove("tmp.su")
-	_, err := DumpTable("../../suneido.db", "configlib", "tmp.su")
+	_, err := DumpTable(dbfile, "configlib", "tmp.su")
 	ck(err)
 
 	defer os.Remove("tmp.db")
@@ -111,6 +113,7 @@ func TestLoadDbTable(t *testing.T) {
 
 func TestLoadDatabase(t *testing.T) {
 	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../../database.su")
 	start := time.Now()
 	defer os.Remove("tmp.db")
 	nTables, nViews, err := LoadDatabase("../../database.su", "tmp.db", "", "")

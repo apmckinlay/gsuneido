@@ -9,25 +9,24 @@ import (
 	"time"
 
 	"github.com/apmckinlay/gsuneido/db19/stor"
+	"github.com/apmckinlay/gsuneido/util/assert"
 )
 
-func TestCheckDatabase(*testing.T) {
-	if testing.Short() {
-		return
-	}
-	t := time.Now()
-	if err := CheckDatabase("../suneido.db", true); err != nil {
+func TestCheckDatabase(t *testing.T) {
+	assert.TestOnlyIndividually(t)
+	dbfile := assert.TempCopy(t, "../suneido.db") // check can mark as corrupt
+	start := time.Now()
+	if err := CheckDatabase(dbfile, true); err != nil {
 		fmt.Println(err, err.(*errCorrupt).table)
 	} else {
-		fmt.Println("database checked in", time.Since(t).Round(time.Millisecond))
+		fmt.Println("database checked in", time.Since(start).Round(time.Millisecond))
 	}
 }
 
-func TestQuickCheck(*testing.T) {
-	if testing.Short() {
-		return
-	}
-	t := time.Now()
+func TestQuickCheck(t *testing.T) {
+	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../suneido.db")
+	start := time.Now()
 	db, e := OpenDb("../suneido.db", stor.Read, false)
 	if e != nil {
 		panic(e)
@@ -35,6 +34,6 @@ func TestQuickCheck(*testing.T) {
 	if err := db.QuickCheck(); err != nil {
 		fmt.Println(err)
 	} else {
-		fmt.Println("database checked in", time.Since(t).Round(time.Millisecond))
+		fmt.Println("database checked in", time.Since(start).Round(time.Millisecond))
 	}
 }

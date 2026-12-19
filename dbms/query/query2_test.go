@@ -23,6 +23,7 @@ import (
 
 func TestQuery(t *testing.T) {
 	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../../suneido.db")
 
 	// Global.TestDef("Rule_c",
 	// 	compile.Constant("function() { return .b }"))
@@ -113,6 +114,7 @@ func hashObject(p string) uint64 {
 
 func TestQuery2(t *testing.T) {
 	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../../suneido.db")
 
 	db, err := db19.OpenDb("../../suneido.db", stor.Read, true)
 	if err != nil {
@@ -135,7 +137,8 @@ func TestQuery2(t *testing.T) {
 }
 
 func BenchmarkProject_Old(b *testing.B) {
-	db, err := db19.OpenDb("../suneido.db", stor.Read, true)
+	assert.SkipIfMissing(b, "../../suneido.db")
+	db, err := db19.OpenDb("../../suneido.db", stor.Read, true)
 	if err != nil {
 		panic(err.Error())
 	}
@@ -163,7 +166,8 @@ func BenchmarkProject_Old(b *testing.B) {
 }
 
 func BenchmarkProject_Hmap(b *testing.B) {
-	db, err := db19.OpenDb("../suneido.db", stor.Read, true)
+	assert.SkipIfMissing(b, "../../suneido.db")
+	db, err := db19.OpenDb("../../suneido.db", stor.Read, true)
 	if err != nil {
 		panic(err.Error())
 	}
@@ -243,6 +247,7 @@ func TestHeader_Union(t *testing.T) {
 
 func TestSimple(t *testing.T) {
 	assert.TestOnlyIndividually(t)
+	assert.SkipIfMissing(t, "../../suneido.db")
 
 	MakeSuTran = func(QueryTran) *SuTran {
 		return nil

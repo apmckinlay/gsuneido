@@ -23,9 +23,12 @@
 package assert
 
 import (
+	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -436,13 +439,51 @@ func ShouldNotReachHere() int {
 	panic(e)
 }
 
+// TestOnlyIndividually skips the test unless -run names it exactly
+// e.g. -run TestFoo or -run ^TestFoo$
 func TestOnlyIndividually(t *testing.T) {
-	for _, arg := range os.Args {
-		if strings.Contains(arg, "-test.run") &&
-			!strings.Contains(arg, "|") {
+	t.Helper()
+	if f := flag.Lookup("test.run"); f != nil {
+		pat, _, _ := strings.Cut(f.Value.String(), "/") // ignore subtests
+		pat = strings.TrimSuffix(strings.TrimPrefix(pat, "^"), "$")
+		if pat == t.Name() {
 			return
 		}
 	}
-	fmt.Fprintln(t.Output(), "test only runs individually")
-	t.SkipNow()
+	t.Skip("test only runs individually")
+}
+
+// SkipIfMissing skips a test or benchmark if a file it depends on
+// (e.g. suneido.db) does not exist
+func SkipIfMissing(t testing.TB, file string) {
+	t.Helper()
+	if _, err := os.Stat(file); os.IsNotExist(err) {
+		t.Skip("requires", file)
+	}
+}
+
+// TempCopy copies a file to a temporary directory and returns the new path,
+// so potentially destructive tests don't touch the original.
+// It skips the test if the file does not exist.
+func TempCopy(t testing.TB, file string) string {
+	t.Helper()
+	SkipIfMissing(t, file)
+	src, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	to := filepath.Join(t.TempDir(), filepath.Base(file))
+	dst, err := os.Create(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.Copy(dst, src)
+	if e := dst.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return to
 }
