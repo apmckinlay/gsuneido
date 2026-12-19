@@ -62,15 +62,16 @@ type Database struct {
 	// schema HAMT identity. See schema.go.
 	schemaCache schemaCache
 
-	// newPackFormat is true if the database uses the new pack format (magicNew)
-	newPackFormat bool
+	// newFormat is true if the database uses
+	// the new pack and index key formats (magicNew)
+	newFormat bool
 }
 
-// magicOld is the database version with the old pack format
+// magicOld is the database version with the old pack and index key formats
 const magicOld = "gsndo004"
 
-// magicNew is the database version with the new pack format.
-// See core.SetNewPackFormat
+// magicNew is the database version with the new pack and index key formats.
+// See core.SetNewPackFormat and ixkey.SetNewFormat
 const magicNew = "gsndo005"
 
 const magicLen = len(magicOld)
@@ -86,55 +87,58 @@ const maxTables = 4000
 const StatsTableName = "_stats_"
 
 // CreateDatabase creates an empty database in the named file
-// with the old pack format.
+// with the old format.
 // NOTE: The returned Database does not have a checker.
 func CreateDatabase(filename string) (*Database, error) {
 	return CreateDatabaseVersion(filename, false)
 }
 
 // CreateDatabaseVersion creates an empty database in the named file
-// with the old or new pack format.
+// with the old or new format.
 // NOTE: The returned Database does not have a checker.
-func CreateDatabaseVersion(filename string, newPackFormat bool) (*Database, error) {
+func CreateDatabaseVersion(filename string, newFormat bool) (*Database, error) {
 	store, err := stor.MmapStor(filename, stor.Create)
 	if err != nil {
 		return nil, err
 	}
-	db := CreateDbVersion(store, newPackFormat)
+	db := CreateDbVersion(store, newFormat)
 	db.filename = filename
 	return db, nil
 }
 
 // CreateDb creates an empty database in the store
-// with the old pack format.
+// with the old format.
 // NOTE: The returned Database does not have a checker.
 func CreateDb(store *stor.Stor) *Database {
 	return CreateDbVersion(store, false)
 }
 
 // CreateDbVersion creates an empty database in the store
-// with the old or new pack format.
+// with the old or new format.
+// It sets the (global) index key format to match.
 // NOTE: The returned Database does not have a checker.
-func CreateDbVersion(store *stor.Stor, newPackFormat bool) *Database {
+func CreateDbVersion(store *stor.Stor, newFormat bool) *Database {
+	ixkey.SetNewFormat(newFormat, newFormat)
 	var db Database
 	db.state.set(&DbState{store: store, Meta: &meta.Meta{}})
 	_, buf := store.Alloc(magicLen)
-	if newPackFormat {
+	if newFormat {
 		copy(buf, magicNew)
 	} else {
 		copy(buf, magicOld)
 	}
 	db.Store = store
 	db.mode = stor.Create
-	db.newPackFormat = newPackFormat
+	db.newFormat = newFormat
 	return &db
 }
 
-// NewPackFormat returns whether the database uses the new pack format.
-// Values written to the database must be packed in this format,
+// NewFormat returns whether the database uses
+// the new pack and index key formats.
+// Values written to the database must be packed in the matching format,
 // see core.SetNewPackFormat
-func (db *Database) NewPackFormat() bool {
-	return db.newPackFormat
+func (db *Database) NewFormat() bool {
+	return db.newFormat
 }
 
 // OpenDatabase opens the database in the named file for read & write.
@@ -154,6 +158,7 @@ func OpenDb(filename string, mode stor.Mode, check bool) (db *Database, err erro
 }
 
 // OpenDbStor opens the database in the store.
+// It sets the (global) index key format to match.
 // NOTE: The returned Database does not have a checker.
 func OpenDbStor(store *stor.Stor, mode stor.Mode, check bool) (db *Database, err error) {
 	defer func() {
@@ -161,8 +166,9 @@ func OpenDbStor(store *stor.Stor, mode stor.Mode, check bool) (db *Database, err
 			store.Close(true)
 		}
 	}()
-	newPackFormat := version(store)
-	db = &Database{Store: store, mode: mode, newPackFormat: newPackFormat}
+	newFormat := version(store)
+	ixkey.SetNewFormat(newFormat, newFormat)
+	db = &Database{Store: store, mode: mode, newFormat: newFormat}
 	var size uint64
 	switch db.readTail() {
 	case shutdown:
@@ -191,8 +197,8 @@ func OpenDbStor(store *stor.Stor, mode stor.Mode, check bool) (db *Database, err
 }
 
 // version checks the version of the database
-// and returns whether it uses the new pack format
-func version(store *stor.Stor) (newPackFormat bool) {
+// and returns whether it uses the new format
+func version(store *stor.Stor) (newFormat bool) {
 	buf := store.Data(0)
 	if bufHasPrefix(buf, magicOld) {
 		return false

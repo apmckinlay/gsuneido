@@ -47,7 +47,7 @@ func ConnectClient(addr string, port string) net.Conn {
 		cantConnect(errmsg)
 	}
 	// pack values with the server database's pack format
-	SetNewPackFormat(isNewPackFormat(flags))
+	SetNewPackFormat(isNewFormat(flags))
 	// Upgrade to TLS after successful hello
 	tlsConn := tls.Client(conn, clientTLSConfig())
 	if err := tlsConn.Handshake(); err != nil {

@@ -521,7 +521,7 @@ func (it *Iterator) skipSuffixSeekUnbounded(minSuffix string) {
 		prefix, suffix := ixkey.SplitPrefixSuffix(it.leaf.key(), it.skipStart)
 		if prefix != it.skipGroup {
 			it.skipGroup = prefix
-			target := prefix + ixkey.Sep + minSuffix
+			target := prefix + ixkey.Sep() + minSuffix
 			it.seekAllRaw(target)
 			it.skipGroup = prefix
 			continue

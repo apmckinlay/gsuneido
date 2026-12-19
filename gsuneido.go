@@ -41,7 +41,7 @@ var mode = ""                       // set by: go build -ldflags "-X main.mode=g
 var help = `options:
 	-check
 	-c[lient][=ipaddress] (default 127.0.0.1)
-	-compact[=old] (=old converts to the old pack format)
+	-compact[=old] (=old converts to the old format)
 	-d[ump] [table]
 	-h[elp] or -?
 	-l[oad] [table] (or @filename)
@@ -152,9 +152,9 @@ func main() {
 		os.Exit(0)
 	case "compact":
 		t := time.Now()
-		// compact writes the new pack format unless -compact=old
-		newPackFormat := options.Arg != "old"
-		nTables, nViews, oldSize, newSize, err := tools.Compact("suneido.db", newPackFormat)
+		// compact writes the new format unless -compact=old
+		newFormat := options.Arg != "old"
+		nTables, nViews, oldSize, newSize, err := tools.Compact("suneido.db", newFormat)
 		ck(err)
 		oldSize /= 1024 * 1024
 		newSize /= 1024 * 1024
@@ -351,7 +351,7 @@ func openDbms() *dbms.DbmsLocal {
 		options.DbStatus.Store("starting")
 	}
 	// values written to the database must use its pack format
-	SetNewPackFormat(db.NewPackFormat())
+	SetNewPackFormat(db.NewFormat())
 	db19.StartTimestamps()
 	db19.StartConcur(db, persistInterval())
 	exit.Add("close database", func() {

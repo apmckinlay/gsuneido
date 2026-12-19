@@ -13,6 +13,7 @@ import (
 	"github.com/apmckinlay/gsuneido/core"
 	. "github.com/apmckinlay/gsuneido/db19"
 	"github.com/apmckinlay/gsuneido/db19/index"
+	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/db19/meta"
 	"github.com/apmckinlay/gsuneido/db19/meta/schema"
 	"github.com/apmckinlay/gsuneido/db19/stats"
@@ -38,22 +39,26 @@ import (
 // and to select the most scanned index for physical order (faster)
 // and move it to first (indexes[0])
 //
-// newPackFormat selects the pack format of the new database.
+// newFormat selects the pack and index key formats of the new database.
 // If it differs from the source, the values in each record are converted.
-// Compacting with newPackFormat false is the way to go back to the old format.
-func Compact(dbfile string, newPackFormat bool) (nTables, nViews int, oldSize, newSize uint64, err error) {
+// Index keys don't need conversion because the indexes are always rebuilt.
+// Compacting with newFormat false is the way to go back to the old format.
+func Compact(dbfile string, newFormat bool) (nTables, nViews int, oldSize, newSize uint64, err error) {
 	defer func() {
 		if e := recover(); e != nil {
 			err = fmt.Errorf("compact failed: %v", e)
 			dbg.PrintStack()
 		}
 	}()
+	defer ixkey.SetNewFormat(ixkey.NewFormat()) // restore
 	src, err := OpenDb(dbfile, stor.Read, false)
 	ck(err)
 	defer src.Close()
 	oldSize = src.Store.Size()
-	dst, tmpfile := tmpdb(newPackFormat)
+	dst, tmpfile := tmpdb(newFormat)
 	defer func() { dst.Close(); os.Remove(tmpfile) }()
+	// must be after opening src and dst because they also set the format
+	ixkey.SetNewFormat(src.NewFormat(), dst.NewFormat())
 
 	state := src.GetState()
 	busy, scans := stats.LoadBusy()
@@ -103,12 +108,12 @@ func Compact(dbfile string, newPackFormat bool) (nTables, nViews int, oldSize, n
 	return nTables, nViews, oldSize, newSize, nil
 }
 
-func tmpdb(newPackFormat bool) (*Database, string) {
+func tmpdb(newFormat bool) (*Database, string) {
 	dst, err := os.CreateTemp(".", "gs*.tmp")
 	ck(err)
 	tmpfile := dst.Name()
 	dst.Close()
-	db, err := CreateDatabaseVersion(tmpfile, newPackFormat)
+	db, err := CreateDatabaseVersion(tmpfile, newFormat)
 	ck(err)
 	return db, tmpfile
 }
@@ -139,7 +144,7 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 	}()
 	ts.Check(state.Meta.GetRoSchema)
 	hasdel := ts.HasDeleted()
-	convert := src.NewPackFormat() != dst.NewPackFormat()
+	convert := src.NewFormat() != dst.NewFormat()
 	info := state.Meta.GetRoInfo(ts.Table)
 	ixi := compactIndex(ts.Indexes, info.Nrows, scans[ts.Table])
 	statsCols := buildStatsCols(ts.Table, ts.Columns, busy, stats)
@@ -158,7 +163,7 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 		changed := false
 		if convert {
 			// stats and indexes must use the converted values
-			r2 := core.ConvertRecordPackFormat(rec, dst.NewPackFormat())
+			r2 := core.ConvertRecordPackFormat(rec, dst.NewFormat())
 			changed = r2 != rec
 			rec = r2
 		}

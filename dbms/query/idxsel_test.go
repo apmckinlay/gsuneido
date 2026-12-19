@@ -5,6 +5,7 @@ package query
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	. "github.com/apmckinlay/gsuneido/core"
@@ -120,6 +121,47 @@ func TestIdxSelString(t *testing.T) {
 		indexRangeFrac: .1,
 	}
 	assert.T(t).This(is.String()).Is("(a,b) a: <1,'x'..2,'z'> = pr: .2 ir: .1")
+}
+
+func TestShowKey(t *testing.T) {
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	show := func(vals ...string) string {
+		var sb strings.Builder
+		showKey(&sb, true, ixkey.CompKey(vals...))
+		return sb.String()
+	}
+	for _, newFormat := range []bool{false, true} {
+		ixkey.SetNewFormat(newFormat, newFormat)
+		assert := assert.T(t)
+		assert.This(show(ixkey.Max)).Is("max")
+		for _, v := range []string{
+			Pack(True),
+			Pack(Zero),
+			Pack(SuInt16(5)),
+			Pack(SuInt16(-5)),
+			Pack(NumFromString("1e99").(Packable)),
+			Pack(Inf),
+			Pack(NegInf),
+			Pack(SuStr("abc")),
+			Pack(DateFromLiteral("20261218").(Packable)),
+			Pack(DateFromLiteral("20261218.1234").(Packable)),
+			Pack(DateFromLiteral("20261218").(Packable)) + "\x01", // timestamp
+			Pack(SuObjectOf()),
+			Pack(NewSuRecord()),
+			string([]byte{PackString}),
+			string([]byte{PackMinus}),
+			string([]byte{PackDate}),
+		} {
+			s := packToStr(v)
+			assert.This(show(v)).Is(s)
+			assert.This(show(v, ixkey.Max)).Is(s + ",max")
+			assert.This(show("", v, ixkey.Max)).Is("''," + s + ",max")
+		}
+		assert.This(show(Pack(False))).Is("false")
+		assert.This(show(Pack(False), ixkey.Max)).Is("false,max")
+		// Max may not be shown after an object, but it should not panic
+		assert.That(strings.HasPrefix(show(Pack(SuObjectOf(One)), ixkey.Max), "#(1)"))
+	}
 }
 
 func TestFracStr(t *testing.T) {

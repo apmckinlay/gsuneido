@@ -163,14 +163,25 @@ func TestExclusive(*testing.T) {
 }
 
 func TestRangeEnd(t *testing.T) {
-	end := func(n int, flds ...string) string {
-		return rangeEnd(strings.Join(flds, "\x00\x00"), n)
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	for _, newFormat := range []bool{false, true} {
+		ixkey.SetNewFormat(newFormat, newFormat)
+		sep := ixkey.Sep()
+		end := func(n int, flds ...string) string {
+			return rangeEnd(strings.Join(flds, sep), n)
+		}
+		assert := assert.T(t).This
+		assert(end(1)).Is(sep + ixkey.Max)
+		assert(end(1, "foo")).Is("foo" + sep + ixkey.Max)
+		assert(end(2, "foo")).Is("foo" + sep + sep + ixkey.Max)
+		assert(end(2, "foo", "bar")).Is("foo" + sep + "bar" + sep + ixkey.Max)
+		// more fields than n
+		assert(end(1, "foo", "bar")).Is("foo" + sep + ixkey.Max)
+		// encoded zeros are not separators
+		z := ixkey.Encode("\x00x\x00")
+		assert(end(2, z)).Is(z + sep + sep + ixkey.Max)
+		assert(end(2, z, z)).Is(z + sep + z + sep + ixkey.Max)
 	}
-	assert := assert.T(t).This
-	assert(end(1)).Is("\x00\x00" + ixkey.Max)
-	assert(end(1, "foo")).Is("foo\x00\x00" + ixkey.Max)
-	assert(end(2, "foo")).Is("foo\x00\x00\x00\x00" + ixkey.Max)
-	assert(end(2, "foo", "bar")).Is("foo\x00\x00bar\x00\x00" + ixkey.Max)
 }
 
 func TestOutputDupConflict(*testing.T) {

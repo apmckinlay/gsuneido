@@ -477,12 +477,7 @@ func selEnd(dstCols []string, sels Sels) string {
 }
 
 func trim(end string) string {
-	n := len(end) - len(ixkey.Max)
-	org := end[:n]
-	for n >= 2 && org[n-2:n] == ixkey.Sep {
-		n -= 2
-	}
-	return org[:n]
+	return ixkey.TrimSeps(end[:len(end)-len(ixkey.Max)])
 }
 
 func selOrg(encode bool, dstCols []string, sels Sels, full bool) string {

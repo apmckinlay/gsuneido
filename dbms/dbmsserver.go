@@ -148,7 +148,7 @@ func (sc *serverConn) serverLog(args ...any) {
 
 func newServerConn(dbms *DbmsLocal, conn net.Conn, config *tls.Config) {
 	trace.ClientServer.Println("server connection")
-	conn.Write(serverHello(dbms.db.NewPackFormat()))
+	conn.Write(serverHello(dbms.db.NewFormat()))
 	if errmsg := checkHello(conn); errmsg != "" {
 		if strings.HasPrefix(errmsg, "version mismatch") {
 			serverVersionMismatch(dbms, conn)

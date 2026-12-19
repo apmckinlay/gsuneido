@@ -30,11 +30,11 @@ import (
 	"github.com/apmckinlay/gsuneido/util/system"
 )
 
-// dumpVersion is from a database with the old pack format
+// dumpVersion is from a database with the old format
 const dumpVersion = "Suneido dump 3\n"
 const dumpVersionPrev = "Suneido dump 2\n"
 
-// dumpVersionNew is from a database with the new pack format.
+// dumpVersionNew is from a database with the new format.
 // Dumps write the records as is (no conversion) to keep them fast.
 const dumpVersionNew = "Suneido dump 4\n"
 const dumpVersionBase = "Suneido dump"
@@ -64,7 +64,7 @@ func Dump(db *Database, to, publicKey string) (nTables, nViews int, err error) {
 			err = fmt.Errorf("dump failed: %v", e)
 		}
 	}()
-	f, w, err := dumpOpen(to, publicKey, db.NewPackFormat())
+	f, w, err := dumpOpen(to, publicKey, db.NewFormat())
 	if err != nil {
 		return 0, 0, err
 	}
@@ -134,7 +134,7 @@ func DumpDbTable(db *Database, table, to, publicKey string) (nrecs int, err erro
 			err = fmt.Errorf("dump failed: %v", e)
 		}
 	}()
-	f, w, err := dumpOpen(to, publicKey, db.NewPackFormat())
+	f, w, err := dumpOpen(to, publicKey, db.NewFormat())
 	if err != nil {
 		return 0, err
 	}
@@ -160,7 +160,7 @@ func dumpDbTable(db *Database, table string, w WriterPlus) int {
 	return dumpTable2(db, state, table, false, w, ics)
 }
 
-func dumpOpen(to, publicKey string, newPackFormat bool) (*os.File, WriterPlus, error) {
+func dumpOpen(to, publicKey string, newFormat bool) (*os.File, WriterPlus, error) {
 	to = strings.ReplaceAll(to, `\`, `/`)
 	dir := path.Dir(to)
 	f, err := os.CreateTemp(dir, "gs*.tmp")
@@ -175,7 +175,7 @@ func dumpOpen(to, publicKey string, newPackFormat bool) (*os.File, WriterPlus, e
 		pgpck(err)
 		w = writerPlus{encryptor}
 	}
-	if newPackFormat {
+	if newFormat {
 		w.WriteString(dumpVersionNew)
 	} else {
 		w.WriteString(dumpVersion)

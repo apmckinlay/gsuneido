@@ -592,27 +592,21 @@ func (t *UpdateTran) fkeyDeleteExists(fkth *schema.Fkey, key string, kn int) boo
 // But that isn't correct if key doesn't have the correct (n) number of fields.
 // WARNING: key must be encoded
 func rangeEnd(key string, n int) string {
-	kn := len(key)
-	var sb strings.Builder
-	sb.Grow(kn + len(ixkey.Sep) + len(ixkey.Max))
-	for i := 0; i < kn; i++ {
-		sb.WriteByte(key[i])
-		if key[i] == '\x00' && i+1 < kn && key[i+1] == '\x00' {
-			n--
-			i++
-			sb.WriteByte(key[i])
-			if n == 0 {
-				break
-			}
+	assert.That(n > 0)
+	sep := ixkey.Sep()
+	pos := 0
+	for n > 0 {
+		i := ixkey.NextSep(key, pos)
+		if i == -1 {
+			break
 		}
+		pos = i + len(sep)
+		n--
 	}
-	assert.That(n >= 0)
-	for ; n > 0; n-- {
-		sb.WriteByte(0)
-		sb.WriteByte(0)
+	if n == 0 {
+		key = key[:pos]
 	}
-	sb.WriteString(ixkey.Max)
-	return sb.String()
+	return key + strings.Repeat(sep, n) + ixkey.Max
 }
 
 func (t *UpdateTran) fkeyDeleteCascade(th *core.Thread, ts *meta.Schema, i int, key string) {

@@ -22,17 +22,17 @@ const helloSize = 50
 // Older builds ignore it since they only compare the start of the text.
 const helloFlags = helloSize - 1
 
-// helloNewPackFormat is the flag set by the server if its database uses
-// the new pack format. The client must then pack values the same way
+// helloNewFormat is the flag set by the server if its database uses
+// the new format. The client must then pack values the same way
 // since the records it builds (e.g. for output) are stored as is.
-const helloNewPackFormat = 1
+const helloNewFormat = 1
 
-// isNewPackFormat returns whether the flags byte from the server's hello
-// specifies the new pack format.
+// isNewFormat returns whether the flags byte from the server's hello
+// specifies the new format.
 // It must be an exact comparison, not a bit test, because older builds
 // may have text in this position e.g. ')' is 0x29 which has the low bit set.
-func isNewPackFormat(flags byte) bool {
-	return flags == helloNewPackFormat
+func isNewFormat(flags byte) bool {
+	return flags == helloNewFormat
 }
 
 // hello returns the initial connection message.
@@ -42,10 +42,10 @@ func hello() []byte {
 }
 
 // serverHello returns the hello with the server's flags set
-func serverHello(newPackFormat bool) []byte {
+func serverHello(newFormat bool) []byte {
 	var flags byte
-	if newPackFormat {
-		flags |= helloNewPackFormat
+	if newFormat {
+		flags |= helloNewFormat
 	}
 	return buildHello(options.BuiltStr(), flags)
 }

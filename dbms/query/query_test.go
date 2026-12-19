@@ -181,7 +181,15 @@ func row2str(hdr *Header, row Row) string {
 }
 
 func TestSelKeys(t *testing.T) {
-	sep := ixkey.Sep
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	for _, newFormat := range []bool{false, true} {
+		ixkey.SetNewFormat(newFormat, newFormat)
+		testSelKeys(t)
+	}
+}
+
+func testSelKeys(t *testing.T) {
+	sep := ixkey.Sep()
 	max := ixkey.Max
 	encode := false
 	dstCols := []string{"one"}
@@ -199,6 +207,10 @@ func TestSelKeys(t *testing.T) {
 	dstCols = []string{"a", "b", "c"}
 	srcSels = Sels{{"a", "1"}}
 	test("1", "1"+sep+max)
+	// trailing empty values are trimmed from org, but not a trailing zero
+	zero := ixkey.Encode("1\x00")
+	srcSels = Sels{{"a", "1\x00"}, {"b", ""}}
+	test(zero, zero+sep+sep+max)
 }
 
 func TestQueryBug(*testing.T) {

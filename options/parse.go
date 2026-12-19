@@ -31,7 +31,7 @@ loop:
 			args = optionalArg(args, &Arg)
 		case match(&args, "-compact"):
 			setAction("compact")
-			// -compact=old converts to the old pack format
+			// -compact=old converts to the old format
 			args = optionalArg(args, &Arg)
 			if Arg != "" && Arg != "old" && Arg != "new" {
 				error("compact should be -compact, -compact=new, or -compact=old")

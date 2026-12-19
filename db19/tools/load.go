@@ -58,10 +58,10 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 			err = errs.From(e)
 		}
 	}()
-	f, r, newPackFormat := loadOpen(from, privateKey, passphrase)
+	f, r, newFormat := loadOpen(from, privateKey, passphrase)
 	defer f.Close()
-	// create the database with the dump's pack format (no conversion)
-	db, tmpfile := tmpdb(newPackFormat)
+	// create the database with the dump's format (no conversion)
+	db, tmpfile := tmpdb(newFormat)
 	defer func() { db.Close(); os.Remove(tmpfile) }()
 
 	// start the workers that build the indexes
@@ -130,11 +130,11 @@ func LoadTable(table, dbfile string) (int, error) {
 	var db *Database
 	var err error
 	if _, err = os.Stat(dbfile); os.IsNotExist(err) {
-		// create the database with the dump's pack format (no conversion)
-		var newPackFormat bool
-		newPackFormat, err = dumpNewPackFormat(table + ".su")
+		// create the database with the dump's format (no conversion)
+		var newFormat bool
+		newFormat, err = dumpNewFormat(table + ".su")
 		if err == nil {
-			db, err = CreateDatabaseVersion(dbfile, newPackFormat)
+			db, err = CreateDatabaseVersion(dbfile, newFormat)
 		}
 	} else {
 		db, err = OpenDatabase(dbfile)
@@ -178,22 +178,22 @@ func loadDbTable(table, from, privateKey, passphrase string,
 			err = fmt.Errorf("error loading %s: %v", table, e)
 		}
 	}()
-	f, r, newPackFormat := loadOpen(from, privateKey, passphrase)
+	f, r, newFormat := loadOpen(from, privateKey, passphrase)
 	defer f.Close()
 	schema := table + " " + readLinePrefixed(r, "====== ")
 	ts := tableSchema(db, schema)
 	// convert if the dump's pack format differs from the database
-	convert := newPackFormat != db.NewPackFormat()
+	convert := newFormat != db.NewFormat()
 	nrecs, size, list := loadTable1(db, r, schema, convert)
 	loadTable2(db, ts, nrecs, size, list, true, convert)
 	return nrecs, nil
 }
 
 // loadOpen opens a dump file and checks its version.
-// newPackFormat is true if the dump is from a database
-// with the new pack format.
+// newFormat is true if the dump is from a database
+// with the new format.
 func loadOpen(filename, privateKey, passphrase string) (
-	f *os.File, r *bufio.Reader, newPackFormat bool) {
+	f *os.File, r *bufio.Reader, newFormat bool) {
 	f, err := os.Open(filename)
 	ck(err)
 	if privateKey == "" {
@@ -214,17 +214,17 @@ func loadOpen(filename, privateKey, passphrase string) (
 	return f, r, s == dumpVersionNew
 }
 
-// dumpNewPackFormat returns whether an (unencrypted) dump file
-// is from a database with the new pack format
-func dumpNewPackFormat(filename string) (newPackFormat bool, err error) {
+// dumpNewFormat returns whether an (unencrypted) dump file
+// is from a database with the new format
+func dumpNewFormat(filename string) (newFormat bool, err error) {
 	defer func() {
 		if e := recover(); e != nil {
 			err = errs.From(e)
 		}
 	}()
-	f, _, newPackFormat := loadOpen(filename, "", "")
+	f, _, newFormat := loadOpen(filename, "", "")
 	f.Close()
-	return newPackFormat, nil
+	return newFormat, nil
 }
 func tableSchema(db *Database, schem string) *meta.Schema {
 	sch := query.NewAdminParser(schem).Schema()
@@ -250,7 +250,7 @@ func loadTable1(db *Database, r *bufio.Reader, schema string, convert bool) (
 	store := db.Store
 	list = sortlist.NewUnsorted(func(x uint64) bool { return x == 0 })
 	if convert {
-		nrows, size = readRecordsConvert(r, store, list, db.NewPackFormat())
+		nrows, size = readRecordsConvert(r, store, list, db.NewFormat())
 	} else {
 		nrows, size = readRecords(r, store, list)
 	}
@@ -311,7 +311,7 @@ func readRecords(in *bufio.Reader, store *stor.Stor, list *slBuilder) (
 // readRecordsConvert is like readRecords
 // but converts values to the old or new pack format
 func readRecordsConvert(in *bufio.Reader, store *stor.Stor, list *slBuilder,
-	newPackFormat bool) (nrecs int, size int) {
+	newFormat bool) (nrecs int, size int) {
 	intbuf := make([]byte, 4)
 	var recbuf []byte
 	for { // each record
@@ -330,7 +330,7 @@ func readRecordsConvert(in *bufio.Reader, store *stor.Stor, list *slBuilder,
 		_, err = io.ReadFull(in, recbuf[:n])
 		ck(err)
 		// ConvertRecordPackFormat returns recbuf itself if there are no changes
-		rec := core.ConvertRecordPackFormat(core.Record(hacks.BStoS(recbuf[:n])), newPackFormat)
+		rec := core.ConvertRecordPackFormat(core.Record(hacks.BStoS(recbuf[:n])), newFormat)
 		n = len(rec)
 		off, buf := store.Alloc(n + cksum.Len)
 		copy(buf, rec)

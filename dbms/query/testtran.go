@@ -6,7 +6,6 @@ package query
 import (
 	"iter"
 	"slices"
-	"strings"
 
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/db19/index"
@@ -197,7 +196,7 @@ func (t testTran) RangeFrac(table string, iIndex int, org, end string) float64 {
 func (t testTran) fracPos(key string, decode bool) float64 {
 	var vals []string
 	if decode {
-		vals = ixkey.Decode(key)
+		vals = decodeBound(key)
 	} else {
 		vals = []string{key}
 	}
@@ -226,7 +225,7 @@ func (t testTran) fracPos(key string, decode bool) float64 {
 func (t testTran) Lookup(_ string, _ int, key string) Record {
 	// WARNING: assumes key columns match table columns
 	var vals []string
-	if strings.Contains(key, "\x00\x00") {
+	if ixkey.NextSep(key, 0) != -1 { // composite
 		vals = ixkey.Decode(key)
 	} else {
 		vals = []string{key}

@@ -240,23 +240,23 @@ func TestOverIterReads(*testing.T) {
 
 	// First Prev() from rewind reads from "9" to range end
 	it.Prev(t)
-	assert.This(t.reads.String()).Is("9->\xff\xff\xff\xff\xff\xff\xff\xff")
+	assert.This(t.reads.String()).Is("9->" + ixkey.Max)
 
 	// Second Prev() reads from "8" to "9", merges to "8->end"
 	it.Prev(t)
-	assert.This(t.reads.String()).Is("8->\xff\xff\xff\xff\xff\xff\xff\xff")
+	assert.This(t.reads.String()).Is("8->" + ixkey.Max)
 
 	// Test full forward iteration - should read entire range incrementally
 	t.reads = ranges.Ranges{}
 	for it.Rewind(); !it.Eof(); it.Next(t) {
 	}
-	assert.This(t.reads.String()).Is("->\xff\xff\xff\xff\xff\xff\xff\xff")
+	assert.This(t.reads.String()).Is("->" + ixkey.Max)
 
 	// Test full backward iteration - should read entire range incrementally
 	t.reads = ranges.Ranges{}
 	for it.Rewind(); !it.Eof(); it.Prev(t) {
 	}
-	assert.This(t.reads.String()).Is("->\xff\xff\xff\xff\xff\xff\xff\xff")
+	assert.This(t.reads.String()).Is("->" + ixkey.Max)
 }
 
 func TestOverIterReadsWithRange(*testing.T) {

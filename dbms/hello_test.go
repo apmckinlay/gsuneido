@@ -21,25 +21,25 @@ func TestHelloFlags(t *testing.T) {
 		assert.T(t).This(f).Is(flags)
 	}
 	test(0)
-	test(helloNewPackFormat)
+	test(helloNewFormat)
 
 	assert.T(t).This(hello()[helloFlags]).Is(byte(0))
 	assert.T(t).This(serverHello(false)[helloFlags]).Is(byte(0))
-	assert.T(t).This(serverHello(true)[helloFlags]).Is(byte(helloNewPackFormat))
+	assert.T(t).This(serverHello(true)[helloFlags]).Is(byte(helloNewFormat))
 }
 
 // TestHelloLegacy checks that text from an older build
-// in the flags position is not taken as the new pack format
+// in the flags position is not taken as the new format
 func TestHelloLegacy(t *testing.T) {
 	const builtDate = "Dec 29 2020 12:34"
 	test := func(msg []byte, expected bool) {
 		t.Helper()
 		errmsg, flags := parseHello(msg, builtDate, false)
 		assert.T(t).This(errmsg).Is("")
-		assert.T(t).This(isNewPackFormat(flags)).Is(expected)
+		assert.T(t).This(isNewFormat(flags)).Is(expected)
 	}
 	test(buildHello(builtDate, 0), false)
-	test(buildHello(builtDate, helloNewPackFormat), true)
+	test(buildHello(builtDate, helloNewFormat), true)
 
 	// older builds filled the entire message with text
 	text := "Suneido " + builtDate + " (go1.99.9 linux/amd64 with a long suffix)"
@@ -55,7 +55,7 @@ func TestHelloLegacy(t *testing.T) {
 }
 
 func TestHelloVersion(t *testing.T) {
-	msg := buildHello("Dec 29 2020 12:34 (go1.99.9)", helloNewPackFormat)
+	msg := buildHello("Dec 29 2020 12:34 (go1.99.9)", helloNewFormat)
 	test := func(builtDate string, ignoreVersion bool, expected string) {
 		t.Helper()
 		errmsg, _ := parseHello(msg, builtDate, ignoreVersion)

@@ -5,10 +5,19 @@
 // that are directly comparable.
 // Single field index keys are not encoded.
 // But a single value for a multi-field index still needs to be encoded.
-// Fields are separated by two zero bytes 0,0.
-// Zero bytes are encoded as 0,1.
+//
+// There are two formats (see SetNewFormat):
+//   - old: fields are separated by 0,0 and zero bytes are encoded as 0,1
+//   - new: fields are separated by a single 0 and zero bytes are encoded as 0,ff
+//
+// The new format depends on no field value starting with 0xff,
+// otherwise a separator followed by a value would look like an encoded zero.
+// This is true for packed values.
+// The exception is Max, see the note there.
+//
 // Normally the values will be packed,
-// but this is not required as long as they compare directly.
+// but this is not required as long as they compare directly
+// and do not start with 0xff.
 // If a resulting entry is longer than maxEntry it will panic.
 package ixkey
 
@@ -16,6 +25,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/util/assert"
@@ -24,13 +34,125 @@ import (
 )
 
 const Min = ""
-const Max = "\xff\xff\xff\xff\xff\xff\xff\xff"
-const Sep = "\x00\x00"
 
+// Max is larger than any key.
+// It is only used in memory (e.g. for range ends), it is never stored.
+//
 // Technically there is no maximum key string.
 // However, in practice keys are packed values, encoded when composite.
-// Packed values start with a type byte from 0 to 7 so 0xff will be larger.
+// Packed values start with a small type byte so 0xff will be larger.
 // And 0xff will be larger than any ascii strings.
+//
+// NOTE: In the new format, a separator followed by Max
+// is the same bytes as an encoded zero.
+// The ordering is still correct, but it will not decode as a separate field.
+const Max = "\xff"
+
+const (
+	sepOld = "\x00\x00"
+	sepNew = "\x00"
+	// esc follows a zero byte that is part of a value
+	escOld = 1
+	escNew = 0xff
+)
+
+// readNew and writeNew select the new key format.
+// They match the database, except that compact converts from one to the other.
+var readNew, writeNew atomic.Bool
+
+// SetNewFormat sets whether to use the new key format.
+// write is for Spec.Key i.e. the keys that are stored in indexes.
+// read is for everything else, including building keys to search for.
+// It is called when a database is created or opened.
+func SetNewFormat(read, write bool) {
+	readNew.Store(read)
+	writeNew.Store(write)
+}
+
+// NewFormat returns the current settings, see SetNewFormat
+func NewFormat() (read, write bool) {
+	return readNew.Load(), writeNew.Load()
+}
+
+// Sep returns the field separator for the read format
+func Sep() string {
+	return separator(readNew.Load())
+}
+
+func separator(newFormat bool) string {
+	if newFormat {
+		return sepNew
+	}
+	return sepOld
+}
+
+// NextSep returns the index of the next separator at or after i, or -1.
+// i must be at the start of a field.
+func NextSep(s string, i int) int {
+	return nextSep(s, i, readNew.Load())
+}
+
+func nextSep(s string, i int, newFormat bool) int {
+	if !newFormat {
+		j := strings.Index(s[i:], sepOld)
+		if j == -1 {
+			return -1
+		}
+		return i + j
+	}
+	for {
+		j := strings.IndexByte(s[i:], 0)
+		if j == -1 {
+			return -1
+		}
+		i += j
+		if i+1 >= len(s) || s[i+1] != escNew {
+			return i
+		}
+		i += 2 // skip escaped zero
+	}
+}
+
+// split returns the (still encoded) fields
+func split(comp string) []string {
+	newFormat := readNew.Load()
+	sepLen := len(separator(newFormat))
+	var parts []string
+	pos := 0
+	for {
+		i := nextSep(comp, pos, newFormat)
+		if i == -1 {
+			return append(parts, comp[pos:])
+		}
+		parts = append(parts, comp[pos:i])
+		pos = i + sepLen
+	}
+}
+
+// unescape decodes a single field
+func unescape(s string) string {
+	if readNew.Load() {
+		return strings.ReplaceAll(s, "\x00\xff", "\x00")
+	}
+	return strings.ReplaceAll(s, "\x00\x01", "\x00")
+}
+
+// trimSeps removes trailing separators (empty fields)
+func trimSeps(s string, newFormat bool) string {
+	if newFormat {
+		// an encoded zero ends in 0xff so trailing zeros must be separators
+		return strings.TrimRight(s, sepNew)
+	}
+	for strings.HasSuffix(s, sepOld) {
+		s = s[:len(s)-len(sepOld)]
+	}
+	return s
+}
+
+// TrimSeps removes trailing separators (empty fields)
+func TrimSeps(s string) string {
+	return trimSeps(s, readNew.Load())
+}
 
 const maxEntry = 4096 // ???
 
@@ -56,12 +178,13 @@ type Encoder struct {
 // Add appends a field value
 func (e *Encoder) Add(fld string) {
 	Cksize(len(e.buf) + len(fld))
+	newFormat := readNew.Load()
 	if e.buf == nil {
 		e.buf = make([]byte, 0, 2*(len(fld)+2))
 	} else {
-		e.buf = append(e.buf, 0, 0) // separator
+		e.buf = append(e.buf, separator(newFormat)...)
 	}
-	e.buf = encode(e.buf, fld)
+	e.buf = encode(e.buf, fld, newFormat)
 }
 
 // String returns the key and resets the Encoder to be empty.
@@ -69,10 +192,7 @@ func (e *Encoder) Add(fld string) {
 func (e *Encoder) String() string {
 	s := hacks.BStoS(e.buf)
 	e.buf = nil // reset
-	for strings.HasSuffix(s, "\x00\x00") {
-		s = s[:len(s)-2]
-	}
-	return s
+	return TrimSeps(s)
 }
 
 func (e *Encoder) Dup() *Encoder {
@@ -116,21 +236,23 @@ func (spec *Spec) Key(rec Record) string {
 	} else {
 		fields = fields[:lastNonEmpty+1]
 	}
-	n += 2 * len(fields) // for separators (2 bytes extra)
-	n += n / 16          // allow for some escapes
+	newFormat := writeNew.Load()
+	sep := separator(newFormat)
+	n += len(sep) * len(fields) // for separators (one extra)
+	n += n / 16                 // allow for some escapes
 	Cksize(n)
 	buf := make([]byte, 0, n)
 	if lastNonEmpty == -1 {
 		for range fields {
-			buf = append(buf, 0, 0) // separator
+			buf = append(buf, sep...)
 		}
 		fields = spec.Fields2
 	}
 	for i, f := range fields {
 		if i > 0 {
-			buf = append(buf, 0, 0) // separator
+			buf = append(buf, sep...)
 		}
-		buf = encode(buf, getRaw(rec, f))
+		buf = encode(buf, getRaw(rec, f), newFormat)
 	}
 	return hacks.BStoS(buf)
 }
@@ -151,17 +273,22 @@ func (spec *Spec) Encodes() bool {
 	return len(spec.Fields) > 1 || len(spec.Fields2) > 0
 }
 
+// Encode encodes a single field value, using the read format
 func Encode(s string) string {
 	if found := strings.Contains(s, "\x00"); !found {
 		return s
 	}
 	buf := make([]byte, 0, len(s)+4)
-	buf = encode(buf, s)
+	buf = encode(buf, s, readNew.Load())
 	return hacks.BStoS(buf)
 }
 
 // encode appends encoded b to buf and returns resulting buf
-func encode(buf []byte, b string) []byte {
+func encode(buf []byte, b string, newFormat bool) []byte {
+	esc := byte(escOld)
+	if newFormat {
+		esc = escNew
+	}
 	for len(b) > 0 {
 		i := strings.IndexByte(b, 0)
 		if i == -1 { // no zero bytes
@@ -171,7 +298,7 @@ func encode(buf []byte, b string) []byte {
 		// b[i] == 0
 		i++
 		buf = append(buf, b[:i]...) // copy up to and including zero
-		buf = append(buf, 1)
+		buf = append(buf, esc)
 		b = b[i:]
 	}
 	return buf
@@ -239,17 +366,18 @@ func (spec *Spec) Equal(other *Spec) bool {
 		slices.Equal(spec.Fields2, other.Fields2)
 }
 
-// Decode is for tests and debugging
+// Decode returns the field values.
+// NOTE: In the new format, for a range bound that ends in Max
+// the last value will have a trailing zero byte instead of a separate Max.
 func Decode(comp string) []string {
 	if comp == "" {
 		return nil
 	}
-	parts := strings.Split(comp, Sep)
-	result := make([]string, len(parts))
+	parts := split(comp)
 	for i, p := range parts {
-		result[i] = strings.ReplaceAll(p, "\x00\x01", "\x00")
+		parts[i] = unescape(p)
 	}
-	return result
+	return parts
 }
 
 // Decode1 is like Decode but returns only the i'th substring
@@ -258,32 +386,32 @@ func Decode1(comp string, i int) string {
 		return ""
 	}
 	// Find the i'th separator without splitting
+	newFormat := readNew.Load()
+	sepLen := len(separator(newFormat))
 	pos := 0
-	sepLen := len(Sep)
 	for range i {
-		sepPos := strings.Index(comp[pos:], Sep)
+		sepPos := nextSep(comp, pos, newFormat)
 		if sepPos == -1 {
 			return "" // not enough fields
 		}
-		pos += sepPos + sepLen
+		pos = sepPos + sepLen
 	}
 	// Find the end of the i'th field (next separator or end of string)
-	nextSepPos := strings.Index(comp[pos:], Sep)
-	if nextSepPos == -1 {
-		nextSepPos = len(comp) - pos
+	end := nextSep(comp, pos, newFormat)
+	if end == -1 {
+		end = len(comp)
 	}
-	field := comp[pos : pos+nextSepPos]
-	return strings.ReplaceAll(field, "\x00\x01", "\x00")
+	return unescape(comp[pos:end])
 }
 
 func DecodeValues(comp string) []Value {
 	if comp == "" {
 		return nil
 	}
-	parts := strings.Split(comp, Sep)
+	parts := split(comp)
 	result := make([]Value, len(parts))
 	for i, p := range parts {
-		s := strings.ReplaceAll(p, "\x00\x01", "\x00")
+		s := unescape(p)
 		if s == Max {
 			result[i] = StrVal("<max>")
 		} else {
@@ -298,7 +426,7 @@ func DecodeValues(comp string) []Value {
 // which is usually, but not always, correct.
 func String(comp string) string {
 	var sb strings.Builder
-	parts := strings.Split(comp, Sep)
+	parts := split(comp)
 	if len(parts) == 1 {
 		return Unpack(parts[0]).String()
 	}
@@ -306,8 +434,7 @@ func String(comp string) string {
 	for _, s := range parts {
 		sb.WriteString(sep)
 		sep = ","
-		decoded := strings.ReplaceAll(s, "\x00\x01", "\x00")
-		sb.WriteString(Unpack(decoded).String())
+		sb.WriteString(Unpack(unescape(s)).String())
 	}
 	return sb.String()
 }
@@ -317,32 +444,38 @@ func String(comp string) string {
 func HasPrefix(s, prefix string) bool {
 	sn := len(s)
 	pn := len(prefix)
-	return sn >= pn && s[0:pn] == prefix && // byte-wise prefix
-		(sn == pn ||
-			(sn >= pn+2 && s[pn:pn+2] == Sep))
+	if sn < pn || s[0:pn] != prefix { // byte-wise prefix
+		return false
+	}
+	if sn == pn {
+		return true
+	}
+	if readNew.Load() {
+		return s[pn] == 0 && (sn == pn+1 || s[pn+1] != escNew)
+	}
+	return strings.HasPrefix(s[pn:], sepOld)
 }
 
 // SplitPrefixSuffix splits a composite key into a prefix of n fields and the rest.
-// Composite keys use 0,0 separators and escape embedded zero bytes as 0,1.
 // If the key has fewer than n fields (e.g. trailing empty fields trimmed),
 // the entire key is returned as prefix and suffix is "".
 // Trailing separators (empty fields) are trimmed from the prefix,
 func SplitPrefixSuffix(key string, n int) (prefix, suffix string) {
 	assert.That(n > 0)
-	for i := 0; i+1 < len(key); i++ {
-		if key[i] == 0 && key[i+1] == 0 {
-			if n--; n == 0 {
-				suffix = key[i+2:]
-				key = key[:i]
-				break
-			}
-			i++
+	newFormat := readNew.Load()
+	sepLen := len(separator(newFormat))
+	for pos := 0; ; {
+		i := nextSep(key, pos, newFormat)
+		if i == -1 {
+			break
+		}
+		pos = i + sepLen
+		if n--; n == 0 {
+			key, suffix = key[:i], key[pos:]
+			break
 		}
 	}
-	for strings.HasSuffix(key, Sep) {
-		key = key[:len(key)-len(Sep)]
-	}
-	return key, suffix
+	return trimSeps(key, newFormat), suffix
 }
 
 // JoinPrefixSuffix is the inverse of SplitPrefixSuffix.
@@ -352,13 +485,17 @@ func SplitPrefixSuffix(key string, n int) (prefix, suffix string) {
 // This ensures the target is within the correct group's key namespace.
 func JoinPrefixSuffix(prefix string, n int, suffix string) string {
 	assert.That(n > 0)
-	seps := strings.Count(prefix, Sep)
-	assert.That(seps < n)
-	sepsToAdd := n - seps
-	buf := make([]byte, 0, len(prefix)+sepsToAdd*len(Sep)+len(suffix))
+	newFormat := readNew.Load()
+	sep := separator(newFormat)
+	sepsToAdd := n
+	for i := nextSep(prefix, 0, newFormat); i != -1; i = nextSep(prefix, i+len(sep), newFormat) {
+		sepsToAdd--
+	}
+	assert.That(sepsToAdd > 0)
+	buf := make([]byte, 0, len(prefix)+sepsToAdd*len(sep)+len(suffix))
 	buf = append(buf, prefix...)
 	for range sepsToAdd {
-		buf = append(buf, 0, 0)
+		buf = append(buf, sep...)
 	}
 	buf = append(buf, suffix...)
 	return hacks.BStoS(buf)
@@ -400,20 +537,21 @@ func TruncFunc(spec1, spec2 Spec) func(string) string {
 
 	// Multi-field to multi-field with fewer fields
 	n := len(spec2.Fields)
-	const sepLen = len(Sep)
+	newFormat := readNew.Load()
+	sepLen := len(separator(newFormat))
 	return func(comp string) string {
 		pos := 0
-		for i := 0; i < n-1; i++ {
-			sepPos := strings.Index(comp[pos:], Sep)
+		for range n - 1 {
+			sepPos := nextSep(comp, pos, newFormat)
 			if sepPos == -1 {
 				return comp
 			}
-			pos += sepPos + sepLen
+			pos = sepPos + sepLen
 		}
-		nextSep := strings.Index(comp[pos:], Sep)
-		if nextSep == -1 {
+		end := nextSep(comp, pos, newFormat)
+		if end == -1 {
 			return comp
 		}
-		return comp[:pos+nextSep]
+		return comp[:end]
 	}
 }

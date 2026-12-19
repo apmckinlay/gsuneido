@@ -392,7 +392,7 @@ func TestOverlayRangeFracWholeIndex(t *testing.T) {
 	ov := rangeFracOverlay(1000, 300, 200, 100)
 	nrecs := 1000 + 300 - 200
 	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max, nrecs, 1000)).Is(1.0)
-	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max+ixkey.Sep+ixkey.Max,
+	assert.This(ov.RangeFrac(ixkey.Min, ixkey.Max+ixkey.Sep()+ixkey.Max,
 		nrecs, 1000)).Is(1.0)
 	// mostly deleted
 	ov = rangeFracOverlay(1000, 0, 900, 0)

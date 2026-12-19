@@ -4,6 +4,7 @@
 package tools_test
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/db19"
+	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/db19/tools"
 	"github.com/apmckinlay/gsuneido/dbms/query"
@@ -70,16 +72,16 @@ func TestVersionUpgrade(t *testing.T) {
 	// loading a table converts if the versions differ
 	_, err = tools.DumpTable(dbName, "dates", "newtable.su")
 	assert.This(err).Is(nil)
-	loadTable := func(dbfile, from string, newPackFormat bool) {
+	loadTable := func(dbfile, from string, newFormat bool) {
 		t.Helper()
-		db, err := db19.CreateDatabaseVersion(dbfile, newPackFormat)
+		db, err := db19.CreateDatabaseVersion(dbfile, newFormat)
 		assert.This(err).Is(nil)
 		db19.StartConcur(db, 50*time.Millisecond)
 		_, err = tools.LoadDbTable("dates", from, "", "", db)
 		assert.This(err).Is(nil)
 		db.Close()
 		assert.This(db19.CheckDatabase(dbfile, true)).Is(nil)
-		assert.This(readRows(t, dbfile, newPackFormat)).Is(orig)
+		assert.This(readRows(t, dbfile, newFormat)).Is(orig)
 	}
 	loadTable("old.tmp", "newtable.su", false)
 	loadTable("new.tmp", "orig.su", true)
@@ -94,14 +96,116 @@ func TestVersionUpgrade(t *testing.T) {
 	assert.This(readFile(t, "back.su")).Is(readFile(t, "orig.su"))
 }
 
+// TestVersionIndexKeys converts a database with composite indexes
+// and foreign keys, containing zero bytes and empty values,
+// to the new version and back, checking the indexes in each.
+func TestVersionIndexKeys(t *testing.T) {
+	assert := assert.T(t)
+	t.Chdir(t.TempDir())
+	makeSuTran := db19.MakeSuTran
+	db19.MakeSuTran = func(*db19.UpdateTran) *core.SuTran {
+		return core.NewSuTran(nil, true)
+	}
+	defer func() { db19.MakeSuTran = makeSuTran }()
+	defer core.SetNewPackFormat(core.NewPackFormat())
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	core.SetNewPackFormat(false)
+
+	vals := []string{"''", "'a'", "'a\\x00'", "'a\\x00b'", "false", "true",
+		"0", "1", "-1", "#20261218"}
+	db, err := db19.CreateDatabase(dbName)
+	assert.This(err).Is(nil)
+	db19.StartConcur(db, 50*time.Millisecond)
+	query.DoAdminTest(db, "create hdr (a, b) key(a, b)")
+	query.DoAdminTest(db, "create dtl (n, a, b) key(n) "+
+		"index(a, b) in hdr cascade")
+	query.DoAdminTest(db, "create lin (n, a, b, u) key(n) "+
+		"index(a, b) index unique(u)")
+	ut := db.NewUpdateTran(core.AllPerms)
+	n := 0
+	for _, a := range vals {
+		for _, b := range vals {
+			query.DoAction(nil, ut,
+				fmt.Sprintf("insert {a: %s, b: %s} into hdr", a, b))
+			for range 2 {
+				rec := fmt.Sprintf("insert {n: %d, a: %s, b: %s} into ", n, a, b)
+				query.DoAction(nil, ut, rec+"lin")
+				// full check does not handle foreign keys
+				// with trailing empty values
+				if b != "''" {
+					query.DoAction(nil, ut, rec+"dtl")
+				}
+				n++
+			}
+		}
+	}
+	ut.Commit()
+	db.Close()
+
+	// check does queries and then a cascading delete (which is aborted)
+	check := func(dbfile string, newFormat bool) {
+		t.Helper()
+		assert.This(db19.CheckDatabase(dbfile, true)).Is(nil)
+		db, err := db19.OpenDatabase(dbfile)
+		assert.This(err).Is(nil)
+		defer db.Close()
+		assert.This(db.NewFormat()).Is(newFormat)
+		core.SetNewPackFormat(newFormat)
+		db19.StartConcur(db, 50*time.Millisecond)
+		count := func(q string) int {
+			t.Helper()
+			ut := db.NewUpdateTran(core.AllPerms)
+			defer ut.Abort()
+			return query.DoAction(nil, ut, "delete "+q)
+		}
+		for i, a := range vals {
+			assert.Msg(a).This(count("lin where a is " + a)).Is(2 * len(vals))
+			for _, b := range vals {
+				where := " where a is " + a + " and b is " + b
+				assert.Msg(where).This(count("lin" + where)).Is(2)
+			}
+			b := vals[(i+3)%len(vals)]
+			nless := count("lin where a is " + a + " and b < " + b)
+			nmore := count("lin where a is " + a + " and b > " + b)
+			assert.This(nless + nmore + 2).Is(2 * len(vals))
+		}
+		for i, a := range vals {
+			ut := db.NewUpdateTran(core.AllPerms)
+			b := vals[1+i%(len(vals)-1)]
+			where := " where a is " + a + " and b is " + b
+			assert.This(query.DoAction(nil, ut, "delete hdr"+where)).Is(1)
+			assert.Msg("cascade", a).
+				This(query.DoAction(nil, ut, "delete dtl where a is "+a)).
+				Is(2 * (len(vals) - 2))
+			ut.Abort()
+		}
+	}
+	compact := func(newFormat bool) {
+		t.Helper()
+		_, _, _, _, err := tools.Compact(dbName, newFormat)
+		assert.This(err).Is(nil)
+		check(dbName, newFormat)
+	}
+	check(dbName, false)
+	compact(true)
+	compact(true)
+	_, _, err = tools.DumpDatabase(dbName, "new.su")
+	assert.This(err).Is(nil)
+	ixkey.SetNewFormat(false, false) // load should set it
+	_, _, err = tools.LoadDatabase("new.su", "loaded.tmp", "", "")
+	assert.This(err).Is(nil)
+	check("loaded.tmp", true)
+	compact(false)
+}
+
 // readRows returns the unpacked values of the dates table in key order,
 // checking the database's version
-func readRows(t *testing.T, dbfile string, newPackFormat bool) []string {
+func readRows(t *testing.T, dbfile string, newFormat bool) []string {
 	t.Helper()
 	db, err := db19.OpenDb(dbfile, stor.Read, false)
 	assert.T(t).This(err).Is(nil)
 	defer db.Close()
-	assert.T(t).This(db.NewPackFormat()).Is(newPackFormat)
+	assert.T(t).This(db.NewFormat()).Is(newFormat)
 	rt := db.NewReadTran(core.AllPerms)
 	defer rt.Abort()
 	var rows []string
@@ -112,7 +216,7 @@ func readRows(t *testing.T, dbfile string, newPackFormat bool) []string {
 		for i := range rec.Count() {
 			s := rec.GetRaw(i)
 			// only values in the database's format
-			assert.T(t).This(core.ConvertPackFormat(s, newPackFormat)).Is(s)
+			assert.T(t).This(core.ConvertPackFormat(s, newFormat)).Is(s)
 			sb.WriteString(core.Unpack(s).String())
 			sb.WriteString(" ")
 		}

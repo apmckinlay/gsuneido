@@ -1515,14 +1515,14 @@ func TestBuildIdxSelTrailingEmpty(t *testing.T) {
 	enc.Add("")
 	enc.Add(ixkey.Max)
 	end := enc.String()
-	assert(end).Is("x\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff")
+	assert(end).Is("x\x00\x00\x00\x00" + ixkey.Max)
 
 	// Case 2: no trailing empty (a="x", b="y")
 	enc.Add("x")
 	enc.Add("y")
 	enc.Add(ixkey.Max)
 	end = enc.String()
-	assert(end).Is("x\x00\x00y\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff")
+	assert(end).Is("x\x00\x00y\x00\x00" + ixkey.Max)
 
 	// Case 3: multiple trailing empty (a="x", b="", c="")
 	enc.Add("x")
@@ -1530,12 +1530,12 @@ func TestBuildIdxSelTrailingEmpty(t *testing.T) {
 	enc.Add("")
 	enc.Add(ixkey.Max)
 	end = enc.String()
-	assert(end).Is("x\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff")
+	assert(end).Is("x\x00\x00\x00\x00\x00\x00" + ixkey.Max)
 
 	// Verify that a key with non-empty b is excluded from the trailing-empty range
 	// Key for (a="x", b="y"): "x\x00\x00y"
 	keyWithNonEmptyB := "x\x00\x00y"
-	endTrailingEmpty := "x\x00\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff"
+	endTrailingEmpty := "x\x00\x00\x00\x00" + ixkey.Max
 	assert(keyWithNonEmptyB > endTrailingEmpty).Is(true)
 
 	// Key for (a="x", b=""): "x" (trimmed)

@@ -144,12 +144,48 @@ func showKey(sb *strings.Builder, encode bool, key string) {
 		sb.WriteString(packToStr(key))
 	} else {
 		sep := ""
-		for _, s := range ixkey.Decode(key) {
+		for _, s := range decodeBound(key) {
 			sb.WriteString(sep)
 			sb.WriteString(packToStr(s))
 			sep = ","
 		}
 	}
+}
+
+// decodeBound is ixkey.Decode for range bounds, for display and tests.
+// In the new key format, a separator followed by Max
+// is the same bytes as an encoded zero,
+// so Decode gives a last value with an extra trailing zero byte,
+// which Unpack may not handle. This splits it back into the value and Max.
+func decodeBound(key string) []string {
+	vals := ixkey.Decode(key)
+	if newFormat, _ := ixkey.NewFormat(); newFormat && len(vals) > 0 {
+		last := len(vals) - 1
+		if s := vals[last]; endsWithMax(s) {
+			vals[last] = s[:len(s)-1]
+			vals = append(vals, ixkey.Max)
+		}
+	}
+	return vals
+}
+
+// endsWithMax returns whether a trailing zero byte on a packed value
+// is from a separator and Max, rather than being part of the value.
+// Some cases are ambiguous: a lone zero is taken as false (not "" and Max)
+// and strings are assumed to not end with a zero byte.
+func endsWithMax(s string) bool {
+	if len(s) < 2 || s[len(s)-1] != 0 {
+		return false
+	}
+	switch s[0] {
+	case PackDate:
+		return len(s) != 9 // a plain date, e.g. with no time, may end with zero
+	case PackMinus:
+		return s != string([]byte{PackMinus, 0, 0}) // negative infinity
+	case PackObject, PackRecord:
+		return len(s) == 2 // otherwise, normally ends with a zero count
+	}
+	return true
 }
 
 func packToStr(s string) string {
