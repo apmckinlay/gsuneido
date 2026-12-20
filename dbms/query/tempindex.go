@@ -241,6 +241,7 @@ func (ti *TempIndex) single() rowIter {
 		func(x, y Record) bool {
 			return ti.less(th2, NewRow(x), NewRow(y))
 		})
+	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
 	nrows := 0
 	warned := false
 	for {
@@ -339,6 +340,7 @@ func (ti *TempIndex) multi() rowIter {
 		func(xrow, yrow Row) bool {
 			return ti.less(th2, xrow, yrow)
 		})
+	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
 	nrows := 0
 	warned := false
 	for {

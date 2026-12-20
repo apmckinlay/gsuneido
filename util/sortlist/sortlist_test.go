@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"sort"
 	"strconv"
 	"testing"
@@ -716,4 +717,67 @@ func BenchmarkLarge(b *testing.B) {
 			b.SetBytes(size * 8)
 		}
 	})
+}
+
+func TestAbort(t *testing.T) {
+	abortAfter := func(n int, less func(x, y int) bool) {
+		var b *Builder[int]
+		func() {
+			defer func() { recover() }()
+			b = NewSorting(z, less)
+			defer b.Abort()
+			for i := 1; i <= n; i++ {
+				b.Add(i)
+			}
+			panic("source failed")
+		}()
+		assert.T(t).That(workerExited(b))
+	}
+	abortAfter(0, lt)
+	abortAfter(blockSize-1, lt)
+	abortAfter(3*blockSize+7, lt)
+	// worker panics in less
+	abortAfter(blockSize, func(x, y int) bool { panic("less failed") })
+	// Abort after Finish is a no-op
+	b := NewSorting(z, lt)
+	b.Add(1)
+	b.Finish()
+	b.Abort()
+}
+
+func TestWorkerGoexit(t *testing.T) {
+	exitLess := func(x, y int) bool { runtime.Goexit(); return false }
+	var b *Builder[int]
+	// detected by Finish
+	assert.T(t).This(func() {
+		b = NewSorting(z, exitLess)
+		defer b.Abort()
+		for i := 1; i <= blockSize; i++ {
+			b.Add(i)
+		}
+		b.Finish()
+	}).Panics("worker exited")
+	assert.T(t).That(workerExited(b))
+	// detected by Add (must not block sending work)
+	assert.T(t).This(func() {
+		b = NewSorting(z, exitLess)
+		defer b.Abort()
+		for i := 1; i <= 2*blockSize; i++ {
+			b.Add(i)
+		}
+	}).Panics("worker exited")
+	assert.T(t).That(workerExited(b))
+}
+
+// workerExited checks this builder's own worker rather than
+// runtime.NumGoroutine, which other tests' workers make unreliable.
+// The worker closes done as its last action, and Abort drains done,
+// so after Abort done is closed and empty.
+func workerExited(b *Builder[int]) bool {
+	select {
+	case _, ok := <-b.done:
+		return !ok
+	default:
+		return false
+	}
 }

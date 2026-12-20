@@ -41,16 +41,36 @@ type Builder[T any] struct {
 	zeroBlock *block[T]
 	blocks    []*block[T]
 	free      []*block[T]
-	i         int // index in current block
+	i         int  // index in current block
+	stopped   bool // work has been closed (by Finish or Abort)
 }
 
 // NewSorting returns a new list Builder with incremental sorting.
-// WARNING: this creates a goroutine which must be ended by Finish.
+// WARNING: this creates a goroutine which must be ended by Finish or Abort.
+// Use defer b.Abort() so the worker is ended if there is a panic.
 func NewSorting[T any](zero func(x T) bool, less func(x, y T) bool) *Builder[T] {
+	// done is buffered so the worker never blocks sending to it,
+	// which lets Abort end it regardless of where the builder stopped
 	li := &Builder[T]{less: less, zero: zero, blocks: make([]*block[T], 0, 4),
-		work: make(chan void), done: make(chan any)}
+		work: make(chan void), done: make(chan any, 1)}
 	go li.worker()
 	return li
+}
+
+// Abort ends the worker goroutine (if it is still running)
+// and waits for it to exit so it no longer references the blocks
+// or calls less. It does nothing after Finish so it can be deferred.
+func (b *Builder[T]) Abort() {
+	if b.done == nil || b.stopped {
+		return
+	}
+	b.stopped = true
+	close(b.work)
+	for range b.done { // wait for worker to exit, ignoring any error
+	}
+	b.blocks = nil
+	b.block = nil
+	b.free = nil
 }
 
 // NewUnsorted returns a new list Builder without sorting.
@@ -69,10 +89,7 @@ func (b *Builder[T]) Add(x T) {
 	if b.i >= blockSize { // block full
 		b.i = 0
 		if b.done != nil {
-			// wait for worker to finish previous work
-			if err := <-b.done; err != nil {
-				panic(err)
-			}
+			b.waitWorker()
 		}
 		b.blocks = append(b.blocks, b.block)
 		b.block = nil
@@ -95,10 +112,8 @@ func (b *Builder[T]) Finish() List[T] {
 		}
 		return List[T]{blocks: b.blocks, size: size}
 	} else {
-		// wait for worker to finish previous work
-		if err := <-b.done; err != nil {
-			panic(err)
-		}
+		b.waitWorker()
+		b.stopped = true
 		close(b.work) // end worker
 	}
 	if b.block != nil { // partial last block
@@ -147,7 +162,23 @@ func (b *Builder[T]) finishMerges() {
 	b.blocks = b.blocks[:nb]
 }
 
+// waitWorker waits for the worker to finish its previous work.
+// It panics if the worker failed or exited (e.g. runtime.Goexit)
+// because then the blocks are not completely sorted.
+func (b *Builder[T]) waitWorker() {
+	err, ok := <-b.done
+	if !ok {
+		panic("sortlist: worker exited unexpectedly")
+	}
+	if err != nil {
+		panic(err)
+	}
+}
+
 func (b *Builder[T]) worker() {
+	// close lets Abort wait for exit, and lets waitWorker detect an exit
+	// that sends nothing (e.g. runtime.Goexit, which recover doesn't catch)
+	defer close(b.done)
 	defer func() {
 		if e := recover(); e != nil {
 			b.done <- e
