@@ -5,6 +5,7 @@ package tools
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"slices"
 	"sort"
@@ -153,6 +154,7 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 	list := sortlist.NewUnsorted(func(x uint64) bool { return x == 0 })
 	var off2 uint64
 	var dstbuf []byte
+	nobjects := make([]int, len(ts.Indexes))
 	nrows := info.Indexes[ixi].CheckBtree(func(off uint64) {
 		sum += off // addition so order doesn't matter
 		buf := src.Store.Data(off)
@@ -168,6 +170,11 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 			rec = r2
 		}
 		addStats(rec, statsCols)
+		for i := range ts.Indexes {
+			if ts.Indexes[i].Ixspec.HasObject(rec) {
+				nobjects[i]++
+			}
+		}
 		if hasdel || changed {
 			if hasdel {
 				rec = squeeze(rec, ts.Columns)
@@ -185,6 +192,12 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 	})
 	list.Finish()
 	assert.That(nrows == info.Nrows)
+	for i, n := range nobjects {
+		if n > 0 {
+			log.Println("ERROR: compact:", ts.Table, "index",
+				ts.Indexes[i].Columns, "has objects or records in", n, "keys")
+		}
+	}
 	for i := range info.Indexes {
 		if i == ixi {
 			continue

@@ -257,6 +257,25 @@ func (spec *Spec) Key(rec Record) string {
 	return hacks.BStoS(buf)
 }
 
+// HasObject returns whether any of the key's fields are objects or records.
+// Their packed form does not compare the same as the values,
+// so index lookups and ranges may be incorrect.
+//
+// Fields2 is not checked because it is the fields of a key,
+// which will have its own index.
+func (spec *Spec) HasObject(rec Record) bool {
+	for _, f := range spec.Fields {
+		if f < 0 {
+			f = -f - 2 // _lower!
+		}
+		s := rec.GetRaw(f)
+		if s != "" && (s[0] == PackObject || s[0] == PackRecord) {
+			return true
+		}
+	}
+	return false
+}
+
 func Cklen(s string) string {
 	Cksize(len(s))
 	return s
@@ -522,7 +541,7 @@ func Make(row Row, hdr *Header, cols []string, th *Thread, st *SuTran) string {
 // - trailing separators (empty fields) are trimmed, to match Spec.Key
 func TruncFunc(spec1, spec2 Spec) func(string) string {
 	assert.That(len(spec2.Fields2) == 0)
-	
+
 	// Single field to single field - both don't encode
 	if !spec1.Encodes() && !spec2.Encodes() {
 		return func(s string) string { return s }

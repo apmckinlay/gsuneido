@@ -95,6 +95,28 @@ func mkrec(args ...string) Record {
 
 const m = 3
 
+func TestHasObject(t *testing.T) {
+	rec := new(RecordBuilder).
+		Add(SuStr("a")).
+		Add(SuObjectOf(One)).
+		Add(NewSuRecord()).
+		Add(EmptyStr).
+		Build()
+	test := func(expected bool, flds ...int) {
+		t.Helper()
+		assert.T(t).This((&Spec{Fields: flds}).HasObject(rec)).Is(expected)
+	}
+	test(false)
+	test(false, 0)
+	test(false, 0, 3)
+	test(false, 9)  // past the end of the record
+	test(false, -2) // field 0 _lower!
+	test(true, 1)
+	test(true, 2)
+	test(true, 0, 1)
+	test(true, -3) // field 1 _lower!
+}
+
 func TestKeyBug(t *testing.T) {
 	fields := []int{0}
 	fields2 := []int{1}
