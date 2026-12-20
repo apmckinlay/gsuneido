@@ -185,6 +185,35 @@ func neq(t *testing.T, x *SuObject, y *SuObject) {
 	assert.T(t).False(y.Equal(x))
 }
 
+func TestSuObjectHashNamedOrder(t *testing.T) {
+	mk := func(args ...any) *SuObject {
+		ob := &SuObject{}
+		ob.Add(One)
+		for i := 0; i < len(args); i += 2 {
+			ob.Set(SuStr(args[i].(string)), SuInt16(args[i+1].(int)))
+		}
+		return ob
+	}
+	same := func(x, y *SuObject) {
+		t.Helper()
+		eq(t, x, y)
+		assert.T(t).This(x.Hash()).Is(y.Hash())
+	}
+	diff := func(x, y *SuObject) {
+		t.Helper()
+		neq(t, x, y)
+		assert.T(t).That(x.Hash() != y.Hash())
+	}
+	same(mk("a", 1, "b", 2), mk("b", 2, "a", 1))
+	same(mk("a", 1, "b", 2, "c", 3, "d", 4), mk("d", 4, "b", 2, "a", 1, "c", 3))
+	same(mk("a", 1, "b", 2, "c", 3, "d", 4, "e", 5),
+		mk("e", 5, "d", 4, "c", 3, "b", 2, "a", 1))
+	// swapped values
+	diff(mk("a", 1, "b", 2), mk("a", 2, "b", 1))
+	diff(mk("a", 1), mk("a", 2))
+	diff(mk("a", 1), mk("b", 1))
+}
+
 func TestSuObjectSlice(t *testing.T) {
 	assert := assert.T(t)
 	ob := SuObject{}

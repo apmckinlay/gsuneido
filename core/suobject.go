@@ -642,17 +642,27 @@ func (ob *SuObject) Hash() uint64 {
 		}
 	}
 	if 0 < ob.named.Size() && ob.named.Size() <= 4 {
+		// sum is commutative because equal objects
+		// can have their named members in different orders
+		sum := uint64(0)
 		iter := ob.named.Iter()
-		for {
-			k, v, ok := iter()
-			if !ok {
-				break
-			}
-			hash = 31*hash + k.Hash2()
-			hash = 31*hash + v.Hash2()
+		for k, v, ok := iter(); ok; k, v, ok = iter() {
+			sum += hashPair(k.Hash2(), v.Hash2())
 		}
+		hash = 31*hash + sum
 	}
 	return hash
+}
+
+// hashPair must be non-linear, otherwise when the results are summed,
+// swapping values between keys e.g. #(a: 1, b: 2) and #(a: 2, b: 1)
+// would give the same hash
+func hashPair(k, v uint64) uint64 {
+	// splitmix64 finalizer
+	h := 31*k + v
+	h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9
+	h = (h ^ (h >> 27)) * 0x94d049bb133111eb
+	return h ^ (h >> 31)
 }
 
 // Hash2 is shallow to prevents infinite recursion and deadlock
