@@ -197,7 +197,7 @@ func TestLastOffset2(t *testing.T) {
 }
 
 func TestStress(*testing.T) {
-	// Keep goroutines close to the number of cores. 
+	// Keep goroutines close to the number of cores.
 	// With many more a goroutine descheduled between allocChunk.Load and
 	// size.Add can lose the race 3 times in a row on a busy machine
 	// and Alloc panics with "too many retries".
