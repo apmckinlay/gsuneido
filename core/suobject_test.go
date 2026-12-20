@@ -4,10 +4,12 @@
 package core
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/apmckinlay/gsuneido/util/assert"
+	"github.com/apmckinlay/gsuneido/util/dnum"
 	"github.com/apmckinlay/gsuneido/util/pack"
 	"github.com/apmckinlay/gsuneido/util/slc"
 )
@@ -289,6 +291,100 @@ func TestSuObjectPack3(t *testing.T) {
 	ob.Add(One)
 	buf = pack.NewEncoder(size)
 	assert.T(t).This(func() { ob.Pack(&hash2, buf) }).Panics("index out of range")
+}
+
+func TestSuObjectPackCanonical(t *testing.T) {
+	named := func(args ...Value) *SuObject {
+		ob := &SuObject{}
+		for i := 0; i < len(args); i += 2 {
+			ob.Set(args[i], args[i+1])
+		}
+		return ob
+	}
+	a, b := SuStr("a"), SuStr("b")
+	test := func(keys ...Value) {
+		t.Helper()
+		n := len(keys)
+		fwd, rev := &SuObject{}, &SuObject{}
+		for i := range n {
+			fwd.Set(keys[i], IntVal(i))
+			rev.Set(keys[n-1-i], IntVal(n-1-i))
+		}
+		assert.T(t).This(fwd.NamedSize()).Is(n)
+		s := Pack(fwd)
+		assert.T(t).This(Pack(rev)).Is(s)
+		assert.T(t).This(Unpack(s)).Is(fwd)
+		// nested
+		assert.T(t).This(Pack(SuObjectOf(rev))).Is(Pack(SuObjectOf(fwd)))
+		// record
+		assert.T(t).This(Pack(SuRecordFromObject(rev))).
+			Is(Pack(SuRecordFromObject(fwd)))
+	}
+	test(a)
+	test(a, b)
+	// mixed types
+	test(EmptyStr, False, True, IntVal(-1), IntVal(123), a, b,
+		SuDnum{Dnum: dnum.FromStr("1.5")}, DateFromLiteral("20260102"),
+		SuObjectOf(), SuObjectOf(One))
+	// object keys that Compare as equal
+	test(named(a, One), named(b, One), named(a, One, b, One))
+	// keys where Compare is cyclic, because int <=> SuDnum rounds
+	const n = 10_000_000_000_000_000
+	x := SuObjectOf(IntVal(n), IntVal(2))
+	y := SuObjectOf(SuDnum{Dnum: dnum.FromInt(n)}, IntVal(1))
+	z := SuObjectOf(IntVal(n+1), IntVal(0))
+	assert.T(t).That(y.Compare(x) < 0 && x.Compare(z) < 0 && z.Compare(y) < 0)
+	test(x, y, z)
+	test(y, z, x)
+	test(z, x, y)
+	// nested, the keys themselves must be canonical
+	test(named(x, a, y, a, z, a), named(x, b, y, b, z, b))
+	// around and above the size of the stack buffer
+	for _, n := range []int{15, 16, 17, 100} {
+		keys := make([]Value, n)
+		for i := range keys {
+			keys[i] = SuStr(strconv.Itoa(i))
+		}
+		test(keys...)
+	}
+
+	// key order
+	assert.T(t).This([]byte(Pack(named(b, False, a, True)))).
+		Is([]byte{PackObject, 0, 2,
+			2, PackString, 'a', 1, PackTrue, 2, PackString, 'b', 1, PackFalse})
+}
+
+func BenchmarkSuObjectPack(b *testing.B) {
+	bench := func(name string, ob *SuObject) {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				Pack(ob)
+			}
+		})
+	}
+	for _, n := range []int{0, 1, 4, 16, 17, 100} {
+		ob := SuObjectOf(One)
+		for i := range n {
+			ob.Set(SuStr("member"+strconv.Itoa(i*7919%1000)), IntVal(i))
+		}
+		bench("str"+strconv.Itoa(n), ob)
+	}
+	for _, n := range []int{4, 16, 100} {
+		ob := &SuObject{}
+		for i := range n {
+			ob.Set(IntVal(1000+i*7919%1000), IntVal(i))
+		}
+		bench("int"+strconv.Itoa(n), ob)
+	}
+	ob := &SuObject{}
+	for range 10 {
+		outer := &SuObject{}
+		outer.Set(ob, One)
+		outer.Set(SuStr("a"), One)
+		ob = outer
+	}
+	bench("nestedKeys", ob)
 }
 
 func TestSuObjectCompare(t *testing.T) {

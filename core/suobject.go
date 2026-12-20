@@ -17,6 +17,7 @@ import (
 	"github.com/apmckinlay/gsuneido/core/types"
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/exit"
+	"github.com/apmckinlay/gsuneido/util/hacks"
 	"github.com/apmckinlay/gsuneido/util/pack"
 	"github.com/apmckinlay/gsuneido/util/shmap"
 	"github.com/apmckinlay/gsuneido/util/slc"
@@ -1125,10 +1126,20 @@ func (ob *SuObject) PackSize2(hash *uint64, stack PackStack) int {
 		ps += packSize(v, hash, stack)
 	}
 	ps += varint.Len(uint64(ob.named.Size()))
+	// Sum the hashes of the named members because the order here
+	// is different from packNamed, and sorting here would be extra work.
+	// Reuse *hash because a local variable would be heap allocated.
+	prev, sum := *hash, uint64(0)
 	iter := ob.named.Iter()
 	for k, v, ok := iter(); ok; k, v, ok = iter() {
-		ps += packSize(k, hash, stack) + packSize(v, hash, stack)
+		*hash = 0
+		ps += packSize(k, hash, stack)
+		sum += *hash
+		*hash = 0
+		ps += packSize(v, hash, stack)
+		sum += *hash
 	}
+	*hash = prev + sum
 	return ps
 }
 
@@ -1157,11 +1168,94 @@ func (ob *SuObject) pack(hash *uint64, buf *pack.Encoder, tag byte) {
 		packValue(v, hash, buf)
 	}
 	buf.VarUint(uint64(ob.named.Size()))
+	if ob.named.Size() > 0 {
+		ob.packNamed(hash, buf)
+	}
+}
+
+// packNamed packs the named members sorted by packed key
+// so the packed form does not depend on the order they were added.
+//
+// It does not sort with Value.Compare because that is not a total order.
+// It ignores the named members of objects, and it is not transitive
+// for large numbers because comparing an int to a SuDnum rounds.
+//
+// It is separate from pack so that objects without named members
+// don't pay for the stack space.
+func (ob *SuObject) packNamed(hash *uint64, buf *pack.Encoder) {
+	var space [16]namedMember // avoids heap allocation for most objects
+	mems := space[:0]
+	if n := ob.named.Size(); n > len(space) {
+		mems = make([]namedMember, 0, n)
+	}
+	prev, sum := *hash, uint64(0) // must match PackSize2
+	// Usually all the keys are strings and don't need to be packed to sort
+	// because strings sort the same as packed strings.
+	allStrings := true
 	iter := ob.named.Iter()
 	for k, v, ok := iter(); ok; k, v, ok = iter() {
-		packValue(k, hash, buf)
-		packValue(v, hash, buf)
+		s, isStr := k.ToStr()
+		if !isStr {
+			allStrings = false
+			break
+		}
+		mems = append(mems, namedMember{key: s, val: v})
 	}
+	if !allStrings {
+		mems, sum = ob.packKeys(mems[:0], hash, buf)
+	}
+	slices.SortFunc(mems, func(x, y namedMember) int {
+		return strings.Compare(x.key, y.key)
+	})
+	for i := range mems {
+		key := mems[i].key
+		if allStrings && key != "" {
+			buf.VarUint(uint64(1 + len(key))).Put1(PackString).PutStr(key)
+		} else {
+			buf.VarUint(uint64(len(key))).PutStr(key)
+		}
+		*hash = 0
+		packValue(mems[i].val, hash, buf)
+		sum += *hash
+	}
+	*hash = prev + sum
+}
+
+// packKeys appends the named members to mems with packed keys.
+// It also returns the sum of the hashes of the keys.
+//
+// The keys are packed into the free space in buf
+// and then copied with a single allocation.
+// Packing them again instead would avoid the allocation
+// but would be exponential for nested object keys.
+func (ob *SuObject) packKeys(mems []namedMember, hash *uint64,
+	buf *pack.Encoder) ([]namedMember, uint64) {
+	sum := uint64(0)
+	buf0 := *buf
+	base := len(buf.Buffer())
+	iter := ob.named.Iter()
+	for k, v, ok := iter(); ok; k, v, ok = iter() {
+		start := len(buf.Buffer())
+		*hash = 0
+		k.(Packable).Pack(hash, buf)
+		sum += *hash
+		mems = append(mems,
+			namedMember{key: hacks.BStoS(buf.Buffer()[start:]), val: v})
+	}
+	// the keys must not refer to buf because it will be overwritten
+	keys := string(buf.Buffer()[base:])
+	*buf = buf0
+	for i := range mems {
+		n := len(mems[i].key)
+		mems[i].key, keys = keys[:n], keys[n:]
+	}
+	return mems, sum
+}
+
+type namedMember struct {
+	// key is the contents if all the keys are strings, otherwise it is packed
+	key string
+	val Value
 }
 
 func packValue(x Value, hash *uint64, buf *pack.Encoder) {
