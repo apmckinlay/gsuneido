@@ -132,9 +132,5 @@ func (SuBool) PackSize2(*uint64, PackStack) int {
 }
 
 func (b SuBool) Pack(_ *uint64, buf *pack.Encoder) {
-	if b {
-		buf.Put1(PackTrue)
-	} else {
-		buf.Put1(PackFalse)
-	}
+	putBoolTag(buf, bool(b))
 }

@@ -94,11 +94,11 @@ func (SuDnum) Lookup(th *Thread, method string) Value {
 var _ Packable = SuDnum{}
 
 // new format -------------------------------------------------------
-// first byte is tag - PackPlus or PackMinus
+// first byte is tag - plus or minus (see putNumTag)
 // zero is just tag
 // second byte is exponent
 // following bytes encode two decimal digits (i.e. 0 to 99) per byte
-// plus/minus infinite is PackPlus/Minus, (0xff), 0xff
+// plus/minus infinite is tag, (0xff), 0xff (xor'ed for minus)
 //
 // Encode decimal so that numbers with less digits are smaller.
 // With coeficient maximized, binary encoding is longer.
@@ -159,10 +159,8 @@ func (dn SuDnum) Pack(_ *uint64, buf *pack.Encoder) {
 	xor := byte(0)
 	if dn.Sign() < 0 {
 		xor = 0xff
-		buf.Put1(PackMinus)
-	} else {
-		buf.Put1(PackPlus)
 	}
+	putNumTag(buf, dn.Sign() < 0)
 	if dn.Sign() == 0 {
 		return
 	}
@@ -221,7 +219,7 @@ func UnpackNumber(s string) Value {
 	}
 	sign := int8(+1)
 	xor := byte(0)
-	if s[0] == PackMinus {
+	if packedNumNeg(s) {
 		sign = -1
 		xor = 0xff
 	}
@@ -244,7 +242,11 @@ func intable(s string, exp int8, xor byte) bool {
 	if exp < e || (exp == e && (s[len(s)-1]^xor)%10 != 0) {
 		return false // has a fractional part
 	}
-	return PackedMinInt64 <= s && s <= PackedMaxInt64
+	// compare without the tag
+	if xor != 0 {
+		return s[1:] >= packedMinInt64[1:]
+	}
+	return s[1:] <= packedMaxInt64[1:]
 }
 
 func unpackDnum(s string, sign, exp int8, xor byte) dnum.Dnum {

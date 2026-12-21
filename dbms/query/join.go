@@ -772,7 +772,7 @@ func (lj *LeftJoin) filter2(row2 Row) bool {
 	// fmt.Println(lj.strategy(), "filter", lj.sel2cols, unpack(lj.sel2vals))
 	for _, sel := range lj.sel2 {
 		x := row2.GetRaw(lj.source2.Header(), sel.col)
-		assert.That(len(x) == 0 || x[0] != PackForward)
+		assert.That(!PackedIsForward(x))
 		if x != sel.val {
 			return false
 		}

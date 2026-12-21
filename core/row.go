@@ -89,8 +89,8 @@ func (row Row) GetVal(hdr *Header, fld string, th *Thread, tran *SuTran) Value {
 			return EmptyStr
 		}
 		if raw, ok := row.getRaw2(hdr, fld); ok {
-			if len(raw) > 0 && raw[0] == PackForward {
-				fld = raw[1:]
+			if name, ok := PackedForward(raw); ok {
+				fld = name
 				continue
 			}
 			return Unpack(raw)
@@ -151,8 +151,8 @@ func getRawVal(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
 	rec **SuRecord) string {
 	for {
 		if raw, ok := row.getRaw2(hdr, fld); ok {
-			if len(raw) > 0 && raw[0] == PackForward {
-				fld = raw[1:]
+			if name, ok := PackedForward(raw); ok {
+				fld = name
 				continue
 			}
 			return raw
@@ -174,7 +174,7 @@ func getRawVal(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
 }
 
 func lowerRaw(x string) string {
-	if x == "" || x[0] != PackString {
+	if x == "" || !PackedIsStr(x) {
 		return x
 	}
 	hasUpper := false
@@ -185,8 +185,7 @@ func lowerRaw(x string) string {
 		return x
 	}
 	buf := make([]byte, len(x))
-	buf[0] = x[0]
-	for i := 1; i < len(buf); i++ {
+	for i := range len(buf) { // the (non-letter) tag is unchanged
 		buf[i] = ascii.ToLower(x[i])
 	}
 	return hacks.BStoS(buf)

@@ -177,12 +177,12 @@ func endsWithMax(s string) bool {
 	if len(s) < 2 || s[len(s)-1] != 0 {
 		return false
 	}
-	switch s[0] {
-	case PackDate:
+	switch {
+	case PackedIsDate(s):
 		return len(s) != 9 // a plain date, e.g. with no time, may end with zero
-	case PackMinus:
-		return s != string([]byte{PackMinus, 0, 0}) // negative infinity
-	case PackObject, PackRecord:
+	case PackedIsNegInf(s):
+		return false
+	case PackedIsObject(s):
 		return len(s) == 2 // otherwise, normally ends with a zero count
 	}
 	return true
@@ -195,16 +195,17 @@ func packToStr(s string) string {
 	if s[0] == 0xff {
 		return "max"
 	}
-	if len(s) == 1 && s[0] == PackString {
+	strOrg, _ := PackedStrRange()
+	numOrg, _ := PackedNumRange()
+	dateOrg, dateEnd := PackedDateRange()
+	switch s {
+	case strOrg:
 		return "PackString"
-	}
-	if len(s) == 1 && s[0] == PackMinus {
+	case numOrg:
 		return "PackMinus"
-	}
-	if len(s) == 1 && s[0] == PackDate {
+	case dateOrg:
 		return "PackDate"
-	}
-	if len(s) == 1 && s[0] == PackDate+1 {
+	case dateEnd:
 		return "PackDate+1"
 	}
 	return strings.ReplaceAll(Unpack(s).String(), `"`, `'`)

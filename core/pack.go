@@ -92,8 +92,8 @@ func (ps *PackStack) push(x Value) {
 
 // Note: no pop required because of passing PackStack by value
 
-var PackedTrue = string([]byte{PackTrue})
-var PackedFalse = string([]byte{PackFalse})
+var packedTrue = string([]byte{PackTrue})
+var packedFalse = string([]byte{PackFalse})
 var packedZero = string([]byte{PackPlus})
 
 // Pack is a convenience function that packs a single Packable.
@@ -146,9 +146,9 @@ func packWith(x Packable, oldVersion bool) string {
 	case EmptyStr:
 		return ""
 	case True:
-		return PackedTrue
+		return packedTrue
 	case False:
-		return PackedFalse
+		return packedFalse
 	case Zero:
 		return packedZero
 	}
@@ -198,16 +198,17 @@ func Unpack(s string) Value {
 // PackedToLower applies str.ToLower to packed strings.
 // Other types of values are unchanged.
 func PackedToLower(s string) string {
+	// not PackedIsStr because its extra empty check prevents inlining
 	if len(s) == 0 || s[0] != PackString {
 		return s
 	}
-	return str.ToLower(s) // ToLower shouldn't change PackString (4)
+	return str.ToLower(s) // ToLower doesn't change the (non-letter) tag
 }
 
 // PackedCmpLower compares strings with str.CmpLower
 // and other values with strings.Compare
 func PackedCmpLower(s1, s2 string) int {
-	if len(s1) == 0 || s1[0] != PackString || len(s2) == 0 || s2[0] != PackString {
+	if len(s1) == 0 || !PackedIsStr(s1) || len(s2) == 0 || !PackedIsStr(s2) {
 		return strings.Compare(s1, s2)
 	}
 	return str.CmpLower(s1, s2)
@@ -238,19 +239,208 @@ func PackedOrd(s string) Ord {
 	panic("unknown")
 }
 
+// PackBool returns the packed form of a boolean
 func PackBool(b bool) string {
 	if b {
-		return PackedTrue
+		return packedTrue
 	}
-	return PackedFalse
+	return packedFalse
 }
 
+// UnpackBool returns True or False for a packed boolean,
+// and panics for any other packed value
 func UnpackBool(s string) Value {
-	if s == PackedTrue {
+	if s == packedTrue {
 		return True
 	}
-	if s == PackedFalse {
+	if s == packedFalse {
 		return False
 	}
 	panic("can't convert to boolean")
+}
+
+// Packed format helpers --------------------------------------------
+//
+// Code outside this package should use these helpers rather than
+// the Pack tags directly, so the packed format is defined in one place.
+
+// PackedIsStr reports whether p is a packed string, including "".
+func PackedIsStr(p string) bool {
+	return p == "" || p[0] == PackString
+}
+
+// PackedStr returns the contents of a packed string.
+// p must be a packed string (see PackedIsStr).
+func PackedStr(p string) string {
+	if p == "" {
+		return ""
+	}
+	return p[1:]
+}
+
+// PackStr returns the packed form of a string,
+// the same as Pack(SuStr(s)) but without going through an Encoder.
+func PackStr(s string) string {
+	if s == "" {
+		return ""
+	}
+	return string([]byte{PackString}) + s
+}
+
+// PackStrSize returns the packed size of a string or byte slice.
+func PackStrSize[S ~string | ~[]byte](s S) int {
+	if len(s) == 0 {
+		return 0
+	}
+	return 1 + len(s)
+}
+
+// PutPackedStr appends the packed form of a string to buf.
+func PutPackedStr(buf *pack.Encoder, s string) {
+	if s != "" {
+		buf.Put1(PackString).PutStr(s)
+	}
+}
+
+// PutPackedBytes appends the packed form of a byte slice to buf.
+func PutPackedBytes(buf *pack.Encoder, b []byte) {
+	if len(b) > 0 {
+		buf.Put1(PackString).Put(b)
+	}
+}
+
+// PackedStrHeaderSize and PutPackedStrHeader are for a caller that writes
+// the contents of a packed string itself, directly after the header,
+// without knowing its first byte in advance (e.g. stats).
+// The contents are read back with PackedStr (e.g. via Record.GetStr).
+const PackedStrHeaderSize = 1
+
+func PutPackedStrHeader(buf *pack.Encoder) {
+	buf.Put1(PackString)
+}
+
+// PackedCmpStr compares the packed value p with the packed form of s,
+// without packing s.
+func PackedCmpStr(p, s string) int {
+	if s == "" {
+		if p == "" {
+			return 0
+		}
+		return +1
+	}
+	if p == "" {
+		return -1
+	}
+	if p[0] != PackString {
+		if p[0] < PackString {
+			return -1
+		}
+		return +1
+	}
+	return strings.Compare(p[1:], s)
+}
+
+// PackedIsNum reports whether p is a packed number.
+func PackedIsNum(p string) bool {
+	return p != "" && (p[0] == PackMinus || p[0] == PackPlus)
+}
+
+// PackedIsDate reports whether p is a packed date.
+func PackedIsDate(p string) bool {
+	return p != "" && p[0] == PackDate
+}
+
+// PackedIsObject reports whether p is a packed object or record.
+func PackedIsObject(p string) bool {
+	return p != "" && (p[0] == PackObject || p[0] == PackRecord)
+}
+
+// PackedIsNegInf reports whether p is a packed negative infinity
+func PackedIsNegInf(p string) bool {
+	return p == string([]byte{PackMinus, 0, 0})
+}
+
+// Ranges of packed values by type, as [org, end).
+// The string range excludes "", which callers must handle separately.
+
+func PackedNumRange() (org, end string) {
+	return string([]byte{PackMinus}), string([]byte{PackPlus + 1})
+}
+
+func PackedDateRange() (org, end string) {
+	return string([]byte{PackDate}), string([]byte{PackDate + 1})
+}
+
+func PackedStrRange() (org, end string) {
+	return string([]byte{PackString}), string([]byte{PackString + 1})
+}
+
+// PackForwardTo returns a lazy forward reference to the named column,
+// used by query extend (see PackForward).
+func PackForwardTo(name string) string {
+	return string([]byte{PackForward}) + name
+}
+
+// PackedIsForward reports whether p is a forward reference (see PackForward).
+func PackedIsForward(p string) bool {
+	return p != "" && p[0] == PackForward
+}
+
+// PackedForward returns the column name of a forward reference
+// and whether p is a forward reference.
+func PackedForward(p string) (string, bool) {
+	if !PackedIsForward(p) {
+		return "", false
+	}
+	return p[1:], true
+}
+
+// Tag helpers for the Packable implementations in this package.
+// The PackStack and Encoder arguments carry the format (see PackOld).
+
+// packStrSize2 is PackStrSize for PackSize2
+func packStrSize2[S ~string | ~[]byte](s S, _ PackStack) int {
+	return PackStrSize(s)
+}
+
+// packStrSizeEnc is PackStrSize for a string packed into buf
+func packStrSizeEnc(s string, _ *pack.Encoder) int {
+	return PackStrSize(s)
+}
+
+// putBoolTag appends a packed boolean
+func putBoolTag(buf *pack.Encoder, b bool) {
+	if b {
+		buf.Put1(PackTrue)
+	} else {
+		buf.Put1(PackFalse)
+	}
+}
+
+// putNumTag appends the tag of a packed number
+func putNumTag(buf *pack.Encoder, negative bool) {
+	if negative {
+		buf.Put1(PackMinus)
+	} else {
+		buf.Put1(PackPlus)
+	}
+}
+
+// packedNumNeg reports whether a packed number is negative
+func packedNumNeg(p string) bool {
+	return p[0] == PackMinus
+}
+
+// putDateTag appends the tag of a packed date
+func putDateTag(buf *pack.Encoder) {
+	buf.Put1(PackDate)
+}
+
+// putObjectTag appends the tag of a packed object or record
+func putObjectTag(buf *pack.Encoder, record bool) {
+	if record {
+		buf.Put1(PackRecord)
+	} else {
+		buf.Put1(PackObject)
+	}
 }

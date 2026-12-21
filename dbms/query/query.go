@@ -725,7 +725,7 @@ func lookupFilter(hdr *Header, row Row, sels Sels, th *Thread, st *SuTran) Row {
 		rr := NewRowRec(row, hdr, th, st)
 		for _, sel := range sels {
 			x := rr.GetRawVal(sel.col)
-			assert.That(len(x) == 0 || x[0] != PackForward)
+			assert.That(!PackedIsForward(x))
 			if x != sel.val {
 				return Row{}
 			}

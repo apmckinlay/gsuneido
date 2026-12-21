@@ -282,8 +282,8 @@ func (r *SuRecord) toObject() *SuObject {
 					key := StrVal(f)
 					if !r.ob.hasKey(key) {
 						if raw := r.row.Get(ri).GetRaw(fi); raw != "" {
-							if len(raw) > 0 && raw[0] == PackForward {
-								r.attachRule(f, makeFwdRule(raw[1:]))
+							if name, ok := PackedForward(raw); ok {
+								r.attachRule(f, makeFwdRule(name))
 							} else {
 								r.ob.set(key, Unpack(raw))
 							}
@@ -626,8 +626,8 @@ func (r *SuRecord) getIfPresent(th *Thread, keyval Value) Value {
 
 func (r *SuRecord) getFromRow(key string) Value {
 	if raw := r.row.GetRaw(r.hdr, key); raw != "" {
-		if len(raw) > 0 && raw[0] == PackForward {
-			r.attachRule(key, makeFwdRule(raw[1:]))
+		if name, ok := PackedForward(raw); ok {
+			r.attachRule(key, makeFwdRule(name))
 			return nil
 		}
 		val := Unpack(raw)
@@ -953,7 +953,7 @@ func (r *SuRecord) PackSize2(hash *uint64, stack PackStack) int {
 }
 
 func (r *SuRecord) Pack(hash *uint64, buf *pack.Encoder) {
-	r.ToObject().pack(hash, buf, PackRecord)
+	r.ToObject().pack(hash, buf, true)
 }
 
 func UnpackRecord(s string) *SuRecord {

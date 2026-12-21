@@ -169,16 +169,22 @@ func inSpan(in *ast.In, flds []string) (string, []span) {
 	return fld, spans
 }
 
-var numSpan = []span{{
-	org: side{val: string(rune(PackMinus))},
-	end: side{val: string(rune(PackPlus + 1))}}}
-var dateSpan = []span{{
-	org: side{val: string(rune(PackDate))},
-	end: side{val: string(rune(PackDate + 1))}}}
-var strSpan = []span{
-	valSpan(""),
-	{org: side{val: string(rune(PackString))},
-		end: side{val: string(rune(PackString + 1))}}}
+// typeRange returns a span for a range of packed values from core
+func typeRange(org, end string) span {
+	return span{org: side{val: org}, end: side{val: end}}
+}
+
+func numSpan() []span {
+	return []span{typeRange(PackedNumRange())}
+}
+
+func dateSpan() []span {
+	return []span{typeRange(PackedDateRange())}
+}
+
+func strSpan() []span {
+	return []span{valSpan(""), typeRange(PackedStrRange())}
+}
 
 func typeSpan(call *ast.Call, flds []string) (string, []span) {
 	if !call.RawEval {
@@ -191,11 +197,11 @@ func typeSpan(call *ast.Call, flds []string) (string, []span) {
 	}
 	switch fn.Name {
 	case "Number?":
-		return id, numSpan
+		return id, numSpan()
 	case "String?":
-		return id, strSpan
+		return id, strSpan()
 	case "Date?":
-		return id, dateSpan
+		return id, dateSpan()
 	}
 	return "", nil
 }

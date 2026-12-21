@@ -17,10 +17,13 @@ func TestPackToStr(t *testing.T) {
 	assert := assert.T(t)
 	assert.This(packToStr("")).Is("''")
 	assert.This(packToStr("\xff")).Is("max")
-	assert.This(packToStr(string([]byte{PackString}))).Is("PackString")
-	assert.This(packToStr(string([]byte{PackMinus}))).Is("PackMinus")
-	assert.This(packToStr(string([]byte{PackDate}))).Is("PackDate")
-	assert.This(packToStr(string([]byte{PackDate + 1}))).Is("PackDate+1")
+	strOrg, _ := PackedStrRange()
+	numOrg, _ := PackedNumRange()
+	dateOrg, dateEnd := PackedDateRange()
+	assert.This(packToStr(strOrg)).Is("PackString")
+	assert.This(packToStr(numOrg)).Is("PackMinus")
+	assert.This(packToStr(dateOrg)).Is("PackDate")
+	assert.This(packToStr(dateEnd)).Is("PackDate+1")
 	assert.This(packToStr(Pack(SuInt16(123)))).Is("123")
 	assert.This(packToStr(Pack(SuStr("abc")))).Is("'abc'")
 }
@@ -134,6 +137,9 @@ func TestShowKey(t *testing.T) {
 		ixkey.SetNewFormat(newFormat, newFormat)
 		assert := assert.T(t)
 		assert.This(show(ixkey.Max)).Is("max")
+		strOrg, _ := PackedStrRange()
+		numOrg, _ := PackedNumRange()
+		dateOrg, _ := PackedDateRange()
 		for _, v := range []string{
 			Pack(True),
 			Pack(Zero),
@@ -148,9 +154,9 @@ func TestShowKey(t *testing.T) {
 			Pack(DateFromLiteral("20261218").(Packable)) + "\x01", // timestamp
 			Pack(SuObjectOf()),
 			Pack(NewSuRecord()),
-			string([]byte{PackString}),
-			string([]byte{PackMinus}),
-			string([]byte{PackDate}),
+			strOrg,
+			numOrg,
+			dateOrg,
 		} {
 			s := packToStr(v)
 			assert.This(show(v)).Is(s)

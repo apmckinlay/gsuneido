@@ -178,8 +178,9 @@ func (t testTran) GetStore() *stor.Stor {
 }
 
 func (t testTran) RangeFrac(table string, iIndex int, org, end string) float64 {
-	if len(end) == 1 && end[0] < 10 {
-		// Number?, String?, Date? ranges
+	if len(end) == 1 && end != ixkey.Max {
+		// Number?, String?, Date? ranges, or less than false, true, or zero.
+		// fracPos can't handle these, it would give an empty range.
 		return .1
 	}
 

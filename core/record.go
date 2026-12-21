@@ -125,13 +125,10 @@ func (r Record) GetVal(i int) Value {
 // GetStr is a more direct method to get a packed string
 func (r Record) GetStr(i int) string {
 	s := r.GetRaw(i)
-	if s == "" {
-		return ""
-	}
-	if s[0] != PackString {
+	if !PackedIsStr(s) {
 		panic("Record GetStr not string")
 	}
-	return s[1:]
+	return PackedStr(s)
 }
 
 // GetRaw returns one of the (usually packed) values
@@ -175,9 +172,9 @@ func (r Record) String() string {
 		sb.WriteString(sep)
 		sep = ", "
 		s := r.GetRaw(i)
-		if len(s) > 0 && s[0] == PackForward {
+		if name, ok := PackedForward(s); ok {
 			sb.WriteString("->")
-			s = s[1:]
+			s = name
 		} else {
 			s = Unpack(s).String()
 		}

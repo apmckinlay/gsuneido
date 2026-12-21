@@ -1154,12 +1154,12 @@ func packSize(x Value, hash *uint64, stack PackStack) int {
 func (ob *SuObject) Pack(hash *uint64, buf *pack.Encoder) {
 	ob.RLock()
 	defer ob.RUnlock()
-	ob.pack(hash, buf, PackObject)
+	ob.pack(hash, buf, false)
 }
 
-func (ob *SuObject) pack(hash *uint64, buf *pack.Encoder, tag byte) {
+func (ob *SuObject) pack(hash *uint64, buf *pack.Encoder, record bool) {
 	*hash = *hash*31 + uint64(ob.clock)
-	buf.Put1(tag)
+	putObjectTag(buf, record)
 	if ob.size() == 0 {
 		return
 	}
@@ -1210,7 +1210,8 @@ func (ob *SuObject) packNamed(hash *uint64, buf *pack.Encoder) {
 	for i := range mems {
 		key := mems[i].key
 		if allStrings && key != "" {
-			buf.VarUint(uint64(1 + len(key))).Put1(PackString).PutStr(key)
+			buf.VarUint(uint64(packStrSizeEnc(key, buf)))
+			PutPackedStr(buf, key)
 		} else {
 			buf.VarUint(uint64(len(key))).PutStr(key)
 		}

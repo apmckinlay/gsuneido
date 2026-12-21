@@ -56,7 +56,7 @@ func (qh *QueryHash) Row(row Row) uint64 {
 	for _, fld := range qh.Fields {
 		s := row.GetRaw(qh.Hdr, fld)
 		// ignore PackForward
-		if len(s) > 0 && s[0] != PackForward {
+		if s != "" && !PackedIsForward(s) {
 			hash = hash*31 + hashPacked(s)
 		}
 	}
@@ -82,7 +82,7 @@ func equalRow(x, y Row, hdr *Header, cols []string) bool {
 }
 
 func hashPacked(p string) uint64 {
-	if len(p) > 0 && (p[0] == PackObject || p[0] == PackRecord) {
+	if PackedIsObject(p) {
 		return hashObject(p)
 	}
 	return hash.FullString(p)

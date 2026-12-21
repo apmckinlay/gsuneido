@@ -99,7 +99,7 @@ func (stats StatsTally) PackSize(*uint64) int {
 		assert.That(len(s) < 256)
 		return 1 + len(s)
 	}
-	size := 1 // PackString
+	size := core.PackedStrHeaderSize
 	for table, st := range stats {
 		cols, count := filterStatsCols(st)
 		if count == 0 {
@@ -136,13 +136,13 @@ func (stats StatsTally) PackSize2(*uint64, core.PackStack) int {
 	return stats.PackSize(nil)
 }
 
-// Pack encodes the stats into a pack.Encoder starting with PackString
+// Pack encodes the stats into a pack.Encoder as a packed string
 func (stats StatsTally) Pack(hash *uint64, e *pack.Encoder) {
 	putstr := func(e *pack.Encoder, s string) *pack.Encoder {
 		e.Put1(byte(len(s))).PutStr(s)
 		return e
 	}
-	e.Put1(core.PackString) // so we can put it in a record in a table
+	core.PutPackedStrHeader(e) // so we can put it in a record in a table
 	for table, st := range stats {
 		cols, count := filterStatsCols(st)
 		if count == 0 {

@@ -59,10 +59,10 @@ func TestStatsPack(t *testing.T) {
 
 	stats.Complete()
 	data := core.Pack(stats)
-	assert.This(data[0]).Is(core.PackString)
-	// UnpackStats expects the data without the leading PackString tag
+	assert.That(core.PackedIsStr(data))
+	// UnpackStats expects the data without the packed string header
 	// (in production Record.GetStr strips it)
-	decoded := UnpackStats(data[1:])
+	decoded := UnpackStats(data[core.PackedStrHeaderSize:])
 
 	assert.This(len(decoded)).Is(2)
 	cus := decoded["customer"]
@@ -171,8 +171,9 @@ func TestStatsPackEmpty(t *testing.T) {
 	empty := StatsTally{}
 	empty.Complete()
 	data := core.Pack(empty)
-	assert.T(t).This(data).Is(string(rune(core.PackString)))
-	decoded := UnpackStats(data[1:])
+	assert.T(t).This(len(data)).Is(core.PackedStrHeaderSize)
+	assert.T(t).That(core.PackedIsStr(data))
+	decoded := UnpackStats(data[core.PackedStrHeaderSize:])
 	assert.T(t).This(len(decoded)).Is(0)
 }
 

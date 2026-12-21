@@ -322,18 +322,18 @@ func (a *Nary) EvalRaw(c Context) string {
 	if a.Tok == tok.Or {
 		for _, e := range a.Exprs {
 			if UnpackBool(e.EvalRaw(c)) == True {
-				return PackedTrue
+				return PackBool(true)
 			}
 		}
-		return PackedFalse
+		return PackBool(false)
 	}
 	if a.Tok == tok.And {
 		for _, e := range a.Exprs {
 			if UnpackBool(e.EvalRaw(c)) == False {
-				return PackedFalse
+				return PackBool(false)
 			}
 		}
-		return PackedTrue
+		return PackBool(true)
 	}
 	panic(assert.ShouldNotReachHere())
 }
@@ -464,10 +464,10 @@ func (a *In) EvalRaw(c Context) string {
 	x := a.E.EvalRaw(c)
 	for _, e := range a.Exprs {
 		if x == e.EvalRaw(c) {
-			return PackedTrue
+			return PackBool(true)
 		}
 	}
-	return PackedFalse
+	return PackBool(false)
 }
 
 func (a *In) Eval(c Context) Value {
@@ -506,13 +506,13 @@ func (a *InRange) EvalRaw(c Context) string {
 	x := a.E.EvalRaw(c)
 	org := a.Org.EvalRaw(c)
 	if (a.OrgTok == tok.Gt && !(x > org)) || !(x >= org) {
-		return PackedFalse
+		return PackBool(false)
 	}
 	end := a.End.EvalRaw(c)
 	if (a.EndTok == tok.Lt && !(x < end)) || !(x <= end) {
-		return PackedFalse
+		return PackBool(false)
 	}
-	return PackedTrue
+	return PackBool(true)
 }
 
 func (a *InRange) Eval(c Context) Value {
@@ -562,11 +562,11 @@ func (a *Call) EvalRaw(c Context) string {
 	result := false
 	switch a.Fn.(*Ident).Name {
 	case "Number?":
-		result = len(x) > 0 && (x[0] == PackMinus || x[0] == PackPlus)
+		result = PackedIsNum(x)
 	case "String?":
-		result = x == "" || x[0] == PackString
+		result = PackedIsStr(x)
 	case "Date?":
-		result = len(x) > 0 && x[0] == PackDate
+		result = PackedIsDate(x)
 	default:
 		assert.ShouldNotReachHere()
 	}

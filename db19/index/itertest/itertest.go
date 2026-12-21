@@ -327,12 +327,7 @@ func SkipScanSeekPastLastGroupTest(t *testing.T, makeIter func([]KeyOff) Iter) {
 
 func SkipScanEmptyStringSuffixTest(t *testing.T, makeIter func([]KeyOff) Iter) {
 	t.Helper()
-	packStr := func(s string) string {
-		if s == "" {
-			return ""
-		}
-		return string(rune(core.PackString)) + s
-	}
+	packStr := core.PackStr
 	key := func(name, path string) string {
 		return ixkey.CompKey(packStr(name), packStr(path))
 	}

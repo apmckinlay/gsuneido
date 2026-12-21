@@ -264,17 +264,15 @@ func (ss SuStr) PackSize(*uint64) int {
 	if ss == "" {
 		return 0
 	}
-	return 1 + len(ss)
+	return PackStrSize(ss)
 }
 
-func (ss SuStr) PackSize2(*uint64, PackStack) int {
-	return ss.PackSize(nil)
+func (ss SuStr) PackSize2(_ *uint64, stack PackStack) int {
+	return packStrSize2(ss, stack)
 }
 
 func (ss SuStr) Pack(_ *uint64, buf *pack.Encoder) {
-	if ss != "" {
-		buf.Put1(PackString).PutStr(string(ss))
-	}
+	PutPackedStr(buf, string(ss))
 }
 
 // iterator ---------------------------------------------------------

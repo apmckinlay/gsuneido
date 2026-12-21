@@ -4,6 +4,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/apmckinlay/gsuneido/util/assert"
@@ -111,3 +112,47 @@ func BenchmarkPack(b *testing.B) {
 }
 
 var bench string
+
+func TestPackedHelpers(t *testing.T) {
+	assert := assert.T(t)
+	strs := []string{"", "a", "foo", "\x00", "\x04x", "\xff\xff", "Hello World"}
+	for _, s := range strs {
+		p := Pack(SuStr(s))
+		assert.This(PackStr(s)).Is(p)
+		assert.This(PackStrSize(s)).Is(len(p))
+		assert.This(PackStrSize([]byte(s))).Is(len(p))
+		assert.This(Pack(NewSuStrP(s))).Is(p)
+		assert.That(PackedIsStr(p))
+		assert.This(PackedStr(p)).Is(s)
+		if s != "" {
+			cv := NewSuConcat().Add(s[:1]).Add(s[1:])
+			assert.This(Pack(cv)).Is(p)
+		}
+	}
+	values := []Value{EmptyStr, False, True, IntVal(-5), Zero, One, dv("1e22"),
+		SuStr("a"), SuStr("zzz"), NewDate(2026, 12, 17, 13, 45, 0, 0),
+		SuObjectOf(One), NewSuRecord()}
+	for _, v := range values {
+		p := Pack(v.(Packable))
+		ord := PackedOrd(p)
+		assert.This(PackedIsStr(p)).Is(ord == ordStr)
+		assert.This(PackedIsNum(p)).Is(ord == ordNum)
+		assert.This(PackedIsDate(p)).Is(ord == ordDate)
+		assert.This(PackedIsObject(p)).Is(ord == ordObject)
+		assert.That(!PackedIsForward(p))
+		inRange := func(org, end string) bool { return org <= p && p < end }
+		assert.This(inRange(PackedNumRange())).Is(ord == ordNum)
+		assert.This(inRange(PackedDateRange())).Is(ord == ordDate)
+		assert.This(inRange(PackedStrRange()) || p == "").Is(ord == ordStr)
+		for _, s := range strs {
+			assert.This(PackedCmpStr(p, s)).Is(strings.Compare(p, PackStr(s)))
+		}
+	}
+	fwd := PackForwardTo("name")
+	assert.That(PackedIsForward(fwd))
+	name, ok := PackedForward(fwd)
+	assert.That(ok)
+	assert.This(name).Is("name")
+	_, ok = PackedForward(PackStr("name"))
+	assert.That(!ok)
+}

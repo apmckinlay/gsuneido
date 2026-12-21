@@ -213,22 +213,16 @@ func schemaForTable(t *ReadTran, table string) *schema.Schema {
 // unpackStr decodes a packed field value as a string.
 // It returns "" if the value is not a string.
 func unpackStr(p string) string {
-	if p == "" || p[0] != core.PackString {
+	if !core.PackedIsStr(p) {
 		return ""
 	}
-	return p[1:]
+	return core.PackedStr(p)
 }
 
 // nameGE reports whether name sorts at or after the packed key.
 // Non-string keys sort before or after all names.
 func nameGE(name, key string) bool {
-	if key == "" || key[0] < core.PackString {
-		return true
-	}
-	if key[0] > core.PackString {
-		return false
-	}
-	return name >= unpackStr(key)
+	return core.PackedCmpStr(key, name) <= 0
 }
 
 // tables -----------------------------------------------------------
@@ -465,10 +459,10 @@ func (indexesTable) lookup(t *ReadTran, iIndex int, key string) core.Record {
 	}
 	cols := "" // a one-part key means an empty columns (e.g. key())
 	if len(parts) == 2 {
-		if parts[1] == "" || parts[1][0] != core.PackString {
+		if parts[1] == "" || !core.PackedIsStr(parts[1]) {
 			return "" // non-string columns
 		}
-		cols = parts[1][1:]
+		cols = core.PackedStr(parts[1])
 	}
 	ts := schemaForTable(t, table)
 	if ts == nil {

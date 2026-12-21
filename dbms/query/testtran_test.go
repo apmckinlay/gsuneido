@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	. "github.com/apmckinlay/gsuneido/core"
+	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/util/assert"
 )
 
@@ -46,4 +48,24 @@ func TestSetFields(t *testing.T) {
 			}
 		}
 	}
+}
+
+// One byte bounds should not give an empty range
+func TestTestTran_RangeFrac(t *testing.T) {
+	test := func(end string, expected float64) {
+		t.Helper()
+		assert.T(t).This(testTran{}.RangeFrac("customer", 0, "", end)).Is(expected)
+	}
+	test(PackBool(false), .1)
+	test(PackBool(true), .1)
+	test(Pack(Zero), .1)
+	_, end := PackedNumRange()
+	test(end, .1)
+	_, end = PackedStrRange()
+	test(end, .1)
+	_, end = PackedDateRange()
+	test(end, .1)
+
+	test(Pack(SuInt16(5)), .5)
+	test(ixkey.Max, 1)
 }

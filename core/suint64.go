@@ -141,10 +141,8 @@ func packInt(n int, enc *pack.Encoder) {
 	if n < 0 {
 		u = -u
 		xor = 0xff
-		enc.Put1(PackMinus)
-	} else {
-		enc.Put1(PackPlus)
 	}
+	putNumTag(enc, n < 0)
 	if u == 0 {
 		return
 	}
@@ -193,5 +191,5 @@ func unpackInt(s string, sign, exp int8, xor byte) Value {
 	return IntVal(n)
 }
 
-var PackedMinInt64 = Pack(SuInt64{n: math.MinInt64})
-var PackedMaxInt64 = Pack(SuInt64{n: math.MaxInt64})
+var packedMinInt64 = Pack(SuInt64{n: math.MinInt64})
+var packedMaxInt64 = Pack(SuInt64{n: math.MaxInt64})

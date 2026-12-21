@@ -56,8 +56,7 @@ func needsPackConvert(s string, newForm bool) bool {
 	if len(s) < 2 {
 		return false
 	}
-	switch s[0] {
-	case PackObject, PackRecord:
+	if PackedIsObject(s) {
 		found := false
 		forObjectValues(s, func(v string) bool {
 			found = needsPackConvert(v, newForm)

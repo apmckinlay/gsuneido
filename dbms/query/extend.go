@@ -69,7 +69,7 @@ func NewExtend(src Query, cols []string, exprs []ast.Expr) *Extend {
 			if e.fwd == nil {
 				e.fwd = make(map[int]string)
 			}
-			e.fwd[i] = string(rune(PackForward)) + id.Name
+			e.fwd[i] = PackForwardTo(id.Name)
 			// fmt.Println("Extend: forward", e.cols[i], "=", id)
 		}
 	}
@@ -300,7 +300,7 @@ func (e *Extend) filter(rec Record, th *Thread, row Row) bool {
 		if j >= 0 {
 			x = rec.GetRaw(j)
 		}
-		if j == -1 || (len(x) > 0 && x[0] == PackForward) {
+		if j == -1 || PackedIsForward(x) {
 			if extrow.Len() == 0 {
 				extrow = row.With(rec)
 			}

@@ -151,20 +151,15 @@ func (*SuStrP) SetConcurrent() {
 var _ Packable = (*SuStrP)(nil)
 
 func (sp *SuStrP) PackSize(*uint64) int {
-	if sp.Len() == 0 {
-		return 0
-	}
-	return 1 + sp.Len()
+	return PackStrSize(sp.toStr())
 }
 
-func (sp *SuStrP) PackSize2(*uint64, PackStack) int {
-	return sp.PackSize(nil)
+func (sp *SuStrP) PackSize2(_ *uint64, stack PackStack) int {
+	return packStrSize2(sp.toStr(), stack)
 }
 
 func (sp *SuStrP) Pack(_ *uint64, buf *pack.Encoder) {
-	if sp.Len() > 0 {
-		buf.Put1(PackString).PutStr(sp.toStr())
-	}
+	PutPackedStr(buf, sp.toStr())
 }
 
 // iterator ---------------------------------------------------------

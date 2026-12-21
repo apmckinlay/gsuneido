@@ -169,20 +169,15 @@ func (SuConcat) Lookup(th *Thread, method string) Value {
 var _ Packable = SuConcat{}
 
 func (c SuConcat) PackSize(*uint64) int {
-	if c.n == 0 {
-		return 0
-	}
-	return 1 + c.n
+	return PackStrSize(c.buf.bs[:c.n])
 }
 
-func (c SuConcat) PackSize2(*uint64, PackStack) int {
-	return c.PackSize(nil)
+func (c SuConcat) PackSize2(_ *uint64, stack PackStack) int {
+	return packStrSize2(c.buf.bs[:c.n], stack)
 }
 
 func (c SuConcat) Pack(_ *uint64, buf *pack.Encoder) {
-	if c.n > 0 {
-		buf.Put1(PackString).Put(c.buf.bs[:c.n])
-	}
+	PutPackedBytes(buf, c.buf.bs[:c.n])
 }
 
 // iterator

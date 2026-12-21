@@ -79,7 +79,7 @@ func (c *Compatible) source2Has(th *Thread, row1 Row) bool {
 	}
 	hdr1 := c.source1.Header()
 	for _, col := range c.src1Only {
-		if x := row1.GetRaw(hdr1, col); x != "" && x[0] != PackForward {
+		if x := row1.GetRaw(hdr1, col); x != "" && !PackedIsForward(x) {
 			return false
 		}
 	}

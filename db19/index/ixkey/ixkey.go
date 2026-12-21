@@ -269,7 +269,7 @@ func (spec *Spec) HasObject(rec Record) bool {
 			f = -f - 2 // _lower!
 		}
 		s := rec.GetRaw(f)
-		if s != "" && (s[0] == PackObject || s[0] == PackRecord) {
+		if PackedIsObject(s) {
 			return true
 		}
 	}

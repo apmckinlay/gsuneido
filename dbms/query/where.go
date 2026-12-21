@@ -1306,7 +1306,7 @@ func Split(cloned bool, sels Sels, cols []string) (isels, osels Sels) {
 func singletonFilter(hdr *Header, row Row, sels Sels) bool {
 	for _, sel := range sels {
 		x := row.GetRaw(hdr, sel.col)
-		assert.That(len(x) == 0 || x[0] != PackForward)
+		assert.That(!PackedIsForward(x))
 		if x != sel.val {
 			return false
 		}
