@@ -464,6 +464,10 @@ func TestOnePass(t *testing.T) {
 	test(`\Aab*c`, true)
 	test(`\A(0*)*7`, false)
 	test(`\A(((0))*)(((\Z))*1)`, false)
+	// bytes >= 128 must be handled as single bytes, not as UTF-8
+	test("\\A\xe9*[\xe9x]\\Z", false)
+	test("\\A\xe9*[\xa9x]\\Z", true)
+	assert.That(Compile("\\A\xe9*[\xe9x]\\Z").Matches("\xe9"))
 }
 
 var M bool

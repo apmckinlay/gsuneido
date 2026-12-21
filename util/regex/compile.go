@@ -556,10 +556,9 @@ func (co *compiler) chars(pi int, cc *cclass, inProgress BitSet) *cclass {
 	for {
 		switch opType(pat[pi]) {
 		case opChar:
-			return cc.addChars(string(rune(pat[pi+1])))
+			return cc.addChar(pat[pi+1])
 		case opCharIgnoreCase:
-			return cc.addChars(string(rune(pat[pi+1]))).
-				addChars(string(rune(ascii.ToUpper(pat[pi+1]))))
+			return cc.addChar(pat[pi+1]).addChar(ascii.ToUpper(pat[pi+1]))
 		case opListSet:
 			n := int(pat[pi+1])
 			return cc.addChars(string(pat[pi+2 : pi+2+n]))
