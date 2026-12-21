@@ -67,7 +67,7 @@ func TestDatePack(t *testing.T) {
 	pack := func(s string) {
 		d := DateFromLiteral(s)
 		buf := Pack(d)
-		assert.T(t).This(buf[0]).Is(byte(PackDate))
+		assert.T(t).That(PackedIsDate(buf))
 		d2 := Unpack(buf)
 		assert.T(t).This(d2).Is(d)
 	}

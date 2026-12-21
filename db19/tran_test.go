@@ -56,7 +56,7 @@ func TestConcurrent(t *testing.T) {
 	rt := db.NewReadTran(core.AllPerms)
 	ti := rt.meta.GetRoInfo("mytable")
 	assert.T(t).Msg("nrows").This(ti.Nrows).Is(nout)
-	assert.T(t).Msg("size").This(ti.Size).Is(nout * 23)
+	assert.T(t).Msg("size").This(ti.Size).Is(nout * recSize)
 
 	db.Close()
 	ck(CheckDatabase("tmp.db", true))
@@ -89,7 +89,7 @@ func TestTran(t *testing.T) {
 	rt := db.NewReadTran(core.AllPerms)
 	ti := rt.meta.GetRoInfo("mytable")
 	assert.T(t).Msg("nrows").This(ti.Nrows).Is(nout)
-	assert.T(t).Msg("size").This(ti.Size).Is(nout * 23)
+	assert.T(t).Msg("size").This(ti.Size).Is(nout * recSize)
 	db.Close()
 
 	db, err = OpenDb("tmp.db", stor.Read, true)
@@ -98,7 +98,7 @@ func TestTran(t *testing.T) {
 	rt = db.NewReadTran(core.AllPerms)
 	ti = rt.meta.GetRoInfo("mytable")
 	assert.T(t).Msg("nrows").This(ti.Nrows).Is(nout)
-	assert.T(t).Msg("size").This(ti.Size).Is(nout * 23)
+	assert.T(t).Msg("size").This(ti.Size).Is(nout * recSize)
 	db.Close()
 	ck(CheckDatabase("tmp.db", true))
 	os.Remove("tmp.db")
@@ -744,3 +744,6 @@ func testSchemaSkipScanIter(t *testing.T, rt interface {
 	it.Next(rt)
 	a.True(it.Eof())
 }
+
+// recSize is the size of the records output1 creates (in the current pack format)
+var recSize = len(mkrec("123transacti", "data"))

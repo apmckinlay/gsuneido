@@ -171,9 +171,14 @@ func decodeBound(key string) []string {
 
 // endsWithMax returns whether a trailing zero byte on a packed value
 // is from a separator and Max, rather than being part of the value.
-// Some cases are ambiguous: a lone zero is taken as false (not "" and Max)
+// Some cases are ambiguous: in the old pack format a lone zero
+// is taken as false (not "" and Max)
 // and strings are assumed to not end with a zero byte.
+// In the new pack format false is not zero, so a lone zero is "" and Max.
 func endsWithMax(s string) bool {
+	if s == "\x00" {
+		return NewPackFormat()
+	}
 	if len(s) < 2 || s[len(s)-1] != 0 {
 		return false
 	}

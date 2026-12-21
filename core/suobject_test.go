@@ -267,12 +267,13 @@ func TestSuObjectPack(t *testing.T) {
 }
 
 func TestSuObjectPack2(t *testing.T) {
+	oldPackFormat(t)
 	ob := &SuObject{}
 	ob.Add(One)
 	ob.Set(StrVal("a"), SuInt16(2))
 	buf := Pack(ob)
-	expected := []byte{6, 1, 3, PackPlus, 129, 10, 1, 2, PackString, 97, 3,
-		PackPlus, 129, 20}
+	expected := []byte{6, 1, 3, packOldPlus, 129, 10, 1, 2, packOldString, 97, 3,
+		packOldPlus, 129, 20}
 	assert.T(t).This([]byte(buf)).Is(expected)
 }
 
@@ -349,9 +350,11 @@ func TestSuObjectPackCanonical(t *testing.T) {
 	}
 
 	// key order
-	assert.T(t).This([]byte(Pack(named(b, False, a, True)))).
-		Is([]byte{PackObject, 0, 2,
-			2, PackString, 'a', 1, PackTrue, 2, PackString, 'b', 1, PackFalse})
+	pa, pb := Pack(SuStr("a")), Pack(SuStr("b"))
+	expected := Pack(&SuObject{})[:1] + "\x00\x02" +
+		string(rune(len(pa))) + pa + "\x01" + PackBool(true) +
+		string(rune(len(pb))) + pb + "\x01" + PackBool(false)
+	assert.T(t).This(Pack(named(b, False, a, True))).Is(expected)
 }
 
 func BenchmarkSuObjectPack(b *testing.B) {

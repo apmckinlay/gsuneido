@@ -52,6 +52,7 @@ func Compact(dbfile string, newFormat bool) (nTables, nViews int, oldSize, newSi
 		}
 	}()
 	defer ixkey.SetNewFormat(ixkey.NewFormat()) // restore
+	defer core.SetNewPackFormat(core.NewPackFormat())
 	src, err := OpenDb(dbfile, stor.Read, false)
 	ck(err)
 	defer src.Close()
@@ -60,6 +61,9 @@ func Compact(dbfile string, newFormat bool) (nTables, nViews int, oldSize, newSi
 	defer func() { dst.Close(); os.Remove(tmpfile) }()
 	// must be after opening src and dst because they also set the format
 	ixkey.SetNewFormat(src.NewFormat(), dst.NewFormat())
+	// values packed during compact (e.g. the stats) are for dst.
+	// Reading src values handles either format.
+	core.SetNewPackFormat(dst.NewFormat())
 
 	state := src.GetState()
 	busy, scans := stats.LoadBusy()

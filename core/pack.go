@@ -4,6 +4,7 @@
 package core
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -43,24 +44,68 @@ func NewPackFormat() bool {
 	return newPackFormat.Load()
 }
 
-// Packed values start with one of the following type tags,
+// Packed values start with a type tag,
 // except for the special case of a zero length string
-// which is encoded as a zero length buffer.
-// NOTE: this order is significant, it determines sorting
+// which is encoded as a zero length buffer,
+// and strings in the new format, which are usually packed as themselves.
+// NOTE: the order is significant, it determines sorting.
+//
+// There are two formats (see SetNewPackFormat).
+// Values are packed in one format, but both are always read.
+// The new format tags don't overlap the old ones,
+// so a packed value's first byte identifies its format.
+// The old tags must stay reserved because values packed by the Pack builtin
+// are stored inside strings and will never be converted.
+
+// The old format tags (database version gsndo004, and the Pack builtin)
 const (
-	PackFalse = iota
-	PackTrue
-	PackMinus
-	PackPlus
-	PackString
-	PackDate
-	PackObject
-	PackRecord
+	packOldFalse = iota
+	packOldTrue
+	packOldMinus
+	packOldPlus
+	packOldString
+	packOldDate
+	packOldObject
+	packOldRecord
 	PackForward // lazy forward reference, used by query extend:
-	// an extend col = ident where ident is not a stored field is stored
-	// as this tag followed by the target name; GetVal/GetRawVal follow
-	// it on read to resolve the referenced column.
 )
+
+// an extend col = ident where ident is not a stored field is stored
+// as this tag followed by the target name; GetVal/GetRawVal follow
+// it on read to resolve the referenced column.
+// It is not stored in the database, and is the same in both formats.
+
+// The new format tags (database version gsndo005).
+// A string whose first byte is from packStrMin to packStrMax
+// is packed as itself.
+// Other strings are prefixed with packStrLo or packStrHi.
+// 255 is never the first byte (see ixkey.Max).
+// Once the migration is finished, the old tags 0 to 8 could also be reused.
+const (
+	packFalse = PackForward + 1 + iota
+	packTrue
+	packMinus
+	packPlus
+	packStrLo // for first bytes <= 13
+	packStrMin
+)
+
+const (
+	packStrMax = 242
+	packStrHi  = 243 // for first bytes >= 243
+	packDate   = 244
+	packObject = 245
+	packRecord = 246
+	// 247 to 254 are reserved for future types (after Record).
+	// They are unlikely as the first byte of a string
+	// (in UTF-8, 245 and up are never used and 243 and 244 are rare).
+	// 255 is reserved for ixkey.Max
+)
+
+// encNewFormat returns whether values are packed into buf in the new format
+func encNewFormat(buf *pack.Encoder) bool {
+	return !buf.OldVersion && newPackFormat.Load()
+}
 
 // PackStack is passed down through nested PackSize2 calls
 type PackStack struct {
@@ -68,6 +113,11 @@ type PackStack struct {
 	// oldVersion forces the old pack format.
 	// TODO remove after everyone is running the new version
 	oldVersion bool
+}
+
+// newFormat returns whether the values are being packed in the new format
+func (ps *PackStack) newFormat() bool {
+	return !ps.oldVersion && newPackFormat.Load()
 }
 
 func newPackStack() PackStack {
@@ -92,9 +142,24 @@ func (ps *PackStack) push(x Value) {
 
 // Note: no pop required because of passing PackStack by value
 
-var packedTrue = string([]byte{PackTrue})
-var packedFalse = string([]byte{PackFalse})
-var packedZero = string([]byte{PackPlus})
+var packedTrueOld = string([]byte{packOldTrue})
+var packedFalseOld = string([]byte{packOldFalse})
+var packedZeroOld = string([]byte{packOldPlus})
+var packedTrueNew = string([]byte{packTrue})
+var packedFalseNew = string([]byte{packFalse})
+var packedZeroNew = string([]byte{packPlus})
+
+func packBool(b, newFormat bool) string {
+	switch {
+	case b && newFormat:
+		return packedTrueNew
+	case b:
+		return packedTrueOld
+	case newFormat:
+		return packedFalseNew
+	}
+	return packedFalseOld
+}
 
 // Pack is a convenience function that packs a single Packable.
 //
@@ -142,15 +207,29 @@ func packSizeOld(x Packable, hash *uint64) int {
 }
 
 func packWith(x Packable, oldVersion bool) string {
+	newFormat := !oldVersion && NewPackFormat()
 	switch x {
 	case EmptyStr:
 		return ""
 	case True:
-		return packedTrue
+		return packBool(true, newFormat)
 	case False:
-		return packedFalse
+		return packBool(false, newFormat)
 	case Zero:
-		return packedZero
+		if newFormat {
+			return packedZeroNew
+		}
+		return packedZeroOld
+	}
+	if !oldVersion {
+		// avoid the Encoder allocations
+		switch s := x.(type) {
+		case *SuStrP: // most short strings (see StrVal)
+			return PackStr(s.toStr())
+		case SuStr:
+			CheckStringSize("Pack", PackStrSize(s))
+			return PackStr(string(s))
+		}
 	}
 	hash1 := uint64(17)
 	var size int
@@ -176,33 +255,36 @@ func Unpack(s string) Value {
 		return EmptyStr
 	}
 	switch s[0] {
-	case PackFalse:
+	case packOldFalse, packFalse:
 		return False
-	case PackTrue:
+	case packOldTrue, packTrue:
 		return True
-	case PackString:
+	case packOldString, packStrLo, packStrHi:
 		return StrVal(s[1:])
-	case PackDate:
+	case packOldDate, packDate:
 		return UnpackDate(s)
-	case PackPlus, PackMinus:
+	case packOldPlus, packOldMinus, packPlus, packMinus:
 		return UnpackNumber(s)
-	case PackObject:
+	case packOldObject, packObject:
 		return UnpackObject(s)
-	case PackRecord:
+	case packOldRecord, packRecord:
 		return UnpackRecord(s)
-	default:
-		panic("invalid pack tag " + strconv.Itoa(int(s[0])))
 	}
+	if packStrMin <= s[0] && s[0] <= packStrMax {
+		return StrVal(s) // new format string packed as itself
+	}
+	panic("invalid pack tag " + strconv.Itoa(int(s[0])))
 }
 
 // PackedToLower applies str.ToLower to packed strings.
 // Other types of values are unchanged.
 func PackedToLower(s string) string {
-	// not PackedIsStr because its extra empty check prevents inlining
-	if len(s) == 0 || s[0] != PackString {
+	if !PackedIsStr(s) {
 		return s
 	}
-	return str.ToLower(s) // ToLower doesn't change the (non-letter) tag
+	// ToLower doesn't change a tag or escape (they aren't letters)
+	// or whether a string needs an escape
+	return str.ToLower(s)
 }
 
 // PackedCmpLower compares strings with str.CmpLower
@@ -219,42 +301,38 @@ func PackedOrd(s string) Ord {
 		return ordStr
 	}
 	switch s[0] {
-	case PackFalse:
+	case packOldFalse, packOldTrue, packFalse, packTrue:
 		return ordBool
-	case PackTrue:
-		return ordBool
-	case PackMinus:
+	case packOldMinus, packOldPlus, packMinus, packPlus:
 		return ordNum
-	case PackPlus:
-		return ordNum
-	case PackString:
+	case packOldString:
 		return ordStr
-	case PackDate:
+	case packOldDate, packDate:
 		return ordDate
-	case PackObject:
+	case packOldObject, packOldRecord, packObject, packRecord:
 		return ordObject
-	case PackRecord:
-		return ordObject
+	}
+	if packStrLo <= s[0] && s[0] <= packStrHi {
+		return ordStr
 	}
 	panic("unknown")
 }
 
 // PackBool returns the packed form of a boolean
 func PackBool(b bool) string {
-	if b {
-		return packedTrue
-	}
-	return packedFalse
+	return packBool(b, NewPackFormat())
 }
 
 // UnpackBool returns True or False for a packed boolean,
 // and panics for any other packed value
 func UnpackBool(s string) Value {
-	if s == packedTrue {
-		return True
-	}
-	if s == packedFalse {
-		return False
+	if len(s) == 1 {
+		switch s[0] {
+		case packOldTrue, packTrue:
+			return True
+		case packOldFalse, packFalse:
+			return False
+		}
 	}
 	panic("can't convert to boolean")
 }
@@ -264,9 +342,23 @@ func UnpackBool(s string) Value {
 // Code outside this package should use these helpers rather than
 // the Pack tags directly, so the packed format is defined in one place.
 
+// strEscape returns the prefix byte for a (non-empty) string
+// in the new format, given its first byte,
+// or 0 if the string is packed as itself
+func strEscape(first byte) byte {
+	if first < packStrMin {
+		return packStrLo
+	}
+	if first > packStrMax {
+		return packStrHi
+	}
+	return 0
+}
+
 // PackedIsStr reports whether p is a packed string, including "".
 func PackedIsStr(p string) bool {
-	return p == "" || p[0] == PackString
+	return p == "" || p[0] == packOldString ||
+		(packStrLo <= p[0] && p[0] <= packStrHi)
 }
 
 // PackedStr returns the contents of a packed string.
@@ -275,37 +367,66 @@ func PackedStr(p string) string {
 	if p == "" {
 		return ""
 	}
-	return p[1:]
+	switch p[0] {
+	case packOldString, packStrLo, packStrHi:
+		return p[1:]
+	}
+	return p // new format string packed as itself
 }
 
 // PackStr returns the packed form of a string,
 // the same as Pack(SuStr(s)) but without going through an Encoder.
+// In the new format it usually returns s itself, without allocating.
 func PackStr(s string) string {
 	if s == "" {
 		return ""
 	}
-	return string([]byte{PackString}) + s
+	if !NewPackFormat() {
+		return string([]byte{packOldString}) + s
+	}
+	if e := strEscape(s[0]); e != 0 {
+		return string([]byte{e}) + s
+	}
+	return s
 }
 
 // PackStrSize returns the packed size of a string or byte slice.
 func PackStrSize[S ~string | ~[]byte](s S) int {
+	return packStrSize(s, NewPackFormat())
+}
+
+func packStrSize[S ~string | ~[]byte](s S, newFormat bool) int {
 	if len(s) == 0 {
 		return 0
 	}
+	if newFormat && strEscape(s[0]) == 0 {
+		return len(s)
+	}
 	return 1 + len(s)
+}
+
+// putStrTag appends the tag or escape (if any) for a non-empty string
+func putStrTag(buf *pack.Encoder, first byte) {
+	if !encNewFormat(buf) {
+		buf.Put1(packOldString)
+	} else if e := strEscape(first); e != 0 {
+		buf.Put1(e)
+	}
 }
 
 // PutPackedStr appends the packed form of a string to buf.
 func PutPackedStr(buf *pack.Encoder, s string) {
 	if s != "" {
-		buf.Put1(PackString).PutStr(s)
+		putStrTag(buf, s[0])
+		buf.PutStr(s)
 	}
 }
 
 // PutPackedBytes appends the packed form of a byte slice to buf.
 func PutPackedBytes(buf *pack.Encoder, b []byte) {
 	if len(b) > 0 {
-		buf.Put1(PackString).Put(b)
+		putStrTag(buf, b[0])
+		buf.Put(b)
 	}
 }
 
@@ -313,14 +434,21 @@ func PutPackedBytes(buf *pack.Encoder, b []byte) {
 // the contents of a packed string itself, directly after the header,
 // without knowing its first byte in advance (e.g. stats).
 // The contents are read back with PackedStr (e.g. via Record.GetStr).
+// In the new format the header is an escape, which is read back
+// the same whatever the first byte, but which is not the usual packed form
+// for every string, so the result should not be used as an index key.
 const PackedStrHeaderSize = 1
 
 func PutPackedStrHeader(buf *pack.Encoder) {
-	buf.Put1(PackString)
+	if encNewFormat(buf) {
+		buf.Put1(packStrLo)
+	} else {
+		buf.Put1(packOldString)
+	}
 }
 
 // PackedCmpStr compares the packed value p with the packed form of s,
-// without packing s.
+// (in the format of p) without packing s.
 func PackedCmpStr(p, s string) int {
 	if s == "" {
 		if p == "" {
@@ -331,48 +459,78 @@ func PackedCmpStr(p, s string) int {
 	if p == "" {
 		return -1
 	}
-	if p[0] != PackString {
-		if p[0] < PackString {
-			return -1
+	if p[0] < PackForward { // old format
+		if p[0] != packOldString {
+			return cmp.Compare(p[0], packOldString)
 		}
-		return +1
+		return strings.Compare(p[1:], s)
 	}
-	return strings.Compare(p[1:], s)
+	if e := strEscape(s[0]); e != 0 {
+		if p[0] != e {
+			return cmp.Compare(p[0], e)
+		}
+		return strings.Compare(p[1:], s)
+	}
+	return strings.Compare(p, s)
 }
 
 // PackedIsNum reports whether p is a packed number.
 func PackedIsNum(p string) bool {
-	return p != "" && (p[0] == PackMinus || p[0] == PackPlus)
+	if p == "" {
+		return false
+	}
+	switch p[0] {
+	case packOldMinus, packOldPlus, packMinus, packPlus:
+		return true
+	}
+	return false
 }
 
 // PackedIsDate reports whether p is a packed date.
 func PackedIsDate(p string) bool {
-	return p != "" && p[0] == PackDate
+	return p != "" && (p[0] == packOldDate || p[0] == packDate)
 }
 
 // PackedIsObject reports whether p is a packed object or record.
 func PackedIsObject(p string) bool {
-	return p != "" && (p[0] == PackObject || p[0] == PackRecord)
+	if p == "" {
+		return false
+	}
+	switch p[0] {
+	case packOldObject, packOldRecord, packObject, packRecord:
+		return true
+	}
+	return false
 }
 
 // PackedIsNegInf reports whether p is a packed negative infinity
 func PackedIsNegInf(p string) bool {
-	return p == string([]byte{PackMinus, 0, 0})
+	return len(p) == 3 && packedNumNeg(p) && p[1] == 0 && p[2] == 0
 }
 
-// Ranges of packed values by type, as [org, end).
+// Ranges of packed values by type, as [org, end),
+// in the current format (see SetNewPackFormat).
 // The string range excludes "", which callers must handle separately.
 
 func PackedNumRange() (org, end string) {
-	return string([]byte{PackMinus}), string([]byte{PackPlus + 1})
+	if NewPackFormat() {
+		return string([]byte{packMinus}), string([]byte{packPlus + 1})
+	}
+	return string([]byte{packOldMinus}), string([]byte{packOldPlus + 1})
 }
 
 func PackedDateRange() (org, end string) {
-	return string([]byte{PackDate}), string([]byte{PackDate + 1})
+	if NewPackFormat() {
+		return string([]byte{packDate}), string([]byte{packDate + 1})
+	}
+	return string([]byte{packOldDate}), string([]byte{packOldDate + 1})
 }
 
 func PackedStrRange() (org, end string) {
-	return string([]byte{PackString}), string([]byte{PackString + 1})
+	if NewPackFormat() {
+		return string([]byte{packStrLo}), string([]byte{packStrHi + 1})
+	}
+	return string([]byte{packOldString}), string([]byte{packOldString + 1})
 }
 
 // PackForwardTo returns a lazy forward reference to the named column,
@@ -399,48 +557,70 @@ func PackedForward(p string) (string, bool) {
 // The PackStack and Encoder arguments carry the format (see PackOld).
 
 // packStrSize2 is PackStrSize for PackSize2
-func packStrSize2[S ~string | ~[]byte](s S, _ PackStack) int {
-	return PackStrSize(s)
+func packStrSize2[S ~string | ~[]byte](s S, stack PackStack) int {
+	return packStrSize(s, stack.newFormat())
 }
 
 // packStrSizeEnc is PackStrSize for a string packed into buf
-func packStrSizeEnc(s string, _ *pack.Encoder) int {
-	return PackStrSize(s)
+func packStrSizeEnc(s string, buf *pack.Encoder) int {
+	return packStrSize(s, encNewFormat(buf))
 }
 
 // putBoolTag appends a packed boolean
 func putBoolTag(buf *pack.Encoder, b bool) {
-	if b {
-		buf.Put1(PackTrue)
-	} else {
-		buf.Put1(PackFalse)
+	newFormat := encNewFormat(buf)
+	switch {
+	case b && newFormat:
+		buf.Put1(packTrue)
+	case b:
+		buf.Put1(packOldTrue)
+	case newFormat:
+		buf.Put1(packFalse)
+	default:
+		buf.Put1(packOldFalse)
 	}
 }
 
 // putNumTag appends the tag of a packed number
 func putNumTag(buf *pack.Encoder, negative bool) {
-	if negative {
-		buf.Put1(PackMinus)
-	} else {
-		buf.Put1(PackPlus)
+	newFormat := encNewFormat(buf)
+	switch {
+	case negative && newFormat:
+		buf.Put1(packMinus)
+	case negative:
+		buf.Put1(packOldMinus)
+	case newFormat:
+		buf.Put1(packPlus)
+	default:
+		buf.Put1(packOldPlus)
 	}
 }
 
 // packedNumNeg reports whether a packed number is negative
 func packedNumNeg(p string) bool {
-	return p[0] == PackMinus
+	return p[0] == packOldMinus || p[0] == packMinus
 }
 
 // putDateTag appends the tag of a packed date
 func putDateTag(buf *pack.Encoder) {
-	buf.Put1(PackDate)
+	if encNewFormat(buf) {
+		buf.Put1(packDate)
+	} else {
+		buf.Put1(packOldDate)
+	}
 }
 
 // putObjectTag appends the tag of a packed object or record
 func putObjectTag(buf *pack.Encoder, record bool) {
-	if record {
-		buf.Put1(PackRecord)
-	} else {
-		buf.Put1(PackObject)
+	newFormat := encNewFormat(buf)
+	switch {
+	case record && newFormat:
+		buf.Put1(packRecord)
+	case record:
+		buf.Put1(packOldRecord)
+	case newFormat:
+		buf.Put1(packObject)
+	default:
+		buf.Put1(packOldObject)
 	}
 }

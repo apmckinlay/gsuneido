@@ -119,7 +119,7 @@ func unpackInt64(s string) int {
 	}
 	sign := int8(+1)
 	xor := byte(0)
-	if s[0] == PackMinus {
+	if packedNumNeg(s) {
 		sign = -1
 		xor = 0xff
 	}

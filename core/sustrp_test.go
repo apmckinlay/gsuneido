@@ -115,6 +115,7 @@ func TestSuStrPRange(t *testing.T) {
 }
 
 func TestSuStrPPack(t *testing.T) {
+	oldPackFormat(t)
 	a := assert.T(t)
 	assert := a.This
 

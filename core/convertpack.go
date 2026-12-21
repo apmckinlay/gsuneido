@@ -5,6 +5,9 @@ package core
 
 import (
 	"encoding/binary"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/apmckinlay/gsuneido/util/pack"
 )
@@ -47,14 +50,23 @@ func ConvertPackFormat(s string, newForm bool) string {
 	if !needsPackConvert(s, newForm) {
 		return s
 	}
-	return string(convertObjectPackFormat(make([]byte, 0, len(s)+8), s, newForm))
+	return string(appendConverted(make([]byte, 0, len(s)+8), s, newForm))
+}
+
+// isNewTag returns whether a packed value with this first byte
+// is in the new format
+func isNewTag(first byte) bool {
+	return first > PackForward
 }
 
 // needsPackConvert returns whether the packed value is,
 // or contains, a value that is not in the requested form
 func needsPackConvert(s string, newForm bool) bool {
-	if len(s) < 2 {
+	if s == "" || s[0] == PackForward {
 		return false
+	}
+	if isNewTag(s[0]) != newForm {
+		return true
 	}
 	if PackedIsObject(s) {
 		found := false
@@ -67,10 +79,77 @@ func needsPackConvert(s string, newForm bool) bool {
 	return false
 }
 
+// appendConverted appends the packed value s in the requested form to dst
+func appendConverted(dst []byte, s string, newForm bool) []byte {
+	switch {
+	case s == "":
+		return dst
+	case PackedIsObject(s):
+		return convertObjectPackFormat(dst, s, newForm)
+	case s[0] == PackForward || isNewTag(s[0]) == newForm:
+		return append(dst, s...)
+	case PackedIsStr(s):
+		str := PackedStr(s)
+		if !newForm {
+			dst = append(dst, packOldString)
+		} else if e := strEscape(str[0]); e != 0 {
+			dst = append(dst, e)
+		}
+		return append(dst, str...)
+	}
+	// boolean, number, or date, only the tag changes
+	return append(append(dst, convertTag(s[0], newForm)), s[1:]...)
+}
+
+// convertTag returns the tag of a boolean, number, date, object, or record
+// in the requested form
+func convertTag(tag byte, newForm bool) byte {
+	if newForm {
+		switch tag {
+		case packOldFalse:
+			return packFalse
+		case packOldTrue:
+			return packTrue
+		case packOldMinus:
+			return packMinus
+		case packOldPlus:
+			return packPlus
+		case packOldDate:
+			return packDate
+		case packOldObject:
+			return packObject
+		case packOldRecord:
+			return packRecord
+		}
+	} else {
+		switch tag {
+		case packFalse:
+			return packOldFalse
+		case packTrue:
+			return packOldTrue
+		case packMinus:
+			return packOldMinus
+		case packPlus:
+			return packOldPlus
+		case packDate:
+			return packOldDate
+		case packObject:
+			return packOldObject
+		case packRecord:
+			return packOldRecord
+		}
+	}
+	if isNewTag(tag) == newForm {
+		return tag
+	}
+	panic("invalid pack tag " + strconv.Itoa(int(tag)))
+}
+
 // convertObjectPackFormat appends the converted packed object to dst.
 // The structure matches SuObject pack/unpackObject.
+// The result is the same as packing the value in the requested form.
 func convertObjectPackFormat(dst []byte, s string, newForm bool) []byte {
-	dst = append(dst, s[0])
+	dst = append(dst, convertTag(s[0], newForm))
 	if len(s) <= 1 {
 		return dst
 	}
@@ -78,25 +157,48 @@ func convertObjectPackFormat(dst []byte, s string, newForm bool) []byte {
 	n := d.VarUint()
 	dst = binary.AppendUvarint(dst, n)
 	for range n {
-		dst = appendConverted(dst, d, newForm)
+		dst = appendConvertedMember(dst, d, newForm)
 	}
 	n = d.VarUint()
 	dst = binary.AppendUvarint(dst, n)
-	for range 2 * n { // key, value pairs
-		dst = appendConverted(dst, d, newForm)
+	return appendConvertedNamed(dst, d, int(n), newForm)
+}
+
+// appendConvertedNamed appends n converted named members,
+// sorted by their converted keys, to match SuObject packNamed.
+//
+// Converting doesn't change the order of scalar keys.
+// But it can change the order of keys that are objects
+// because they contain the sizes of their members,
+// and only some strings change size.
+func appendConvertedNamed(dst []byte, d *pack.Decoder, n int, newForm bool) []byte {
+	type member struct {
+		key string
+		val string // not converted
+	}
+	var space [16]member // avoids heap allocation for most objects
+	mems := space[:0]
+	for range n {
+		key := ConvertPackFormat(d.Get(int(d.VarUint())), newForm)
+		mems = append(mems, member{key: key, val: d.Get(int(d.VarUint()))})
+	}
+	slices.SortFunc(mems, func(x, y member) int {
+		return strings.Compare(x.key, y.key)
+	})
+	for i := range mems {
+		dst = appendSized(dst, mems[i].key)
+		dst = appendSized(dst, ConvertPackFormat(mems[i].val, newForm))
 	}
 	return dst
 }
 
-func appendConverted(dst []byte, d *pack.Decoder, newForm bool) []byte {
-	v := d.Get(int(d.VarUint()))
-	switch {
-	case !needsPackConvert(v, newForm):
-	default:
-		v = string(convertObjectPackFormat(nil, v, newForm))
-	}
-	dst = binary.AppendUvarint(dst, uint64(len(v)))
-	return append(dst, v...)
+func appendConvertedMember(dst []byte, d *pack.Decoder, newForm bool) []byte {
+	return appendSized(dst, ConvertPackFormat(d.Get(int(d.VarUint())), newForm))
+}
+
+func appendSized(dst []byte, s string) []byte {
+	dst = binary.AppendUvarint(dst, uint64(len(s)))
+	return append(dst, s...)
 }
 
 // forObjectValues calls fn for each packed member (list values, keys,
