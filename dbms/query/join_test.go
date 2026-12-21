@@ -37,6 +37,65 @@ func TestJoin_nrows(t *testing.T) {
 	test(2, 100, 10, 2000, 10)
 }
 
+func TestLeftJoin_nrows(t *testing.T) {
+	test := func(jt joinType, n1, p1, n2, p2, nrows, pop int) {
+		t.Helper()
+		var lj LeftJoin
+		lj.joinType = jt
+		assert.T(t).Msg(jt, n1, "/", p1, n2, "/", p2, "nrows").
+			This(lj.nrows(n1, p1, n2, p2)).Is(nrows)
+		assert.T(t).Msg(jt, p1, p2, "pop").This(lj.pop(p1, p2)).Is(pop)
+	}
+	// a leftjoin outputs every source1 row at least once,
+	// so neither estimate may fall below source1
+	test(one_to_many, 1000, 1000, 10, 1000, 1000, 1000)
+	test(one_to_many, 100, 100, 1800, 2000, 1800, 2000)
+	test(one_to_many, 100, 100, 0, 2000, 100, 2000)
+	test(one_to_many, 2, 100, 200, 2000, 40, 2000)
+	test(one_to_many, 1000, 1000, 500, 500, 1000, 1000)
+	test(one_to_many, 0, 100, 2000, 2000, 0, 2000)
+	test(one_to_one, 100, 100, 10, 2000, 100, 100)
+	test(many_to_one, 100, 100, 10, 2000, 100, 100)
+	test(many_to_many, 100, 100, 0, 2000, 100, 100000)
+}
+
+func TestLeftJoin_nmatch(t *testing.T) {
+	test := func(jt joinType, n1, p1, n2, p2, nmatch int) {
+		t.Helper()
+		var lj LeftJoin
+		lj.joinType = jt
+		assert.T(t).Msg(jt, n1, "/", p1, n2, "/", p2).
+			This(lj.nmatch(n1, p1, n2, p2)).Is(nmatch)
+	}
+	// unmatched source1 rows must not inflate the source2 reads,
+	// one_to_many can't read more than all of source2
+	test(one_to_many, 1000, 1000, 10, 10, 10)
+	test(one_to_many, 1000, 1000, 10, 1000, 10)
+	test(one_to_many, 100, 100, 0, 2000, 0)
+	test(one_to_many, 2, 100, 200, 2000, 40)
+	test(many_to_many, 100, 100, 0, 2000, 0)
+	test(many_to_many, 100, 100, 20, 20, 1000)
+}
+
+func TestLeftJoin_optimize_frac2(t *testing.T) {
+	test := func(jt joinType, n1, n2 int, frac2 float32) {
+		t.Helper()
+		var lj LeftJoin
+		lj.source1 = &QueryMock{ColumnsResult: []string{"a"},
+			NrowsN: n1, NrowsP: n1, FastSingleResult: true}
+		lj.source2 = &QueryMock{ColumnsResult: []string{"a", "b"},
+			NrowsN: n2, NrowsP: n2, FastSingleResult: true}
+		lj.by = []string{"a"}
+		lj.joinType = jt
+		lj.setNrows(lj.getNrows())
+		_, _, ap := lj.optimize(ReadMode, NoneReq(1))
+		assert.T(t).This(ap.(*joinApproach).req2.frac).Is(frac2)
+	}
+	test(one_to_many, 1000, 10, 1) // was 100 when based on the output rows
+	test(one_to_many, 10, 1000, 1)
+	test(many_to_many, 10, 10, 5)
+}
+
 func TestJoin_SelectFixedBug(t *testing.T) {
 	// Without handleFixed this test should give:
 	// 		ASSERT FAILED: msg:  selEnd no data

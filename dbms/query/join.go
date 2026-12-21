@@ -304,9 +304,10 @@ type joinCost struct {
 }
 
 func (jn *Join) optimize(mode Mode, req Require) (Cost, Cost, any) {
-	fwd := jn.optDir(jn.source1, jn.source2, jn.Nrows, jn.joinType,
+	nmatch, _ := jn.Nrows()
+	fwd := jn.optDir(jn.source1, jn.source2, nmatch, jn.joinType,
 		mode, req, jn.by)
-	rev := jn.optDir(jn.source2, jn.source1, jn.Nrows, jn.joinType.reverse(),
+	rev := jn.optDir(jn.source2, jn.source1, nmatch, jn.joinType.reverse(),
 		mode, req, jn.by)
 	rev.fixcost += outOfOrder + joinRev
 	if trace.JoinOpt.On() {
@@ -331,8 +332,9 @@ func (jn *Join) optimize(mode Mode, req Require) (Cost, Cost, any) {
 }
 
 // optDir returns the cost of one direction (forward or reverse).
+// nmatch is the estimated number of matching row pairs (i.e. src2 reads).
 // It deliberately does not take the receiver to avoid getting direction wrong.
-func (*joinBase) optDir(src1, src2 Query, nrows func() (int, int), jt joinType,
+func (*joinBase) optDir(src1, src2 Query, nmatch int, jt joinType,
 	mode Mode, req Require, by []string) joinCost {
 	fixcost1, varcost1 := Optimize(src1, mode, req)
 	if fixcost1+varcost1 >= impossible {
@@ -345,9 +347,8 @@ func (*joinBase) optDir(src1, src2 Query, nrows func() (int, int), jt joinType,
 	if jt.toOne() {
 		req2 = UniqueReq(by, nseeks)
 	} else {
-		read2, _ := nrows()
 		// SelectFrac (not req.frac) keeps frac2 > 0 under a ReqUnique parent
-		frac2 := float32(max(1, read2)) * req.SelectFrac(nrows1) /
+		frac2 := float32(max(1, nmatch)) * req.SelectFrac(nrows1) /
 			float32(max(1, nrows2))
 		req2 = GroupReq(by, frac2, nseeks)
 	}
@@ -660,7 +661,11 @@ func fixedConflict(fixed1, fixed2 Fixed) bool {
 }
 
 func (lj *LeftJoin) optimize(mode Mode, req Require) (Cost, Cost, any) {
-	jc := lj.optDir(lj.source1, lj.source2, lj.Nrows, lj.joinType,
+	n1, p1 := lj.source1.Nrows()
+	n2, p2 := lj.source2.Nrows()
+	// not lj.Nrows because unmatched source1 rows don't read source2 rows
+	nmatch := lj.nmatch(n1, p1, n2, p2)
+	jc := lj.optDir(lj.source1, lj.source2, nmatch, lj.joinType,
 		mode, req, lj.by)
 	if jc.fixcost == impossible {
 		return impossible, impossible, nil
@@ -694,9 +699,19 @@ func (lj *LeftJoin) getNrows() (int, int) {
 }
 
 func (lj *LeftJoin) nrows(n1, p1, n2, p2 int) int {
+	if lj.joinType.toOne() {
+		return n1
+	}
+	// a leftjoin outputs every source1 row at least once
+	return max(n1, lj.nmatch(n1, p1, n2, p2))
+}
+
+// nmatch estimates the number of matching row pairs,
+// excluding the output for source1 rows that have no match.
+func (lj *LeftJoin) nmatch(n1, p1, n2, p2 int) int {
 	switch lj.joinType {
 	case one_to_one, many_to_one:
-		return n1
+		return n1 // at most
 	case one_to_many:
 		p1 = max(1, p1) // avoid divide by zero
 		p2 = max(1, p2)
@@ -705,7 +720,7 @@ func (lj *LeftJoin) nrows(n1, p1, n2, p2 int) int {
 		}
 		return n2
 	case many_to_many:
-		return max(n1, (n1*n2)/2) // estimate half
+		return (n1 * n2) / 2 // estimate half
 	default:
 		panic(assert.ShouldNotReachHere())
 	}
@@ -716,7 +731,7 @@ func (lj *LeftJoin) pop(n1, n2 int) int {
 	case one_to_one, many_to_one:
 		return n1
 	case one_to_many:
-		return n2
+		return max(n1, n2)
 	case many_to_many:
 		return max(n1, (n1*n2)/2) // estimate half
 	default:
