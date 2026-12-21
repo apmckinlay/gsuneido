@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/pack"
 )
 
@@ -96,12 +97,37 @@ func appendConverted(dst []byte, s string, newForm bool) []byte {
 			dst = append(dst, e)
 		}
 		return append(dst, str...)
+	case PackedIsDate(s):
+		return convertDate(dst, s, newForm)
 	}
-	// boolean, number, or date, only the tag changes
+	// boolean or number, only the tag changes
 	return append(append(dst, convertTag(s[0], newForm)), s[1:]...)
 }
 
-// convertTag returns the tag of a boolean, number, date, object, or record
+// convertDate appends the converted packed date or timestamp to dst.
+// s must be in the other format. See SuDate.Pack
+func convertDate(dst []byte, s string, newForm bool) []byte {
+	s = s[1:]
+	if newForm {
+		assert.That(len(s) >= oldDateBytes && s[0] == 0)
+		if len(s) == oldDateBytes { // not a timestamp
+			s = strings.TrimRight(s, "\x00")
+		}
+		dst = append(dst, packDate)
+		if s == "" { // NilDate
+			return dst
+		}
+		return append(dst, s[1:]...)
+	}
+	dst = append(dst, packOldDate, 0)
+	dst = append(dst, s...)
+	for range newDateBytes - len(s) {
+		dst = append(dst, 0)
+	}
+	return dst
+}
+
+// convertTag returns the tag of a boolean, number, object, or record
 // in the requested form
 func convertTag(tag byte, newForm bool) byte {
 	if newForm {
@@ -114,8 +140,6 @@ func convertTag(tag byte, newForm bool) byte {
 			return packMinus
 		case packOldPlus:
 			return packPlus
-		case packOldDate:
-			return packDate
 		case packOldObject:
 			return packObject
 		case packOldRecord:
@@ -131,8 +155,6 @@ func convertTag(tag byte, newForm bool) byte {
 			return packOldMinus
 		case packPlus:
 			return packOldPlus
-		case packDate:
-			return packOldDate
 		case packObject:
 			return packOldObject
 		case packRecord:
@@ -170,7 +192,7 @@ func convertObjectPackFormat(dst []byte, s string, newForm bool) []byte {
 // Converting doesn't change the order of scalar keys.
 // But it can change the order of keys that are objects
 // because they contain the sizes of their members,
-// and only some strings change size.
+// and only dates and some strings change size.
 func appendConvertedNamed(dst []byte, d *pack.Decoder, n int, newForm bool) []byte {
 	type member struct {
 		key string

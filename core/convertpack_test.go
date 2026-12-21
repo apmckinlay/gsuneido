@@ -41,7 +41,14 @@ func convertTestValues() []Packable {
 	rec := NewSuRecord()
 	rec.Set(SuStr("when"), d2)
 	rec.Set(SuStr("ob"), ob)
-	return []Packable{d1, d2, NilDate, SuTimestamp{SuDate: d1, extra: 1},
+	// the order of these keys also depends on the format (sizes of dates)
+	datekeys := &SuObject{}
+	datekeys.Set(SuObjectOf(d1), One)
+	datekeys.Set(SuObjectOf(SuStr("hello")), SuStr("two"))
+	d3 := DateFromLiteral("20261218.123456789").(SuDate)
+	d4 := DateFromLiteral("20261218.1200").(SuDate)
+	return []Packable{d1, d2, d3, d4, DateBegin, DateEnd, datekeys,
+		NilDate, SuTimestamp{SuDate: d1, extra: 1}, SuTimestamp{SuDate: d3, extra: 255},
 		EmptyStr, SuStr("hello"), SuStr("\x00"), SuStr("\x0d\x0e"),
 		SuStr("\xf2"), SuStr("\xf3"), SuStr("\xfa"), SuStr("\xfb"), SuStr("\xff\xff"), True, False,
 		IntVal(42).(Packable), Zero, IntVal(-42).(Packable), Inf, NegInf,

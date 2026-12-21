@@ -128,13 +128,15 @@ func TestIdxSelString(t *testing.T) {
 
 func TestShowKey(t *testing.T) {
 	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	defer SetNewPackFormat(NewPackFormat())
 	show := func(vals ...string) string {
 		var sb strings.Builder
 		showKey(&sb, true, ixkey.CompKey(vals...))
 		return sb.String()
 	}
-	for _, newFormat := range []bool{false, true} {
+	test := func(newFormat, newPack bool) {
 		ixkey.SetNewFormat(newFormat, newFormat)
+		SetNewPackFormat(newPack)
 		assert := assert.T(t)
 		assert.This(show(ixkey.Max)).Is("max")
 		strOrg, _ := PackedStrRange()
@@ -151,7 +153,8 @@ func TestShowKey(t *testing.T) {
 			Pack(SuStr("abc")),
 			Pack(DateFromLiteral("20261218").(Packable)),
 			Pack(DateFromLiteral("20261218.1234").(Packable)),
-			Pack(DateFromLiteral("20261218").(Packable)) + "\x01", // timestamp
+			Pack(DateFromLiteral("20261218.123456789").(Packable)),
+			Pack(DateFromLiteral("20261218.000000000001").(Packable)), // timestamp
 			Pack(SuObjectOf()),
 			Pack(NewSuRecord()),
 			strOrg,
@@ -167,6 +170,50 @@ func TestShowKey(t *testing.T) {
 		assert.This(show(Pack(False), ixkey.Max)).Is("false,max")
 		// Max may not be shown after an object, but it should not panic
 		assert.That(strings.HasPrefix(show(Pack(SuObjectOf(One)), ixkey.Max), "#(1)"))
+	}
+	for _, newFormat := range []bool{false, true} {
+		for _, newPack := range []bool{false, true} {
+			test(newFormat, newPack)
+		}
+	}
+}
+
+// TestShowKeyNotEncoded tests bounds for single field keys (see valRaw)
+func TestShowKeyNotEncoded(t *testing.T) {
+	defer SetNewPackFormat(NewPackFormat())
+	date := func(s string) Packable {
+		return DateFromLiteral(s).(Packable)
+	}
+	for _, newPack := range []bool{false, true} {
+		SetNewPackFormat(newPack)
+		for _, v := range []Packable{
+			True,
+			False,
+			Zero,
+			SuInt16(5),
+			SuInt16(-5),
+			NumFromString("1234567890123456").(Packable),
+			NumFromString("-1234567890123456").(Packable),
+			Inf,
+			NegInf,
+			SuStr("abc"),
+			NilDate,
+			date("20261218"),
+			date("20261218.1234"),
+			date("20261218.123456789"),
+			date("20261218.000000000001"), // timestamp
+			date("20261218.123456789255"),
+			SuObjectOf(),
+			SuObjectOf(One),
+			NewSuRecord(),
+		} {
+			for _, inc := range []bool{false, true} {
+				p := Pack(v)
+				var sb strings.Builder
+				showKey(&sb, false, side{val: p, inc: inc}.valRaw())
+				assert.T(t).Msg(newPack, inc, v).This(sb.String()).Is(packToStr(p))
+			}
+		}
 	}
 }
 

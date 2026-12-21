@@ -6,6 +6,7 @@ package core
 import (
 	"cmp"
 	"fmt"
+	"math/bits"
 	"strconv"
 	"strings"
 	"time"
@@ -790,29 +791,93 @@ func (SuDate) Lookup(th *Thread, method string) Value {
 
 var _ Packable = SuDate{}
 
+// The old format is always 8 bytes (after the tag), date then time, big endian.
+//
+// The new format omits the first byte, which is always zero (years are <= 3000),
+// and any trailing zero bytes e.g. a date with no time is 3 bytes.
+// This does not change the ordering. NilDate is just the tag.
+//
+// Timestamps add one non-zero byte. In the new format they are not trimmed,
+// so they are identified by their length.
+
+const (
+	oldDateBytes = 8
+	newDateBytes = 7
+)
+
 // PackSize returns the packed size (Packable interface)
-func (SuDate) PackSize(*uint64) int {
-	return 9
+func (d SuDate) PackSize(*uint64) int {
+	return d.packSize(NewPackFormat())
 }
 
-func (SuDate) PackSize2(*uint64, PackStack) int {
-	return 9
+func (d SuDate) PackSize2(_ *uint64, stack PackStack) int {
+	return d.packSize(stack.newFormat())
+}
+
+func (d SuDate) packSize(newFormat bool) int {
+	if newFormat {
+		return 1 + d.trimmedBytes()
+	}
+	return 1 + oldDateBytes
+}
+
+// trimmedBytes returns the number of bytes for the new format, after the tag
+func (d SuDate) trimmedBytes() int {
+	return max(0, newDateBytes-bits.TrailingZeros64(d.bits())/8)
+}
+
+// bits returns the date and time combined
+func (d SuDate) bits() uint64 {
+	return uint64(d.date)<<32 | uint64(d.time)
 }
 
 // Pack packs into the supplied byte slice (Packable interface)
 func (d SuDate) Pack(_ *uint64, buf *pack.Encoder) {
 	putDateTag(buf)
+	if encNewFormat(buf) {
+		d.packNew(buf, d.trimmedBytes())
+	} else {
+		d.packOld(buf)
+	}
+}
+
+func (d SuDate) packOld(buf *pack.Encoder) {
 	buf.Uint32(d.date).Uint32(d.time)
 }
 
-// UnpackDate unpacks a date from the supplied byte slice
+// packNew appends the first n bytes of the new format
+func (d SuDate) packNew(buf *pack.Encoder, n int) {
+	x := d.bits() << 8 // omit the leading zero byte
+	for range n {
+		buf.Put1(byte(x >> 56))
+		x <<= 8
+	}
+}
+
+// UnpackDate unpacks a date or timestamp in either format
 func UnpackDate(s string) Value {
+	if s[0] == packDate {
+		return unpackNewDate(s[1:])
+	}
 	d := pack.NewDecoder(s[1:])
 	date := d.Uint32()
 	time := d.Uint32()
 	sd := SuDate{date: date, time: time}
 	if d.Remaining() > 0 {
 		return UnpackTimestamp(sd, d)
+	}
+	return sd
+}
+
+func unpackNewDate(s string) Value {
+	assert.That(len(s) <= newDateBytes+1)
+	var x uint64
+	for i := range min(len(s), newDateBytes) {
+		x |= uint64(s[i]) << (48 - 8*i)
+	}
+	sd := SuDate{date: uint32(x >> 32), time: uint32(x)}
+	if len(s) > newDateBytes {
+		return UnpackTimestamp(sd, pack.NewDecoder(s[newDateBytes:]))
 	}
 	return sd
 }

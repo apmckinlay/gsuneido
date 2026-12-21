@@ -1843,3 +1843,38 @@ func TestWhere_slowFirstIndex(t *testing.T) {
 	test(other, 200, 2, false)
 	test(other, 300, 2, true)
 }
+
+// TestWhere_dateBounds tests inclusive bounds on a non-encoded date key,
+// both the results and formatting the plan
+func TestWhere_dateBounds(t *testing.T) {
+	defer SetNewPackFormat(NewPackFormat())
+	for _, newPack := range []bool{false, true} {
+		SetNewPackFormat(newPack)
+		db := heapDb()
+		db.adm("create table (d,n) key(d)")
+		dates := []string{"#20261218", "#20261218.000000000001",
+			"#20261218.123456789", "#20261218.123456789012", "#20261219"}
+		for i, d := range dates {
+			db.act(fmt.Sprintf("insert { d: %s, n: %d } into table", d, i))
+		}
+		for i, d := range dates {
+			test := func(op, idxSel string, n int) {
+				t.Helper()
+				tran := db.NewReadTran(AllPerms)
+				q := ParseQuery("table where d "+op+" "+d, tran, nil)
+				q, _, _ = Setup(q, CursorMode, tran)
+				plan, _, _ := strings.Cut(q.(*Where).idxSelBase.String(), " = ")
+				assert.T(t).This(plan).Is(idxSel)
+				rows := 0
+				th := &Thread{}
+				for !q.Get(th, Next).Eof() {
+					rows++
+				}
+				assert.T(t).Msg(newPack, op, d).This(rows).Is(n)
+			}
+			test("<=", "(d) d: <''.."+d+">", i+1)
+			test(">", "(d) d: <"+d+"..max>", len(dates)-i-1)
+		}
+		db.Close()
+	}
+}

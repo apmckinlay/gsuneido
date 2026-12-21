@@ -79,6 +79,7 @@ const (
 // A string whose first byte is from packStrMin to packStrMax
 // is packed as itself.
 // Other strings are prefixed with packStrLo or packStrHi.
+// Dates are shorter than in the old format, see SuDate.Pack
 // 255 is never the first byte (see ixkey.Max).
 // Once the migration is finished, the old tags 0 to 8 could also be reused.
 const (

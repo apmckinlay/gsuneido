@@ -34,17 +34,29 @@ func (d SuTimestamp) Hash() uint64 {
 
 // packing
 
-func (SuTimestamp) PackSize(*uint64) int {
-	return 10
+func (d SuTimestamp) PackSize(*uint64) int {
+	return d.packSize(NewPackFormat())
 }
 
-func (SuTimestamp) PackSize2(*uint64, PackStack) int {
-	return 10
+func (d SuTimestamp) PackSize2(_ *uint64, stack PackStack) int {
+	return d.packSize(stack.newFormat())
 }
 
-func (d SuTimestamp) Pack(h *uint64, buf *pack.Encoder) {
+func (SuTimestamp) packSize(newFormat bool) int {
+	if newFormat {
+		return 1 + newDateBytes + 1
+	}
+	return 1 + oldDateBytes + 1
+}
+
+func (d SuTimestamp) Pack(_ *uint64, buf *pack.Encoder) {
 	assert.That(d.extra != 0)
-	d.SuDate.Pack(h, buf)
+	putDateTag(buf)
+	if encNewFormat(buf) {
+		d.packNew(buf, newDateBytes) // not trimmed
+	} else {
+		d.packOld(buf)
+	}
 	buf.Put1(d.extra)
 }
 

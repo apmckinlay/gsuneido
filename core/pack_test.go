@@ -210,7 +210,18 @@ func TestPackNewFormat(t *testing.T) {
 	test(SuStr("\xfa"), packStrHi, 0xfa)
 	test(SuStr("\xfb"), packStrHi, 0xfb)
 	test(SuStr("\xff"), packStrHi, 0xff)
-	assert.T(t).This(Pack(DateFromLiteral("#20261221"))[0]).Is(byte(packDate))
+	test(DateFromLiteral("#20261221"), packDate, 0x0f, 0xd5, 0x95)
+	test(DateFromLiteral("#20261221.1200"), packDate, 0x0f, 0xd5, 0x95, 3)
+	test(DateFromLiteral("#20261221.1234"), packDate, 0x0f, 0xd5, 0x95, 3, 0x22)
+	test(DateFromLiteral("#20261221.123456"),
+		packDate, 0x0f, 0xd5, 0x95, 3, 0x22, 0xe0)
+	test(DateFromLiteral("#20261221.123456789"),
+		packDate, 0x0f, 0xd5, 0x95, 3, 0x22, 0xe3, 0x15)
+	test(DateFromLiteral("#20261221.000000001"),
+		packDate, 0x0f, 0xd5, 0x95, 0, 0, 0, 1)
+	test(DateFromLiteral("#20261221.000000000002"), // timestamp
+		packDate, 0x0f, 0xd5, 0x95, 0, 0, 0, 0, 2)
+	test(NilDate, packDate)
 	assert.T(t).This(Pack(&SuObject{})[0]).Is(byte(packObject))
 	assert.T(t).This(Pack(NewSuRecord())[0]).Is(byte(packRecord))
 	for tag := packRecord + 1; tag <= 255; tag++ {
@@ -224,7 +235,14 @@ func TestPackOrder(t *testing.T) {
 	vals := []Value{EmptyStr, False, True, IntVal(-10), IntVal(0), IntVal(7),
 		SuStr("\x00"), SuStr("\x0d"), SuStr("\x0e"), SuStr("abc"),
 		SuStr("\xf2"), SuStr("\xf3"), SuStr("\xfa"), SuStr("\xff\xff"),
-		DateFromLiteral("#20261221"), &SuObject{}, SuObjectOf(One)}
+		NilDate, DateBegin, DateFromLiteral("#20261221"),
+		DateFromLiteral("#20261221.000000000001"),
+		DateFromLiteral("#20261221.000000000255"),
+		DateFromLiteral("#20261221.000000001"),
+		DateFromLiteral("#20261221.0001"),
+		DateFromLiteral("#20261221.1200"),
+		DateFromLiteral("#20261221.123456789"),
+		DateFromLiteral("#20261222"), DateEnd, &SuObject{}, SuObjectOf(One)}
 	prev := NewPackFormat()
 	defer SetNewPackFormat(prev)
 	for _, newFormat := range []bool{false, true} {

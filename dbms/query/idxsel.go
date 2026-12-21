@@ -141,6 +141,10 @@ func fracStr(frac float64) string {
 
 func showKey(sb *strings.Builder, encode bool, key string) {
 	if !encode {
+		if endsWithMax(key) {
+			// zero byte added by valRaw, which Unpack may not handle
+			key = key[:len(key)-1]
+		}
 		sb.WriteString(packToStr(key))
 	} else {
 		sep := ""
@@ -170,7 +174,8 @@ func decodeBound(key string) []string {
 }
 
 // endsWithMax returns whether a trailing zero byte on a packed value
-// is from a separator and Max, rather than being part of the value.
+// is from a separator and Max (or from valRaw for non-encoded keys),
+// rather than being part of the value.
 // Some cases are ambiguous: in the old pack format a lone zero
 // is taken as false (not "" and Max)
 // and strings are assumed to not end with a zero byte.
@@ -184,7 +189,9 @@ func endsWithMax(s string) bool {
 	}
 	switch {
 	case PackedIsDate(s):
-		return len(s) != 9 // a plain date, e.g. with no time, may end with zero
+		// in the old pack format a plain date, e.g. with no time,
+		// may end with zero, in the new format trailing zeros are omitted
+		return NewPackFormat() || len(s) != 9
 	case PackedIsNegInf(s):
 		return false
 	case PackedIsObject(s):
