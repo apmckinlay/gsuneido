@@ -567,3 +567,45 @@ func TestSummarizeWhere(t *testing.T) {
 	assert.T(t).This(strategy("tmp where a < 2 summarize max b")).
 		Is("tmp^(a) where a < 2 summarize-seq* max b")
 }
+
+func TestSummarizeSameNameOutput(t *testing.T) {
+	db := db19.CreateDb(stor.HeapStor(8192))
+	db19.StartConcur(db, 50*time.Millisecond)
+	defer db.Close()
+	MakeSuTran = func(qt QueryTran) *SuTran { return nil }
+	doAdmin(db, "create sh (k, item, cost, count) key(k) index(item)")
+	act(db, "insert {k: 1, item: 'disk', cost: 100, count: 5} into sh")
+	act(db, "insert {k: 2, item: 'disk', cost: 200, count: 5} into sh")
+	act(db, "insert {k: 3, item: 'pen', cost: 10, count: 1} into sh")
+	doAdmin(db, "create sz (k, z) key(k)")
+	act(db, "insert {k: 2, z: 'two'} into sz")
+	act(db, "insert {k: 3, z: 'three'} into sz")
+	test := func(query, expected string) {
+		t.Helper()
+		assert.T(t).This(queryAll(db, query)).Is(expected)
+	}
+	// an output column with the same name as a source column
+	test("sh summarize item, cost = max cost where cost < 150",
+		"cost=10 item=pen")
+	test("sh summarize item, count where count > 3", "")
+	// whole row (single min or max on a key with no by)
+	test("sh summarize max k where item is 'disk'", "")
+	test("sh summarize max k project item", "item=pen")
+	// Transform must not remove the inner project (adding cost and count)
+	test("sh project k, item summarize max k", "item=pen k=3 max_k=3")
+	// Select (via join) on a summarize-idx must not go to the source
+	test("sz leftjoin (sh summarize max k)",
+		"k=2 z=two | cost=10 count=1 item=pen k=3 max_k=3 z=three")
+}
+
+func TestProjectNoneHashProject(t *testing.T) {
+	// ProjectNone must pass the thread to its source,
+	// a hash project (project-map) requires it
+	db := testDb()
+	defer db.Close()
+	tran := sizeTran{db.NewReadTran(AllPerms)}
+	q := ParseQuery("(customer times inven) project city, qty project city",
+		tran, nil)
+	q, _, _ = Setup(q, ReadMode, tran)
+	assert.T(t).That(queryAll2(q) != "")
+}

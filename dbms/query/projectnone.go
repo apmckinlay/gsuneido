@@ -79,9 +79,9 @@ func (pn *ProjectNone) SetTran(t QueryTran) {
 	pn.hasrow.UnSet()
 }
 
-func (pn *ProjectNone) hasRow() bool {
+func (pn *ProjectNone) hasRow(th *Thread) bool {
 	if !pn.hasrow.IsSet() {
-		row := pn.source.Get(nil, Next)
+		row := pn.source.Get(th, Next)
 		pn.hasrow.Set(!row.Eof())
 		pn.source.Rewind()
 	}
@@ -109,9 +109,9 @@ func (pn *ProjectNone) setApproach(_ Require, _ any, tran QueryTran) {
 	pn.source = SetApproach(pn.source, srcReq, tran)
 }
 
-func (pn *ProjectNone) Lookup(_ *Thread, sels Sels) Row {
+func (pn *ProjectNone) Lookup(th *Thread, sels Sels) Row {
 	assert.That(len(sels) == 0)
-	if pn.hasRow() {
+	if pn.hasRow(th) {
 		return pnRow
 	}
 	return Row{}
@@ -129,10 +129,10 @@ func (*ProjectNone) Output(*Thread, Record) {
 
 var pnRow = NewRow("")
 
-func (pn *ProjectNone) Get(_ *Thread, _ Dir) Row {
+func (pn *ProjectNone) Get(th *Thread, _ Dir) Row {
 	if !pn.done {
 		pn.done = true
-		if pn.hasRow() {
+		if pn.hasRow(th) {
 			return pnRow
 		}
 	}

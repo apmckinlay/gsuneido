@@ -265,8 +265,9 @@ func (su *Summarize) Transform() Query {
 	if _, ok := src.(*Nothing); ok {
 		return NewNothing(su)
 	}
-	if p, ok := src.(*Project); ok && p.unique {
+	if p, ok := src.(*Project); ok && p.unique && !su.wholeRow {
 		// remove project-copy
+		// (not for wholeRow, its output includes all the source columns)
 		return NewSummarize(p.source, su.hint, su.by, su.cols, su.ops, su.ons)
 	}
 	if src != su.source {
@@ -308,6 +309,11 @@ func (su *Summarize) optSeq(mode Mode, req Require) (Cost, Cost, any) {
 		dbg.Assert(func() bool { return len(req.cols) > 0 })
 	}
 	if su.unique {
+		if req.use != ReqUnique && !set.Disjoint(req.cols, su.cols) {
+			// an output column can have the same name as a source column
+			// (e.g. cost = max cost) so the source order doesn't apply
+			return impossible, impossible, nil
+		}
 		// by is a key of the source: pass req through unchanged (like
 		// Project's projCopy). When req.use == ReqUnique, req.cols (already
 		// stripped of su.cols above) is a valid Summarize key and therefore
@@ -363,7 +369,9 @@ func (su *Summarize) optIdx(mode Mode) (Cost, Cost, any) {
 	srcReq := OrderReq(su.ons, frac)
 	fixcost, varcost := Optimize(su.source, mode, srcReq)
 	return fixcost, varcost,
-		&summarizeApproach{strat: sumIdx, index: su.ons, req: srcReq}
+		// no index, Select must not pass sels on to the source,
+		// the result is a single row from the whole source
+		&summarizeApproach{strat: sumIdx, req: srcReq}
 }
 
 func (su *Summarize) optMap(mode Mode, req Require) (Cost, Cost, any) {

@@ -30,6 +30,9 @@ type FT struct {
 	rules    map[string]string // for debugging
 	ruleRefs []string
 	ruleDeps map[string]string
+	// result of the untransformed query, see fuzzRunner.Run
+	refHdr  *Header
+	refRows []Row
 }
 
 type buildFT struct {

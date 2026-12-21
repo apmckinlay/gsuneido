@@ -261,6 +261,10 @@ func (p *Project) Transform() Query {
 		// combine projects by removing all but the first
 		return newProject(q.source, p.columns).Transform()
 	case *Summarize:
+		if q.wholeRow {
+			// whole row output is the source columns of a single row
+			break
+		}
 		cols := make([]string, 0, len(q.cols))
 		ops := make([]string, 0, len(q.ops))
 		ons := make([]string, 0, len(q.ons))
@@ -273,6 +277,11 @@ func (p *Project) Transform() Query {
 		}
 		if len(cols) == 0 { // no summaries left
 			return newProject(q.source, p.columns).Transform()
+		}
+		if len(q.by) == 0 && len(cols) == 1 &&
+			(ops[0] == "min" || ops[0] == "max") {
+			// the smaller summarize could be whole row
+			break
 		}
 		if set.HasSubset(p.columns, q.by) {
 			return NewSummarize(q.source, q.hint, q.by, cols, ops, ons).Transform()

@@ -414,10 +414,14 @@ func (w *Where) transformExtend(q *Extend) Query {
 
 func (w *Where) transformSummarize(q *Summarize) Query {
 	// split where before & after summarize
-	cols1 := q.source.Columns()
+	// Only expressions on the by columns can move before the summarize.
+	// An output column can have the same name as a source column
+	// (e.g. cost = max cost, or count) and a whole row summarize
+	// outputs the source columns of a single row,
+	// so the source columns are not a safe test.
 	var before, after []ast.Expr
 	for _, e := range w.expr.Exprs {
-		if set.HasSubset(cols1, e.Columns()) {
+		if set.HasSubset(q.by, e.Columns()) {
 			before = append(before, e)
 		} else {
 			after = append(after, e)

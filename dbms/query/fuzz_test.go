@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -47,8 +48,17 @@ func (fr fuzzRunner) Run(t *testing.T, seed1, seed2 uint64) {
 	joinRev = impossible // keep joins in the order created
 	defer func(ti int) { ticostAdj = ti }(ticostAdj)
 	ticostAdj = 9999999 // discourage temp indexes unless impossible without
+	// build the same query again in its own database,
+	// and get its result with Simple, without Transform or Optimize
+	ref := newFT(seed1, seed2)
+	defer ref.db.Close()
+	rq := fr.build(ref)
+	simpleSetup(rq)
+	rq.SetTran(ref.rt)
 	ft := newFT(seed1, seed2)
 	defer ft.db.Close()
+	ft.refHdr = rq.Header()
+	ft.refRows = rq.Simple(&Thread{})
 	defer func(rb *rand.Rand) { randomBest = rb }(randomBest)
 	randomBest = ft.rnd // choose best randomly (with the seeded generator) to exercise more possibilities
 	q := fr.build(ft)
@@ -123,6 +133,7 @@ func fuzzRandom(ft *FT) Query {
 		fuzzJoin,
 		fuzzLeftJoin,
 		fuzzSemiJoin,
+		fuzzSummarizeJoin,
 	}
 	composers := []func(*FT, Query) Query{
 		composeFuzzProject,
@@ -134,9 +145,13 @@ func fuzzRandom(ft *FT) Query {
 	if ft.rnd.IntN(3) == 0 {
 		return random(builders, ft.rnd)(ft)
 	}
-	inner := random(builders, ft.rnd)
-	outer := random(composers, ft.rnd)
-	return outer(ft, inner(ft))
+	q := random(builders, ft.rnd)(ft)
+	q = random(composers, ft.rnd)(ft, q)
+	if ft.rnd.IntN(2) == 0 {
+		// a second layer, e.g. where or project on top of summarize
+		q = random(composers, ft.rnd)(ft, q)
+	}
+	return q
 }
 
 //-------------------------------------------------------------------
@@ -555,8 +570,73 @@ func randomSummarize(rnd *rand.Rand, srcCols []string, indexes [][]string) (by, 
 			ons[i] = selected[i].on
 			cols[i] = "" // use default name
 		}
+		// sometimes give an output column the name of its source column
+		// e.g. cost = max cost, so it hides the source column
+		wholeRow := len(by) == 0 && nops == 1 &&
+			(ops[0] == "min" || ops[0] == "max")
+		for i := range nops {
+			on := ons[i]
+			if wholeRow || on == "" || rnd.IntN(3) != 0 {
+				continue
+			}
+			if _, dup := outputNames[on]; dup {
+				continue
+			}
+			delete(outputNames, defaultColName(ops[i], on))
+			outputNames[on] = struct{}{}
+			cols[i] = on
+		}
 	}
 	return
+}
+
+//-------------------------------------------------------------------
+// go test -run '^$' -fuzz=FuzzSummarizeJoin ./dbms/query
+
+var fuzzSummarizeJoinRunner = fuzzRunner{build: fuzzSummarizeJoin}
+
+func FuzzSummarizeJoin(f *testing.F) {
+	fuzzSummarizeJoinRunner.Fuzz(f)
+}
+
+func TestFuzzSummarizeJoin(t *testing.T) {
+	fuzzSummarizeJoinRunner.Test(t)
+}
+
+// fuzzSummarizeJoin puts a summarize on the right side of a left join,
+// so Lookup and Select reach the summarize with values
+// taken from the rows of its source
+func fuzzSummarizeJoin(ft *FT) Query {
+	rnd := ft.rnd
+	b1 := ft.newFT().NoEmptyKey().construct()
+	b2 := ft.newFT().NoEmptyKey().Prefix("d").construct()
+	by := joinBy(rnd, b1, b2)
+	addKey(rnd, b2, by)
+	nc := len(b2.colflds) - len(by)
+	for i := range b1.data {
+		if len(b2.data) == 0 || rnd.IntN(4) == 0 {
+			for range by {
+				b1.data[i] = append(b1.data[i], "x"+strconv.Itoa(i))
+			}
+		} else {
+			row := random(b2.data, rnd)
+			b1.data[i] = append(b1.data[i], row[nc:]...)
+		}
+	}
+	q1, q2 := b1.finish(), b2.finish()
+	var sum Query
+	if len(by) == 1 && rnd.IntN(2) == 0 {
+		// single min or max on a key, no by (summarize-idx, whole row)
+		op := random([]string{"min", "max"}, rnd)
+		sum = NewSummarize(q2, "", nil, []string{""}, []string{op}, by)
+	} else {
+		sum = composeFuzzSummarize(ft, q2)
+	}
+	jby := set.Intersect(q1.Columns(), sum.Columns())
+	if len(jby) == 0 {
+		return sum
+	}
+	return NewLeftJoin(q1, sum, jby, ft.rt)
 }
 
 //-------------------------------------------------------------------
@@ -1339,6 +1419,75 @@ func fuzzQuery(t *testing.T, q Query, ft *FT) {
 			fc.testRandomSelects(index, expected)
 		}
 	}
+	if ft.refHdr != nil {
+		fc.testUntransformed(ft.refHdr, ft.refRows, expected)
+	}
+}
+
+// testUntransformed checks that Transform did not change the result,
+// by comparing with Simple on the original (untransformed) query
+func (fc *fuzzCtx) testUntransformed(ohdr *Header, origRows, expected []Row) {
+	fc.t.Helper()
+	if !set.Equal(ohdr.Columns, fc.hdr.Columns) {
+		fmt.Println("TRANSFORMED:", String(fc.q))
+		fmt.Println("untransformed columns:", ohdr.Columns)
+		fmt.Println("transformed columns:", fc.hdr.Columns)
+		fc.t.Fatal("Transform changed the columns")
+	}
+	// physical vs rule can legitimately differ
+	// e.g. summarize by a rule column makes it physical
+	cols := set.Intersect(physCols(ohdr), physCols(fc.hdr))
+	slices.Sort(cols)
+	want := rowStrings(ohdr, origRows, cols)
+	got := rowStrings(fc.hdr, expected, cols)
+	if !slices.Equal(want, got) {
+		fmt.Println("TRANSFORMED:", String(fc.q))
+		fmt.Println("untransformed rows:", len(want), want)
+		fmt.Println("transformed rows:", len(got), got)
+		fc.t.Fatal("Transform changed the result")
+	}
+}
+
+// simpleSetup gives each table an index so Simple can run
+// without Transform or Optimize
+func simpleSetup(q Query) {
+	switch q := q.(type) {
+	case q2i:
+		simpleSetup(q.Source())
+		simpleSetup(q.Source2())
+	case q1i:
+		simpleSetup(q.Source())
+	case *Table:
+		q.setIndex(q.Indexes()[0], ReadMode)
+	case *ProjectNone:
+		simpleSetup(q.source)
+	}
+}
+
+func physCols(hdr *Header) []string {
+	var cols []string
+	for _, c := range hdr.Physical() {
+		if c != "-" && slices.Contains(hdr.Columns, c) {
+			cols = append(cols, c)
+		}
+	}
+	return cols
+}
+
+func rowStrings(hdr *Header, rows []Row, cols []string) []string {
+	list := make([]string, len(rows))
+	for i, row := range rows {
+		var sb strings.Builder
+		for _, col := range cols {
+			sb.WriteString(col)
+			sb.WriteString("=")
+			sb.WriteString(row.GetRaw(hdr, col))
+			sb.WriteString(" ")
+		}
+		list[i] = sb.String()
+	}
+	slices.Sort(list)
+	return list
 }
 
 type fuzzCtx struct {

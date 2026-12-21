@@ -147,11 +147,14 @@ func TestTransform(t *testing.T) {
 	test("hist where cost summarize id, total cost where id is 3 and total_cost > 10",
 		"hist where cost and id is 3 summarize id, total cost "+
 			"where total_cost > 10")
-	// wholeRow summarize: source-only condition (date is 970101) should still
-	// move before the summarize; the new summarize stays wholeRow because
-	// a singleton source also uniquely identifies a row.
+	// wholeRow summarize outputs the source columns of a single row,
+	// so a where on them must stay after the summarize
 	test("hist2 summarize min date where date is 970101 and date is min_date",
-		"hist2 where date is 970101 summarize min date where date is min_date")
+		"hist2 summarize min date where date is 970101 and date is min_date")
+	// an output column with the same name as a source column
+	// must stay after the summarize, by columns can still move
+	test("hist summarize item, cost = max cost where cost < 150 and item is 'disk'",
+		"hist where item is 'disk' summarize item, cost = max cost where cost < 150")
 
 	// distribute where over intersect
 	test("(hist intersect trans) where cost > 10",
@@ -213,6 +216,12 @@ func TestTransform(t *testing.T) {
 		"table summarize a, min b")
 	test("table summarize a, total b project total_b",
 		"table summarize a, total b project /*NOT UNIQUE*/ total_b")
+	// project over a wholeRow summarize stays after it
+	test("hist2 summarize min date project item",
+		"hist2 summarize min date project item")
+	// don't reduce to a single min or max, it could become wholeRow
+	test("hist2 summarize min date, max date project min_date",
+		"hist2 summarize min date, max date project min_date")
 	// combine ... project ... summarize ...
 	test("table project a, b summarize a, total b", // project-copy
 		"table summarize a, total b")
