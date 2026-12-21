@@ -1442,7 +1442,16 @@ func TestWhere_CalcFracs(t *testing.T) {
 }
 
 func TestWhere_AllSingleValuePrefix(t *testing.T) {
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	for _, newFormat := range []bool{false, true} {
+		ixkey.SetNewFormat(newFormat, newFormat)
+		testWhere_AllSingleValuePrefix(t)
+	}
+}
+
+func testWhere_AllSingleValuePrefix(t *testing.T) {
 	assert := assert.T(t).This
+	sep := ixkey.Sep()
 
 	// helper to create colSpans map with single value spans
 	makeColSpans := func(pairs ...string) map[string][]span {
@@ -1459,7 +1468,7 @@ func TestWhere_AllSingleValuePrefix(t *testing.T) {
 	prefixLen, org, ok := allSingleValuePrefix(index, true, colSpans)
 	assert(ok).Is(true)
 	assert(prefixLen).Is(2)
-	assert(org).Is("x\x00\x00y")
+	assert(org).Is("x" + sep + "y")
 
 	// trailing empty field: (a="x", b="") — org is trimmed to "x"
 	colSpans = makeColSpans("a", "x", "b", "")
@@ -1482,7 +1491,7 @@ func TestWhere_AllSingleValuePrefix(t *testing.T) {
 	prefixLen, org, ok = allSingleValuePrefix(index, true, colSpans)
 	assert(ok).Is(true)
 	assert(prefixLen).Is(3)
-	assert(org).Is("x\x00\x00\x00\x00z")
+	assert(org).Is("x" + sep + sep + "z")
 
 	// single column (no encoding)
 	index = []string{"a"}
@@ -1502,27 +1511,36 @@ func TestWhere_AllSingleValuePrefix(t *testing.T) {
 }
 
 func TestBuildIdxSelTrailingEmpty(t *testing.T) {
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	for _, newFormat := range []bool{false, true} {
+		ixkey.SetNewFormat(newFormat, newFormat)
+		testBuildIdxSelTrailingEmpty(t)
+	}
+}
+
+func testBuildIdxSelTrailingEmpty(t *testing.T) {
 	assert := assert.T(t).This
+	sep := ixkey.Sep()
 
 	// Verify the range end construction matches Table's selEnd approach.
 	// For prefix values with trailing empty fields, the end must include
 	// the empty field separator so that keys with non-empty values are excluded.
 
 	// Case 1: trailing empty field (a="x", b="")
-	// Expected end: "x\x00\x00\x00\x00Max" (same as selEnd)
+	// Expected end: x sep sep Max (same as selEnd)
 	var enc ixkey.Encoder
 	enc.Add("x")
 	enc.Add("")
 	enc.Add(ixkey.Max)
 	end := enc.String()
-	assert(end).Is("x\x00\x00\x00\x00" + ixkey.Max)
+	assert(end).Is("x" + sep + sep + ixkey.Max)
 
 	// Case 2: no trailing empty (a="x", b="y")
 	enc.Add("x")
 	enc.Add("y")
 	enc.Add(ixkey.Max)
 	end = enc.String()
-	assert(end).Is("x\x00\x00y\x00\x00" + ixkey.Max)
+	assert(end).Is("x" + sep + "y" + sep + ixkey.Max)
 
 	// Case 3: multiple trailing empty (a="x", b="", c="")
 	enc.Add("x")
@@ -1530,12 +1548,12 @@ func TestBuildIdxSelTrailingEmpty(t *testing.T) {
 	enc.Add("")
 	enc.Add(ixkey.Max)
 	end = enc.String()
-	assert(end).Is("x\x00\x00\x00\x00\x00\x00" + ixkey.Max)
+	assert(end).Is("x" + sep + sep + sep + ixkey.Max)
 
 	// Verify that a key with non-empty b is excluded from the trailing-empty range
-	// Key for (a="x", b="y"): "x\x00\x00y"
-	keyWithNonEmptyB := "x\x00\x00y"
-	endTrailingEmpty := "x\x00\x00\x00\x00" + ixkey.Max
+	// Key for (a="x", b="y"): x sep y
+	keyWithNonEmptyB := "x" + sep + "y"
+	endTrailingEmpty := "x" + sep + sep + ixkey.Max
 	assert(keyWithNonEmptyB > endTrailingEmpty).Is(true)
 
 	// Key for (a="x", b=""): "x" (trimmed)
