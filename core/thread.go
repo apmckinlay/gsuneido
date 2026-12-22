@@ -199,6 +199,12 @@ func (th *Thread) Invalidate() {
 	th.fp = math.MaxInt
 }
 
+// Validate undoes Invalidate. The thread must have been Reset.
+func (th *Thread) Validate() {
+	th.sp = 0
+	th.fp = 0
+}
+
 // Reset clears the thread except for Num, Name, session, and dbms.
 // It is used by the repl and by dbms server workers.
 func (th *Thread) Reset() {

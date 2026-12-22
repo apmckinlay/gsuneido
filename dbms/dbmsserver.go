@@ -171,7 +171,7 @@ func newServerConn(dbms *DbmsLocal, conn net.Conn, config *tls.Config) {
 	serverConnsLock.Lock()
 	serverConns[sc.id] = sc
 	serverConnsLock.Unlock()
-	msc.Run(workers.Submit)
+	workers.Serve(msc)
 }
 
 func serverVersionMismatch(dbms *DbmsLocal, conn net.Conn) {
