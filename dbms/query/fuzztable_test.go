@@ -455,10 +455,8 @@ func TestNewFuzzTable(t *testing.T) {
 	if q == nil {
 		t.Fatal("NewFuzzTable returned nil")
 	}
-	hdr := q.Header()
-	if len(hdr.Columns) == 0 {
-		t.Error("Table has no columns")
-	}
+	// don't require columns, dropColumns can remove all of them (with key())
+	q.Header()
 }
 
 func TestFuzzTable_BuilderMethods(t *testing.T) {
@@ -488,11 +486,13 @@ func TestFuzzTable_Build(t *testing.T) {
 	ft := testFT()
 	defer ft.db.Close()
 
-	q := ft.newFT().Sizes(10, 2, 2).Prefix("col_").Build()
+	bf := ft.newFT().Sizes(10, 2, 2).Prefix("col_")
+	q := bf.Build()
 	q.SetTran(ft.db.NewReadTran(AllPerms))
 	hdr := q.Header()
-	if len(hdr.Columns) == 0 {
-		t.Error("Table has no columns")
+	// may be empty, dropColumns can remove all the columns (with key())
+	if !set.Equal(hdr.Columns, bf.columns()) {
+		t.Errorf("Columns %v, expected %v", hdr.Columns, bf.columns())
 	}
 	for _, col := range hdr.Columns {
 		if !strings.HasPrefix(col, "col_") {
