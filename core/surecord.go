@@ -24,6 +24,7 @@ import (
 	"github.com/apmckinlay/gsuneido/util/regex"
 	"github.com/apmckinlay/gsuneido/util/slc"
 	"github.com/apmckinlay/gsuneido/util/str"
+	"github.com/apmckinlay/gsuneido/util/varint"
 )
 
 var EmptyRecord = func() *SuRecord {
@@ -285,7 +286,7 @@ func (r *SuRecord) toObject() *SuObject {
 							if name, ok := PackedForward(raw); ok {
 								r.attachRule(f, makeFwdRule(name))
 							} else {
-								r.ob.set(key, Unpack(raw))
+								r.cache(key, Unpack(raw))
 							}
 						}
 					}
@@ -631,12 +632,23 @@ func (r *SuRecord) getFromRow(key string) Value {
 			return nil
 		}
 		val := Unpack(raw)
-		if !r.ob.readonly {
-			r.ob.set(StrVal(key), val) // cache unpacked value
+		// only cache what toObject would, otherwise reading adds a member
+		if !r.ob.readonly && key != "-" &&
+			!strings.HasSuffix(key, "_deps") && !strings.HasSuffix(key, "_lower!") {
+			r.cache(StrVal(key), val)
 		}
 		return val
 	}
 	return nil
+}
+
+// cache saves a value unpacked from the row.
+// It restores clock because this is not a logical modification,
+// and another thread may do it between PackSize and Pack.
+func (r *SuRecord) cache(key, val Value) {
+	clock := r.ob.clock
+	r.ob.set(key, val)
+	r.ob.clock = clock
 }
 
 // deps is used by ToRecord to create the dependencies for a field
@@ -940,20 +952,101 @@ func (*SuRecord) Lookup(th *Thread, method string) Value {
 
 // Packable ---------------------------------------------------------
 
-//TODO use row
-
 var _ Packable = (*SuRecord)(nil)
 
 func (r *SuRecord) PackSize(hash *uint64) int {
-	return r.ToObject().PackSize(hash)
+	return r.PackSize2(hash, newPackStack())
 }
 
 func (r *SuRecord) PackSize2(hash *uint64, stack PackStack) int {
+	var space [rawFieldsSpace]rawField
+	if flds, clock, ok := r.rawFields(space[:0], stack.newFormat()); ok {
+		*hash = *hash*31 + uint64(clock)
+		if len(flds) == 0 {
+			return 1 // just tag
+		}
+		newFormat := stack.newFormat()
+		ps := 1             // tag
+		ps += varint.Len(0) // list size
+		ps += varint.Len(uint64(len(flds)))
+		for _, f := range flds {
+			n := packStrSize(f.name, newFormat)
+			ps += varint.Len(uint64(n)) + n
+			ps += varint.Len(uint64(len(f.raw))) + len(f.raw)
+		}
+		return ps
+	}
 	return r.ToObject().PackSize2(hash, stack)
 }
 
 func (r *SuRecord) Pack(hash *uint64, buf *pack.Encoder) {
+	var space [rawFieldsSpace]rawField
+	if flds, clock, ok := r.rawFields(space[:0], encNewFormat(buf)); ok {
+		*hash = *hash*31 + uint64(clock) // must match PackSize2
+		putObjectTag(buf, true)
+		if len(flds) == 0 {
+			return
+		}
+		buf.VarUint(0) // list size
+		buf.VarUint(uint64(len(flds)))
+		for _, f := range flds {
+			buf.VarUint(uint64(packStrSizeEnc(f.name, buf)))
+			PutPackedStr(buf, f.name)
+			buf.VarUint(uint64(len(f.raw))).PutStr(f.raw)
+		}
+		return
+	}
 	r.ToObject().pack(hash, buf, true)
+}
+
+const rawFieldsSpace = 32
+
+type rawField struct {
+	name string
+	raw  string
+}
+
+// rawFields returns the non-empty fields of an unmodified database record,
+// sorted by name, so it can be packed from the packed values in the row
+// without converting it to an object (see toObject).
+// It returns false if the record has been converted or modified,
+// or if the values are not packed in the requested format.
+// It also returns false for the less common cases where
+// toObject would attach rules (forwarded values) or a field is duplicated.
+// The result must be the same as packing the object from toObject.
+// It also returns the clock, so that it is read while locked.
+func (r *SuRecord) rawFields(flds []rawField, newFormat bool) (
+	[]rawField, uint32, bool) {
+	r.Lock()
+	defer r.Unlock()
+	if !r.userow || r.ob.size() != 0 || newFormat != NewPackFormat() {
+		return nil, 0, false
+	}
+	for ri, rf := range r.hdr.Fields {
+		rec := r.row.Get(ri)
+		for fi, f := range rf {
+			if f == "-" || strings.HasSuffix(f, "_deps") {
+				continue
+			}
+			raw := rec.GetRaw(fi)
+			if raw == "" {
+				continue
+			}
+			if PackedIsForward(raw) {
+				return nil, 0, false
+			}
+			flds = append(flds, rawField{name: f, raw: raw})
+		}
+	}
+	slices.SortFunc(flds, func(x, y rawField) int {
+		return strings.Compare(x.name, y.name)
+	})
+	for i := 1; i < len(flds); i++ {
+		if flds[i].name == flds[i-1].name {
+			return nil, 0, false
+		}
+	}
+	return flds, r.ob.clock, true
 }
 
 func UnpackRecord(s string) *SuRecord {
