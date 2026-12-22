@@ -674,6 +674,18 @@ func TestQueryGet(t *testing.T) {
 		"customer^(id) summarize-tbl count",
 		`count
 		1000`)
+	// project-none over a where only knows an estimate of its source rows
+	test("customer where city = 'nowhere' extend x = 1 project x summarize count",
+		"project-none extend x = 1 summarize-seq count",
+		`count`)
+	test("customer where city = 'saskatoon' extend x = 1 project x summarize count",
+		"project-none extend x = 1 summarize-seq count",
+		`count
+		1`)
+	test("customer extend x = 1 project x summarize count",
+		"project-none extend x = 1 summarize-tbl count",
+		`count
+		1`)
 	test("hist summarize max date",
 		"hist^(date,item,id) summarize-idx max date",
 		`max_date

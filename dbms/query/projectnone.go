@@ -54,8 +54,10 @@ func (pn *ProjectNone) Nrows() (int, int) {
 	return 1, 1
 }
 
-func (*ProjectNone) knowExactNrows() bool {
-	return true
+// knowExactNrows is only true if the source count is exact.
+// Otherwise Nrows is only an estimate of whether the source is empty.
+func (pn *ProjectNone) knowExactNrows() bool {
+	return pn.source.knowExactNrows()
 }
 
 func (*ProjectNone) rowSize() int {
