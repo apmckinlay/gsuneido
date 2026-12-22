@@ -1,9 +1,6 @@
 # The native non-gui version is pure Go.
 # It should build with just Go on Windows, Linux, and Mac.
 # The windows amd64 gui version is built with mingw-w64 on the path
-# The windows arm64 gui version is built with llvm-mingw on Mac.
-# It is NOT fully functional.
-# The windows amd64 gui version will run on Arm Windows with emulation.
 # requires sh (and date and rm) on path (e.g. from msys2)
 
 BUILT:=$(shell date "+%b %-d %Y %H:%M")
@@ -22,8 +19,9 @@ EXE = .exe
 endif
 
 # build compiles the native non-gui version
-build : dbms/server.crt
+build :
 	@go version
+	@echo '$(GOFLAGS)'
 	CGO_ENABLED=0 \
 	$(GO_ENV) \
 	go $(BUILD) $(BUILDARGS) -o gs_$(GOOS)_$(GOARCH)$(EXE) \
@@ -49,18 +47,18 @@ define BUILD_BINARY
 	go $(BUILD) -o $@ -ldflags "$(LDFLAGS)"
 endef
 
-gs_% : FORCE dbms/server.crt
+gs_% : FORCE
 	$(call BUILD_BINARY)
 ifeq ($(GOOS),darwin)
 	codesign --force --sign - $@
 endif
 
-gs_%.exe : FORCE dbms/server.crt
+gs_%.exe : FORCE
 	$(call BUILD_BINARY)
 
 WINGUI = -X main.mode=gui -H windowsgui
 	
-gs_windows_amd64_gui.exe : FORCE gsuneido_windows_amd64.syso dbms/server.crt
+gs_windows_amd64_gui.exe : FORCE gsuneido_windows_amd64.syso
 	@go version
 	go run cmd/deps/deps.go
 	CGO_ENABLED=1 \
@@ -73,13 +71,30 @@ gui: gs_windows_amd64_gui.exe
 
 both: build gui
 	
-deploy : git-status gs_windows_amd64.exe gs_windows_amd64_gui.exe \
+DEPLOY_BINS = gs_windows_amd64.exe gs_windows_amd64_gui.exe \
 	gs_linux_arm64 gs_linux_amd64
+
+# The certs in dbms/ are public, so deploy generates private ones
+# and uses deploy-overlay.json to embed them instead.
+# Setting GOFLAGS also overrides any from the environment e.g. -tags=dbg
+deploy : git-status
+	@mkdir -p deploy-certs
+	openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+		-keyout deploy-certs/server.key -out deploy-certs/server.crt -subj "/CN=gsuneido" \
+		-addext "subjectAltName = DNS:localhost,IP:127.0.0.1"
+	openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+		-keyout deploy-certs/client.key -out deploy-certs/client.crt -subj "/CN=gsuneido" \
+		-addext "basicConstraints=critical,CA:TRUE"
+	$(MAKE) GOFLAGS="-overlay=deploy-overlay.json" $(DEPLOY_BINS)
+	@if grep -a -l -F -e "$$(sed -n 5p dbms/server.crt | tr -d '\r')" \
+		-e "$$(sed -n 5p dbms/client.crt | tr -d '\r')" $(DEPLOY_BINS); then \
+		echo "ERROR: public certs in release binaries"; exit 1; fi
 	@mkdir -p deploy
 	cp gs_windows_amd64.exe deploy/gsport.exe
 	cp gs_windows_amd64_gui.exe deploy/gsuneido.exe
 	mv gs_linux_amd64 gs_linux_arm64 deploy
-	rm -f dbms/server.crt dbms/server.key dbms/client.crt dbms/client.key
+	rm -f deploy-certs/server.crt deploy-certs/server.key \
+		deploy-certs/client.crt deploy-certs/client.key
 
 # NOTE: requires test e.g. from msys
 git-status :
@@ -111,37 +126,11 @@ ifeq ($(GOOS),darwin)
 	codesign --force --sign - sujs_$(GOOS)_$(GOARCH)$(EXE)
 endif
 
-zap :
-	go build -ldflags "-s -w" ./cmd/zap
-
 generate :
 	go generate -x ./...
 
 clean :
 	go clean -cache -testcache
-
-# for cross compiling on Arm Mac for Arm Windows
-LLVM_MINGW = /Users/andrew/apps/llvm-mingw/bin/aarch64-w64-mingw32
-
-gs_windows_arm64_gui.exe : FORCE gsuneido_windows_arm64.syso dbms/server.crt dbms/client.crt
-	CGO_ENABLED=1 \
-	GOARCH=arm64 GOOS=windows \
-	CC=$(LLVM_MINGW)-clang \
-	CXX=$(LLVM_MINGW)-clang++ \
-	CGO_CXXFLAGS=-Wno-inconsistent-missing-override \
-	go $(BUILD) -tags gui -o gs_windows_arm64_gui.exe \
-	  -ldflags "$(LDFLAGS) $(WINGUI)"
-
-gsuneido_windows_arm64.syso : res/suneido.rc res/suneido.manifest
-	$(LLVM_MINGW)-windres -o gsuneido_windows_arm64.syso res/suneido.rc
-	
-dbms/server.crt :
-	openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
-		-keyout dbms/server.key -out dbms/server.crt -subj "/CN=internal-api" \
-		-addext "subjectAltName = DNS:localhost,IP:127.0.0.1" --quiet
-	openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
-		-keyout dbms/client.key -out dbms/client.crt -subj "/CN=internal-api-client" \
-		-addext "basicConstraints=critical,CA:TRUE" --quiet
 
 release:
 	./gsuneido -dump stdlib
@@ -158,24 +147,22 @@ release:
 help:
 	@echo "make [target]"
 	@echo "build"
-	@echo "    compile a native non-gui version"
+	@echo "    compile a native non-gui version using public TLS certs"
 	@echo "gui"
 	@echo "    compile a native Windows gui version"
 	@echo "both"
 	@echo "    both non-gui and gui (Windows)"
 	@echo "gs_<GOOS>_<GOARCH>[.exe]"
 	@echo "    compile windows/linux/darwin amd64/arm64 version"
-	@echo "tlskey"
-	@echo "    generate a new TLS key pair"
 	@echo "deploy"
-	@echo "    build and copy to deploy directory"
+	@echo "    build and copy to deploy directory using new TLS certs"
 	@echo "    windows_amd64.exe windows_amd64_gui gs_linux_arm64 gs_linux_amd64"
 	@echo "test"
 	@echo "    run tests"
 	@echo "fulltest"
 	@echo "    run tests including fuzzing"
 	@echo "clean"
-	@echo "    remove built files"
+	@echo "    clean the go build caches"
 
-.PHONY : FORCE build test pbt fulltest generate clean zap race racetest release \
+.PHONY : FORCE build test pbt fulltest generate clean race racetest release \
     help deploy git-status both gui sujs

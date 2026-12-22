@@ -3,5 +3,7 @@
 *.go text eol=lf
 *.md text eol=lf
 *.bat text eol=crlf
+*.crt text eol=lf
+*.key text eol=lf
 
 *.ss linguist-generated

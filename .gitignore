@@ -28,8 +28,6 @@ suneido.dbd
 *.zip
 *.ss
 !stdlib/**/*.ss
-*.crt
-*.key
 *.in
 sujs_darwin_*
 sujs_linux_*
@@ -39,3 +37,4 @@ temp/
 cmd/sujs/sujs
 **/testdata/rapid/
 busycols.txt
+deploy-certs/

@@ -1,0 +1,8 @@
+{
+  "Replace": {
+    "dbms/server.crt": "deploy-certs/server.crt",
+    "dbms/server.key": "deploy-certs/server.key",
+    "dbms/client.crt": "deploy-certs/client.crt",
+    "dbms/client.key": "deploy-certs/client.key"
+  }
+}
