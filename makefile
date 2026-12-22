@@ -21,7 +21,7 @@ endif
 # build compiles the native non-gui version
 build :
 	@go version
-	@echo '$(GOFLAGS)'
+	$(if $(GOFLAGS),@echo '$(GOFLAGS)')
 	CGO_ENABLED=0 \
 	$(GO_ENV) \
 	go $(BUILD) $(BUILDARGS) -o gs_$(GOOS)_$(GOARCH)$(EXE) \

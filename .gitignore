@@ -28,6 +28,10 @@ suneido.dbd
 *.zip
 *.ss
 !stdlib/**/*.ss
+*.crt
+*.key
+!dbms/*.crt
+!dbms/*.key
 *.in
 sujs_darwin_*
 sujs_linux_*
