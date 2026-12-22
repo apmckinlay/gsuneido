@@ -31,7 +31,7 @@ func TestMux(t *testing.T) {
 		n.Add(1)
 		wb.Write(bytes.ToUpper(data)).EndMsg()
 	})
-	workers.Serve(NewServerConn(p2))
+	go NewServerConn(p2).Run(workers.Submit)
 	nmsgs := 1000
 	nthreads := 11
 	if testing.Short() || race.Enabled {
@@ -59,6 +59,39 @@ func TestMux(t *testing.T) {
 	assert.T(t).This(n.Load()).Is(nmsgs * nthreads)
 }
 
+// TestConcurrentRequests checks that requests on one connection
+// are handled concurrently
+func TestConcurrentRequests(t *testing.T) {
+	const nthreads = 3
+	p1, p2 := net.Pipe()
+	client := NewClientConn(p1)
+	var barrier sync.WaitGroup
+	workers := NewWorkers(func(wb *WriteBuf, _ *core.Thread, _ uint64, data []byte) {
+		if data == nil {
+			return // connection closed
+		}
+		barrier.Done()
+		barrier.Wait() // hangs if the requests are not concurrent
+		wb.Write(data).EndMsg()
+	})
+	go NewServerConn(p2).Run(workers.Submit)
+	request := func() {
+		session := client.NewClientSession()
+		session.initSession() // raw writes below bypass PutCmd
+		session.WriteString("x")
+		session.EndMsg()
+		assert.This(string(session.read())).Is("x")
+	}
+	for range 3 {
+		barrier.Add(nthreads)
+		var wg sync.WaitGroup
+		for range nthreads {
+			wg.Go(request)
+		}
+		wg.Wait()
+	}
+}
+
 func TestEmptyMessage(t *testing.T) {
 	p1, p2 := net.Pipe()
 	p1.SetDeadline(time.Now().Add(5 * time.Second)) // fail rather than hang
@@ -67,7 +100,7 @@ func TestEmptyMessage(t *testing.T) {
 		closed <- data == nil
 	})
 	sc := NewServerConn(p2)
-	workers.Serve(sc)
+	go sc.Run(workers.Submit)
 	hdr := make([]byte, HeaderSize)
 	sc.putHdr(hdr, 1, 0, true)
 	_, err := p1.Write(hdr)
@@ -79,7 +112,7 @@ func TestEmptyMessage(t *testing.T) {
 }
 
 // TestDisconnectReleases checks that an idle worker
-// does not keep a closed connection or its unfinished messages in memory
+// does not keep a closed connection in memory
 func TestDisconnectReleases(t *testing.T) {
 	p1, p2 := net.Pipe()
 	closed := make(chan bool, 1)
@@ -87,7 +120,7 @@ func TestDisconnectReleases(t *testing.T) {
 		closed <- data == nil
 	})
 	sc := NewServerConn(p2)
-	workers.Serve(sc)
+	go sc.Run(workers.Submit)
 	const size = 100
 	msg := make([]byte, HeaderSize+size)
 	sc.putHdr(msg, 1, size, false) // not final
@@ -95,7 +128,6 @@ func TestDisconnectReleases(t *testing.T) {
 	assert.T(t).This(err).Is(nil)
 	p1.Close()
 	assert.T(t).That(<-closed)
-	assert.T(t).This(len(sc.partial)).Is(0)
 	wp := weak.Make(sc)
 	sc = nil
 	// retry because the worker may not be idle yet
@@ -122,7 +154,7 @@ func TestIdleWorkerThread(t *testing.T) {
 		sv = weak.Make(x)
 		wb.Write(data).EndMsg()
 	})
-	workers.Serve(NewServerConn(p2))
+	go NewServerConn(p2).Run(workers.Submit)
 	session := client.NewClientSession()
 	session.initSession() // raw writes below bypass PutCmd
 	for range 20 {        // enough to reuse workers

@@ -25,10 +25,6 @@ type conn struct {
 	err   atomics.String
 	wlock sync.Mutex       // used by write to keep header and data together
 	hdr   [HeaderSize]byte // used by write, guarded by wlock
-	// rhdr and partial are used by readMsg.
-	// Only one goroutine at a time may read.
-	rhdr    [HeaderSize]byte
-	partial map[uint32][]byte // incomplete messages per session id
 }
 
 func (c *conn) Close() {
@@ -41,13 +37,6 @@ func (c *conn) Close() {
 type ClientConn struct {
 	rchs map[uint32]respch // response channel per id, guarded by lock
 	conn
-	// reading is a lock (send to acquire, receive to release)
-	// held by the session that is currently reading the connection.
-	// It is a channel so sessions can wait for it or their response.
-	// There is no separate reader goroutine, a waiting session reads
-	// for itself (and delivers other sessions' responses to their rch)
-	// to avoid a goroutine handoff on every response.
-	reading     chan struct{}
 	lock        sync.Mutex
 	nextSession atomic.Uint32 // the next session id
 }
@@ -57,8 +46,9 @@ type respch chan []byte
 // NewClientConn creates a new client connection.
 // This should be one to one with the underlying connection.
 func NewClientConn(rw io.ReadWriteCloser) *ClientConn {
-	return &ClientConn{rw: rw, rchs: make(map[uint32]respch),
-		partial: make(map[uint32][]byte), reading: make(chan struct{}, 1)}
+	m := ClientConn{rw: rw, rchs: make(map[uint32]respch)}
+	go m.conn.reader(m.client)
+	return &m
 }
 
 type ServerConn struct {
@@ -66,17 +56,26 @@ type ServerConn struct {
 	id uint32
 }
 
+type handler func(c *conn, id uint64, r []byte)
+
 var nextServerConn atomic.Uint32
 
 // NewServerConn creates a new server connection.
-// Use Workers.Serve to handle its requests.
+// The supplied handler will be called with each received message.
+// For dbms server the handler is Workers.Submit
 func NewServerConn(rw io.ReadWriteCloser) *ServerConn {
 	connId := nextServerConn.Add(1)
-	return &ServerConn{rw: rw, id: connId, partial: make(map[uint32][]byte)}
+	return &ServerConn{rw: rw, id: connId}
 }
 
 func (sc *ServerConn) Id() uint32 {
 	return sc.id
+}
+
+func (sc *ServerConn) Run(h handler) {
+	sc.conn.reader(func(sessionId uint32, data []byte) {
+		h(&sc.conn, uint64(sc.id)<<32|uint64(sessionId), data)
+	})
 }
 
 type ClientSession struct {
@@ -134,32 +133,8 @@ func (cs *ClientSession) NewClientSession() *ClientSession {
 	return cs.cc.NewClientSession()
 }
 
-// read waits for the response to this session's request.
-// If no other session is reading the connection, it reads it itself,
-// delivering other sessions' responses, until it gets its own.
 func (cs *ClientSession) read() []byte {
-	cc := cs.cc
-	select {
-	case data := <-cs.rch: // delivered by another session
-		return data
-	case cc.reading <- struct{}{}: // we are now the reader
-	}
-	defer func() { <-cc.reading }()
-	select {
-	case data := <-cs.rch: // delivered before we became the reader
-		return data
-	default:
-	}
-	for {
-		id, data := cc.readMsg()
-		if data == nil {
-			core.Fatal("lost connection:", cc.err.Load())
-		}
-		if id == cs.id {
-			return data
-		}
-		cc.getrch(id) <- data // buffered, at most one outstanding response
-	}
+	return <-cs.rch
 }
 
 // Request is used by DbmsClient.
@@ -215,44 +190,57 @@ func (*conn) putHdr(buf []byte, id uint32, size int, final bool) {
 // and for GetBatch, up to 64 kb of preceding rows.
 const maxSize = (1024 + 128) * 1024
 
-// readMsg reads from the connection until it has a complete message.
-// It returns a nil message for any error (after recording it).
-func (c *conn) readMsg() (uint32, []byte) {
-	hdr := c.rhdr[:]
+// reader reads from one connection
+// and calls handler when it has a complete message.
+// client and server have different handlers.
+// Any errors close the connection.
+func (c *conn) reader(handler func(uint32, []byte)) {
+	partial := make(map[uint32][]byte)
+	hdr := make([]byte, HeaderSize)
 	for {
 		_, err := io.ReadFull(c.rw, hdr)
 		if err != nil {
 			c.err.Store(err.Error())
-			return 0, nil
+			break
 		}
 		size := int(binary.BigEndian.Uint32(hdr))
 		sessionId := binary.BigEndian.Uint32(hdr[4:])
-		buf := c.partial[sessionId] // nil (empty buf) if not found
+		buf := partial[sessionId] // nil (empty buf) if not found
 		i := len(buf)
 		if i+size > maxSize {
 			c.err.Store("message size greater than max")
-			return 0, nil
+			break
 		}
 		buf = slc.Grow(buf, size)
 		_, err = io.ReadFull(c.rw, buf[i:])
 		if err != nil {
 			c.err.Store(err.Error())
-			return 0, nil
+			break
 		}
 		if hdr[8] == 0 { //nolint
-			c.partial[sessionId] = buf
+			partial[sessionId] = buf
 		} else if hdr[8] == 1 {
-			delete(c.partial, sessionId)
+			delete(partial, sessionId)
 			if len(buf) == 0 {
 				c.err.Store("empty message")
-				return 0, nil
+				break
 			}
-			return sessionId, buf
+			handler(sessionId, buf) // process message
 		} else {
 			c.err.Store("bad final byte")
-			return 0, nil
+			break
 		}
 	}
+	handler(0, nil) // notify handler
+	c.Close()
+}
+
+func (cc *ClientConn) client(id uint32, data []byte) {
+	// need to send id for client to pipeline messages
+	if data == nil {
+		core.Fatal("lost connection:", cc.err.Load())
+	}
+	cc.getrch(id) <- data
 }
 
 func (cc *ClientConn) getrch(id uint32) respch {
