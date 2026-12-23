@@ -771,10 +771,14 @@ func (cg *cgen) identifier(node *ast.Ident) {
 			cg.emitUint8(op.Load, i)
 		}
 	} else if node.Name[0] == '_' {
-		// reference to _Name
-		assert.That(node.Name[1:] == cg.Name)
+		// reference to _Name (validated by the parser)
 		if cg.prevDef == nil {
 			panic("can't find " + node.Name)
+		}
+		if cg.prevDef == unknownDef {
+			// defer "can't find" to run time
+			cg.emitUint16(op.Global, Global.Num(node.Name))
+			return
 		}
 		cg.emitValue(cg.prevDef)
 		// for _Name class base see constant.go Parser.ckBase

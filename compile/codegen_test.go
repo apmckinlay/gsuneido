@@ -4,6 +4,7 @@
 package compile
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -638,4 +639,62 @@ func TestAnnotations(t *testing.T) {
 func parseFunction(src string) *ast.Function {
 	p := NewParser(src)
 	return p.Function()
+}
+
+func TestOverloadReferences(t *testing.T) {
+	prev := NamedConstant("", "Foo", "function () { 123 }", nil)
+	test := func(src string) {
+		t.Helper()
+		NamedConstant("", "Foo", src, prev)
+		Standalone("Foo", src)
+		_, checks := CheckedNamed("Foo", src, &Thread{})
+		expected := []string{}
+		for i := range src {
+			if strings.HasPrefix(src[i:], "_Foo") {
+				expected = append(expected,
+					"WARNING: overload reference: _Foo @"+strconv.Itoa(i))
+			}
+		}
+		assert.T(t).This(checks).Is(expected)
+		AstParserNamed("Foo", src).Const()
+
+		for _, name := range []string{"", "Bar"} {
+			assert.T(t).This(func() { NamedConstant("", name, src, prev) }).
+				Panics("invalid reference to _Foo")
+		}
+	}
+	test("_Foo { }")
+	test("function () { _Foo() }")
+	test("function () { b = {|x| _Foo(x) }; b }")
+	test("function () { x = function () { _Foo() }; x() }")
+	test("function () { x = _Foo { }; x() }")
+	test("class { F() { _Foo() } }")
+	test("class { F: function () { _Foo() } }")
+	test("class { X: _Foo { } }")
+	test("_Foo { F() { _Foo.F() } }")
+	test("#(a: function () { _Foo() })")
+	test("function (x) { x ? _Foo : _Foo }")
+	test("function (x) { switch x { case _Foo: return 1 } }")
+
+	// not references
+	_, checks := CheckedNamed("Foo", "function (f) { f(_Foo: '_Foo') /* _Foo */ }",
+		&Thread{})
+	assert.T(t).This(len(checks)).Is(0)
+
+	bad := func(src string) {
+		t.Helper()
+		assert.T(t).This(func() { NamedConstant("", "Foo", src, prev) }).
+			Panics("invalid reference to _Bar")
+	}
+	bad("function (x) { x ? _Bar : 1 }")
+	bad("function (x) { switch x { case _Bar: 1 } }")
+
+	src := "function () { f = function () { _Foo() }; f() }"
+	var th Thread
+	assert.T(t).This(th.Call(NamedConstant("", "Foo", src, prev))).Is(IntVal(123))
+	assert.T(t).This(func() { th.Call(Standalone("Foo", src)) }).
+		Panics("can't find _Foo")
+	// library loading should fail immediately
+	assert.T(t).This(func() { NamedConstant("", "Foo", src, nil) }).
+		Panics("can't find _Foo")
 }

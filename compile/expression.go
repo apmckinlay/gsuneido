@@ -291,10 +291,6 @@ func (p *Parser) atom() (result ast.Expr) {
 			if p.Text == "_" {
 				p.Error("invalid identifier: '_'")
 			}
-			if p.Text[0] == '_' && len(p.Text) > 1 && ascii.IsUpper(p.Text[1]) &&
-				p.Text[1:] != p.name && p.Lxr.AheadSkip(0).Token != tok.Colon {
-				p.Error("invalid reference to " + p.Text)
-			}
 			if !p.expectingCompound &&
 				okBase(p.Text) && p.Lxr.AheadSkip(0).Token == tok.LCurly {
 				// MyClass { ... } => class
@@ -306,6 +302,9 @@ func (p *Parser) atom() (result ast.Expr) {
 			}
 			if p.Text == "dll" || p.Text == "callback" || p.Text == "struct" {
 				p.Error("gSuneido does not implement " + p.Text)
+			}
+			if p.Text[0] == '_' && okBase(p.Text) {
+				p.ckOverload(p.Text)
 			}
 			e := &ast.Ident{Name: p.Text}
 			p.Next()

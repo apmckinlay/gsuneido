@@ -30,8 +30,13 @@ func AstParser(src string) *Parser {
 
 func AstParserNamed(name, src string) *Parser {
 	p := newParser(NewLexer(src), &astAspects{})
-	p.name = name
+	p.setName(name)
 	return p
+}
+
+func (p *Parser) setName(name string) {
+	p.name = name
+	p.defName = name
 }
 
 func QueryParser(src string) *Parser {
@@ -99,8 +104,13 @@ type Parser struct {
 	// lib is passed to named constants for Display
 	lib string
 
-	// name is used for Named constants
+	// name is used for Named constants.
+	// It is extended for nested values e.g. "Foo.Bar"
 	name string
+
+	// defName is the name of the top level definition, used to validate _Name.
+	// Unlike name, it does not change for nested values.
+	defName string
 
 	// className is set for privatization
 	className string

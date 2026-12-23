@@ -23,13 +23,23 @@ func Constant(src string) Value {
 func NamedConstant(lib, name, src string, prevDef Value) Value {
 	p := NewParser(src)
 	p.lib = lib
-	p.name = name
+	p.setName(name)
 	p.prevDef = prevDef
 	result := p.constant()
 	if p.Token != tok.Eof {
 		p.Error("did not parse all input")
 	}
 	return result
+}
+
+// unknownDef is a prevDef placeholder for source compiled outside of libload,
+// where we don't know the previous definition.
+// References to _Name compile, but fail with "can't find" if executed.
+var unknownDef Value = &SuObject{}
+
+// Standalone compiles a named constant that is not being loaded from a library
+func Standalone(name, src string) Value {
+	return NamedConstant("", name, src, unknownDef)
 }
 
 func Checked(th *Thread, src string) (Value, []string) {
@@ -40,7 +50,8 @@ func Checked(th *Thread, src string) (Value, []string) {
 func CheckedNamed(name, src string, th *Thread) (Value, []string) {
 	// can't do AST check after compile because that would miss nested functions
 	p := CheckParser(src, th)
-	p.name = name
+	p.setName(name)
+	p.prevDef = unknownDef
 	v := p.constant()
 	if p.Token != tok.Eof {
 		p.Error("did not parse all input")
@@ -326,14 +337,26 @@ func (p *Parser) ckBase(name string) Gnum {
 		p.Error("base class must be global defined in library, got: ", name)
 	}
 	if name[0] == '_' {
-		if name == "_" || name[1:] != p.name {
-			p.Error("invalid reference to " + name)
+		p.ckOverload(name)
+		prevDef := p.prevDef
+		if prevDef == unknownDef {
+			prevDef = nil
 		}
-		return Global.Overload(name, p.prevDef)
+		return Global.Overload(name, prevDef)
 		// for _Name in expressions see codegen.go cgen.identifier
 	}
 	p.CheckGlobal(name, int(p.Pos))
 	return Global.Num(name)
+}
+
+// ckOverload validates a reference to _Name.
+// The warning is because we don't know the library, so we can't tell
+// whether there is a previous definition. The caller (CheckCode) decides.
+func (p *Parser) ckOverload(name string) {
+	if name[1:] != p.defName {
+		p.Error("invalid reference to " + name)
+	}
+	p.CheckResult(int(p.Pos), "WARNING: overload reference: "+name)
 }
 
 func okBase(name string) bool {

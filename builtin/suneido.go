@@ -28,7 +28,7 @@ func suneido_Compile(th *Thread, args []Value) Value {
 	name := ToStr(args[2])
 	if args[1] == False {
 		if name != "" {
-			return compile.NamedConstant("", name, src, nil)
+			return compile.Standalone(name, src)
 		}
 		return compile.Constant(src)
 	}
