@@ -236,7 +236,7 @@ func (d *defaultAdapter) Call(th *Thread, this Value, as *ArgSpec) Value {
 	} else {
 		th.Push(nil) // allow for another value
 		base := th.sp - 1 - int(as.Nargs)
-		copy(th.stack[base+1:], th.stack[base:]) // shift over
+		copy(th.stack[base+1:th.sp], th.stack[base:]) // shift over
 		th.stack[base] = method
 		as2 := *as
 		as2.Nargs++

@@ -535,3 +535,27 @@ func TestBlockReturnSpread(t *testing.T) {
 	}`)
 	assert.This(func() { th.Call(f) }).Panics("return @ requires an object")
 }
+
+func TestSuClassDefaultArgs(t *testing.T) {
+	test := func(call, expected string) {
+		t.Helper()
+		f := compile.Constant(`function() {
+			c = class {
+				Default(@args) { return args }
+			}
+			x = 'x'
+			result = ` + call + `
+			return Object(x, result)
+		}`)
+		th := &Thread{}
+		assert.T(t).This(th.Call(f)).
+			Is(compile.Constant("#('x', " + expected + ")"))
+	}
+	test("c.Foo()", "#('Foo')")
+	test("c.Foo(1)", "#('Foo', 1)")
+	test("c.Foo(1, 2, 3)", "#('Foo', 1, 2, 3)")
+	test("c.Foo(1, a: 2, b: 3)", "#('Foo', 1, a: 2, b: 3)")
+	test("c.Foo(@#(1, 2, a: 3))", "#('Foo', 1, 2, a: 3)")
+	// temporaries below the arguments
+	test("Object(4, c.Foo(1, 2), 5)", "#(4, #('Foo', 1, 2), 5)")
+}
