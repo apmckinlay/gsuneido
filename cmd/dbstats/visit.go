@@ -211,7 +211,6 @@ type walker struct {
 func walk(db *db19.Database, visitors []Visitor, sample int, showProgress bool) *Db {
 	w := &walker{db: db, visitors: visitors, sample: max(1, sample)}
 	w.prog.show = showProgress
-	dbNewFormat = db.NewFormat()
 	state := db.GetState()
 	for sc := range state.Meta.Tables() {
 		if info := state.Meta.GetRoInfo(sc.Table); info != nil {

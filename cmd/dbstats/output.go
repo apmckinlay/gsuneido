@@ -19,10 +19,10 @@ func section(w io.Writer, title string) {
 // line prints a saving, before - after, as bytes and a percentage of before
 func line(w io.Writer, name string, before, after int) {
 	fmt.Fprintf(w, "    %-22s saves %10s  %6s\n",
-		name, mb(before-after), pct(before-after, before))
+		name, Mb(before-after), Pct(before-after, before))
 }
 
-func mb(n int) string {
+func Mb(n int) string {
 	switch {
 	case n >= 1_000_000_000 || n <= -1_000_000_000:
 		return fmt.Sprintf("%.2f GB", float64(n)/1e9)
@@ -34,21 +34,14 @@ func mb(n int) string {
 	return fmt.Sprintf("%d B", n)
 }
 
-func pct(x, of int) string {
+func Pct(x, of int) string {
 	if of == 0 {
 		return "-"
 	}
 	return fmt.Sprintf("%.1f%%", 100*float64(x)/float64(of))
 }
 
-func ratio(in, out int) float64 {
-	if out == 0 {
-		return 0
-	}
-	return float64(in) / float64(out)
-}
-
-func avg(x, n int) float64 {
+func Avg(x, n int) float64 {
 	if n == 0 {
 		return 0
 	}
