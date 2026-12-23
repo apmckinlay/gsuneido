@@ -195,6 +195,12 @@ func (ov *Overlay) CheckBtree(fn any) int {
 	return n
 }
 
+// BtreeWalk calls fn for each node of the btree (see btree.Walk).
+// It does not include the in-memory layers.
+func (ov *Overlay) BtreeWalk(fn func(btree.Node)) {
+	ov.bt.Walk(fn)
+}
+
 func (ov *Overlay) BtreeIter() iface.Iter {
 	return ov.bt.Iterator()
 }
