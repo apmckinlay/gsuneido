@@ -659,7 +659,7 @@ func TestAgentEmitExecToolResult(t *testing.T) {
 		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, _ *ToolApproval) {
 			outs = append(outs, out{what: what, data: data})
 		}, func() {}, func() {})
-		agent.emitExecToolResults(result)
+		agent.emitToolResults(formatExecToolOutput(result))
 		return outs
 	}
 

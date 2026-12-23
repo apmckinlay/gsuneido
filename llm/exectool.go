@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/apmckinlay/gsuneido/compile"
 	"github.com/apmckinlay/gsuneido/core"
@@ -71,16 +72,7 @@ func execTool(ctx context.Context, code string) (result execOutput, err error) {
 	th = toolThread(ctx)
 	defer th.Close()
 
-	var printBuf strings.Builder
-	suneido := core.Suneido.Clone()
-	suneido.Set(core.StrVal("Print"), &core.SuBuiltin1{
-		Fn: func(s core.Value) core.Value {
-			printBuf.WriteString(core.ToStr(s))
-			return nil
-		},
-		ParamSpec: core.ParamSpec1,
-	})
-	th.Suneido.Store(suneido)
+	printed := capturePrint(th)
 
 	src := funcWrap(code)
 	savedCode = src
@@ -107,9 +99,40 @@ func execTool(ctx context.Context, code string) (result execOutput, err error) {
 		Code:     code,
 		Warnings: warnings,
 		Results:  results,
-		Print:    printBuf.String(),
+		Print:    printed.String(),
 	}
 	return
+}
+
+// printCapture accumulates Print output.
+// It is locked because the code may start threads that Print.
+type printCapture struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (pc *printCapture) String() string {
+	pc.mu.Lock()
+	defer pc.mu.Unlock()
+	return pc.buf.String()
+}
+
+// capturePrint gives th its own copy of the Suneido object
+// with a Print that captures the output.
+func capturePrint(th *core.Thread) *printCapture {
+	pc := &printCapture{}
+	suneido := core.Suneido.Clone()
+	suneido.Set(core.StrVal("Print"), &core.SuBuiltin1{
+		Fn: func(s core.Value) core.Value {
+			pc.mu.Lock()
+			defer pc.mu.Unlock()
+			pc.buf.WriteString(core.ToStr(s))
+			return nil
+		},
+		ParamSpec: core.ParamSpec1,
+	})
+	th.Suneido.Store(suneido)
+	return pc
 }
 
 func funcWrap(code string) string {

@@ -592,9 +592,14 @@ func (agent *Agent) executeSingleToolCall(ctx context.Context, tc ToolCall) {
 	if err != nil {
 		agent.emit("tool", "ERROR: "+err.Error()+"\n\n")
 		result = "ERROR: " + err.Error()
-	} else if tc.Function.Name == "suneido_execute" {
-		// only exec tool results are emitted to the UI
-		agent.emitExecToolResults(result)
+	} else {
+		// only exec and test tool results are emitted to the UI
+		switch tc.Function.Name {
+		case "suneido_execute":
+			agent.emitToolResults(formatExecToolOutput(result))
+		case "suneido_run_test":
+			agent.emitToolResults(formatRunTestOutput(result))
+		}
 	}
 	if approvalText != "" {
 		result += "\nUSER FEEDBACK: " + approvalText
@@ -639,8 +644,7 @@ func (agent *Agent) emitEffort() {
 	agent.logEffort(level)
 }
 
-func (agent *Agent) emitExecToolResults(result string) {
-	output := formatExecToolOutput(result)
+func (agent *Agent) emitToolResults(output string) {
 	if output == "" {
 		return
 	}

@@ -33,7 +33,22 @@ TestObserver
 			.Output(Opt(.Name, ".") $ .method)
 		pre = '        ERROR: '
 		.Output(pre $ error.Replace('\n', '\n' $ ' '.Repeat(pre.Size())))
+		.outputCallStack(error, ' '.Repeat(pre.Size()))
 		.ok = false
+		}
+	outputCallStack(error, indent)
+		{
+		if Type(error) isnt "Except"
+			return
+		calls = Object()
+		for call in error.Callstack()
+			{
+			if Display(call.fn).Prefix?("TestRunner.")
+				break
+			calls.Add(call)
+			}
+		if not calls.Empty?()
+			.Output(indent $ FormatCallStack(calls).Replace('\n', '\n' $ indent))
 		}
 	Warning(method/*unused*/, warning)
 		{
