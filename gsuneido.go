@@ -43,6 +43,7 @@ var help = `options:
 	-c[lient][=ipaddress] (default 127.0.0.1)
 	-compact[=old] (=old converts to the old format)
 	-d[ump] [table]
+	-fullcheck
 	-h[elp] or -?
 	-l[oad] [table] (or @filename)
 	-p[ass]p[hrase]=string (for -load)
@@ -246,7 +247,8 @@ func getargs() []string {
 	}
 	b, err := os.ReadFile("suneido.args")
 	if errors.Is(err, os.ErrNotExist) {
-		path, err := os.Executable()
+		var path string // not := because that would shadow err
+		path, err = os.Executable()
 		ck(err)
 		path = filepath.Dir(path) + "/suneido.args"
 		b, err = os.ReadFile(path)
