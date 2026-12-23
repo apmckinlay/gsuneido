@@ -1,31 +1,28 @@
 // Copyright (C) 2026 Suneido Software Corp. All rights reserved worldwide.
 Controller
 	{
-	Xmin:  800
-	Ymin:  800
-	Title: "AI Chat"
-	url:   "https://openrouter.ai/api/v1"
-	keyUrl: "https://appserver.internal.axonsoft.com:8088/Wiki?" $
-		"OpenRouterApiKeyForAiAgentControl"
+	Xmin:             800
+	Ymin:             800
+	Title:            "AI Chat"
+	url:              "https://openrouter.ai/api/v1"
 	modelSettingKey:  #AiAgentControl_model
 	effortSettingKey: #AiAgentControl_effort
 	models: (
 		"~deepseek/deepseek-flash-latest": [in: .22, out: .40],
-		"google/gemini-3.8-flash": [in: .75, out: 3.75],
-		"google/gemini-4-hydrogen": [in: 1.5, out: 7.5],
+		"google/gemini-helium": [in: 1.5, out: 7.5],
 		"meituan/longcat-2.0": [in: .30, out: 1.20],
 		"minimax/minimax-m3": [in: .23, out: .96],
+		"mistralai/mistral-5-flash": (.08, .24),
 		"nvidia/nemotron-3-ultra-550b-a55b": [in: .50, out: 2.20],
 		"~openai/gpt-luna-latest": [in: .10, out: .50],
 		"~openai/gpt-terra-latest": [in: 1, out: 5],
 		"~openai/gpt-sol-latest": [in: 2, out: 10],
 		"openrouter/auto": [in: .5, out: 2],
-		"qwen/qwen3.8-max-0902": [in: 2, out: 6],
-		"qwen/qwen3.8-flash": [in: .15, out: .47],
+		"qwen/qwen4-max": [in: 1.43, out: 4.28],
 		"typesafe/jev-router": [in: .5, out: 2],
 		"xiaomi/mimo-v2.6-pro": [in: .32, out: 0.65],
-		"z-ai/glm-5.3": [in: 1.40, out: 4.40],
-		"z-ai/glm-5.3-flash": [in: .08, out: .25]
+		"~z-ai/glm-latest": [in: 1.20, out: 4.00],
+		"~z-ai/glm-flash-latest": [in: .04, out: .18]
 		)
 	defaultModel:  "~deepseek/deepseek-flash-latest"
 	defaultEffort: #default
@@ -50,19 +47,20 @@ Controller
 		if not .efforts().Has?(effort)
 			effort = .defaultEffort
 		// cache the key since the ai sandbox will prevent fetching it again
-		key = Suneido.GetInit(#AIAGENT_API_KEY, .getApiKey)
+		key =
+			Suneido.GetInit(#AIAGENT_API_KEY, { .getApiKey(Getenv(#OPENROUTER_API_KEY)) })
 		super.CallClass(key, model, effort, prompt, setText)
 		}
 
-	getApiKey()
+	getApiKey(key)
 		{
-		try
-			{
-			x = HttpClient2(#GET, .keyUrl)
-			return x.content.Extract(`sk-or-v1-[0-9a-f]+`)
-			}
-		catch (e)
-			throw "error getting api key from wiki: " $ e
+		if not key.Blank?()
+			return key
+		// The contribution is a function returning a key, or false if unavailable.
+		key = SoleContribution(#AiAgentApiKey)()
+		if String?(key) and not key.Blank?()
+			return key
+		throw "AiAgentApiKey contribution did not provide an OpenRouter API key"
 		}
 
 	New(.key, model, effort, prompt, setText = "")
@@ -410,31 +408,40 @@ Controller
 		.vert.Insert(.buttonsRowIndex, row)
 		}
 
+	pendingUpdate: false
 	approval(approve)
 		{
 		.pendingUpdate = approve
 		.selectedModel = .model.Get()
 		.selectedEffort = .effort.Get()
-		.replaceBottomRow(.ApproveButtons)
-		before = approve.Before()
-		after = approve.After()
-		if after isnt ""
+		buttons = .ApproveButtons
+		if approve.After() isnt ""
+			buttons = buttons.
+				Copy().
+				Add(#(Button, "View Changes", command: View_Changes,
+						tip: "review the pending change again"), #Fill)
+		.replaceBottomRow(buttons)
+		.On_View_Changes()
+		}
+
+	On_View_Changes()
+		{
+		if .pendingUpdate is false or "" is after = .pendingUpdate.After()
+			return
+		before = .pendingUpdate.Before()
+		response = before is ""
+			? AiAgentView(.Window.Hwnd, after, .editLib, .editName)
+			: AiAgentDiff(.Window.Hwnd, before, after, .editLib, .editName)
+		if response is false
+			return
+		.editor.Set(response.feedback)
+		switch response[0]
 			{
-			if false isnt response = before is ""
-				? AiAgentView(.Window.Hwnd, after, .editLib, .editName)
-				: AiAgentDiff(.Window.Hwnd, before, after, .editLib, .editName)
-				{
-				.editor.Set(response.feedback)
-				switch response[0]
-					{
-				case #allow:
-					.On_Allow()
-				case #deny:
-					.On_Deny()
-				default:
-					}
-				}
-			.editLib = .editName = ""
+		case #allow:
+			.On_Allow()
+		case #deny:
+			.On_Deny()
+		default:
 			}
 		}
 
@@ -461,6 +468,7 @@ Controller
 		.restoreNormalButtons()
 		PubSub.PublishConsolidate(#LibraryTreeChange, force:,
 			table: .editLib, name: .editName)
+		.editLib = .editName = ""
 		}
 
 	On_Deny()
@@ -471,6 +479,7 @@ Controller
 		.pendingUpdate = false
 		update.Deny(.userText())
 		.restoreNormalButtons()
+		.editLib = .editName = ""
 		}
 
 	On_Stop()

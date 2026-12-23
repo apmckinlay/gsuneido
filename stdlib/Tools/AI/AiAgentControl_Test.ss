@@ -1,6 +1,23 @@
 // Copyright (C) 2026 Suneido Software Corp. All rights reserved worldwide.
 Test
 	{
+	Test_getApiKey()
+		{
+		getApiKey = AiAgentControl.AiAgentControl_getApiKey
+		providers = Object()
+		.SpyOn(Contributions).Return(providers)
+		Assert(getApiKey("environment-key") is: "environment-key")
+		Assert({ getApiKey("") } throws: "SoleContribution: no definition")
+
+		providers.Add(function() { false })
+		Assert({ getApiKey("") } throws: "did not provide an OpenRouter API key")
+		providers[0] = function() { "contributed-key" }
+		Assert(getApiKey("") is: "contributed-key")
+
+		providers.Add(function() { "another-key" })
+		Assert({ getApiKey("") } throws: "SoleContribution: multiple definitions")
+		}
+
 	Test_formatTime()
 		{
 		formatTime = AiAgentControl.AiAgentControl_formatTime

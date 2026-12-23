@@ -321,7 +321,7 @@ class
 		join = .getJoinItems(fields)
 		joins = Object()
 		join_tables = Object()
-		for item in join.Members()
+		for item in join.Members().Sort!() // consistent order
 			{
 			str = ""
 			field = join[item]

@@ -23,6 +23,9 @@ See also:
 : Set the error log path as if running as a client with the specified port. i.e. on Windows <appdata>/suneido<port>.err and on other systems <tempdir>/suneido<port>.err     
 **Note**: The error log path is only used when gui mode (gsuneido.exe) or when running as a service.
 
+`-fullcheck`
+: Like **-check** but slower and more thorough. It also verifies that every record can be read, that index keys match the data in the records, and that foreign keys exist.
+
 `-h[elp] -?`
 : Display a list of the valid options.
 
