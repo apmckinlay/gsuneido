@@ -74,3 +74,36 @@ func TestThreadReset(t *testing.T) {
 	assert.That(th.stack[0] != nil)
 	check()
 }
+
+func TestThreadClearUnused(t *testing.T) {
+	assert := assert.T(t)
+	th := NewThread(nil, nil)
+	th.Push(True)
+	th.Push(False)
+	th.frames[0].this = True
+	th.fp = 1
+	base := th.sp
+	fn := &SuFunc{Code: string([]byte{byte(op.True), byte(op.True),
+		byte(op.True), byte(op.Return)})}
+	th.invoke(fn, True)
+	th.sp = base
+	assert.That(th.stack[4] != nil)
+	assert.That(th.frames[1].this != nil)
+	th.stack[3] = nil // values after a nil must also be cleared
+
+	th.ClearUnused()
+	assert.This(th.sp).Is(base)
+	assert.This(th.spMax).Is(base)
+	assert.This(th.stack[0]).Is(True)
+	assert.This(th.stack[1]).Is(False)
+	for _, v := range th.stack[base:] {
+		assert.That(v == nil)
+	}
+	assert.This(th.fp).Is(1)
+	assert.This(th.fpMax).Is(1)
+	assert.This(th.frames[0].this).Is(True)
+	for i := range th.frames[1:] {
+		fr := &th.frames[1+i]
+		assert.That(fr.fn == nil && fr.this == nil && fr.locals == nil)
+	}
+}

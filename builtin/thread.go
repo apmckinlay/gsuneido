@@ -133,8 +133,10 @@ func thread_List() Value {
 
 var _ = staticMethod(thread_Sleep, "(ms) :void")
 
-func thread_Sleep(ms Value) Value {
-	time.Sleep(time.Duration(ToInt(ms)) * time.Millisecond)
+func thread_Sleep(th *Thread, args []Value) Value {
+	ms := ToInt(args[0])
+	th.ClearUnused() // so a sleeping thread doesn't keep them in memory
+	time.Sleep(time.Duration(ms) * time.Millisecond)
 	return nil
 }
 

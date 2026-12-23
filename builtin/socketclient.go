@@ -5,6 +5,7 @@ package builtin
 
 import (
 	"bufio"
+	"bytes"
 	"io"
 	"net"
 	"strconv"
@@ -85,24 +86,34 @@ func sock_Close(this Value) Value {
 
 var _ = method(sock_Read, "(nbytes=false) :false|string")
 
-func sock_Read(this, arg Value) Value {
+func sock_Read(th *Thread, this Value, args []Value) Value {
 	sc := scOpen(this)
+	th.ClearUnused() // may block, so don't keep unused references in memory
 	if sc.timeout > 0 {
 		sc.conn.SetDeadline(time.Now().Add(sc.timeout))
 		defer sc.conn.SetDeadline(noDeadline)
 	}
-	return limitedRead("socket.Read", sc.rdr, arg)
+	return limitedRead("socket.Read", sc.rdr, args[0])
 }
 
 var _ = method(sock_Readline, "() :false|string")
 
-func sock_Readline(this Value) Value {
+func sock_Readline(th *Thread, this Value, _ []Value) Value {
 	sc := scOpen(this)
+	if !lineBuffered(sc.rdr) { // avoid the overhead for bulk reads
+		th.ClearUnused() // may block, so don't keep unused references in memory
+	}
 	if sc.timeout > 0 {
 		sc.conn.SetDeadline(time.Now().Add(sc.timeout))
 		defer sc.conn.SetDeadline(noDeadline)
 	}
 	return Readline(sc.rdr, "socket.Readline: ")
+}
+
+// lineBuffered returns true if a line can be read without blocking
+func lineBuffered(rdr *bufio.Reader) bool {
+	buf, _ := rdr.Peek(rdr.Buffered())
+	return bytes.IndexByte(buf, '\n') >= 0
 }
 
 var _ = method(sock_SetTimeout, "(seconds) :void")
@@ -152,7 +163,9 @@ func sock_Writeline(this, arg Value) Value {
 var _ = method(sock_CopyTo, "(dest, nbytes = false) :number")
 
 func sock_CopyTo(th *Thread, this Value, args []Value) Value {
-	return CopyTo(th, scOpen(this).rdr, args[0], args[1])
+	sc := scOpen(this)
+	th.ClearUnused() // may block, so don't keep unused references in memory
+	return CopyTo(th, sc.rdr, args[0], args[1])
 }
 
 func (sc *suSocketClient) writer() io.Writer {

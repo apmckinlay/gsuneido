@@ -232,6 +232,18 @@ func (th *Thread) Reset() {
 	th.ClearReturnMulti()
 }
 
+// ClearUnused releases references above the top of the stack and frames.
+// It is for when a thread is about to block, possibly for a long time,
+// e.g. a SocketServer connection waiting for the next request.
+func (th *Thread) ClearUnused() {
+	clear(th.stack[th.sp:])
+	th.spMax = th.sp
+	if th.fp < th.fpMax {
+		clear(th.frames[th.fp:th.fpMax])
+		th.fpMax = th.fp
+	}
+}
+
 // ClearReturnMulti clears and resets ReturnMulti to release references.
 func (th *Thread) ClearReturnMulti() {
 	clear(th.ReturnMulti)
