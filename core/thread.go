@@ -37,16 +37,24 @@ const maxStack = 1024
 const maxFrames = 256
 
 type Thread struct {
+	thread0
 	thread1
 	thread2
 }
 
-// thread1 is the reset-able part of Thread
-type thread1 struct {
-
+// thread0 is the large part of Thread.
+// Reset only clears it if it was used.
+type thread0 struct {
 	// stack is the Value stack for arguments and expressions.
 	// The end of the slice is the top of the stack.
 	stack [maxStack]Value
+
+	// frames are the Frame's making up the call stack.
+	frames [maxFrames]Frame
+}
+
+// thread1 is the reset-able part of Thread
+type thread1 struct {
 
 	// blockReturnFrame is the parent frame of the block that is returning
 	blockReturnFrame *Frame
@@ -61,17 +69,19 @@ type thread1 struct {
 	// rules is a stack of the currently running rules, used by SuRecord
 	rules activeRules
 
-	// frames are the Frame's making up the call stack.
-	frames [maxFrames]Frame
-
 	// Quote is used by Display to request specific quotes
 	Quote int
 
 	// sp is the stack pointer, top is stack[sp-1]
 	sp int
 
-	// spMax is the "high water" mark for sp
+	// spMax is the "high water" mark for sp, as of the start of functions.
+	// i.e. it does not include expression temporaries
 	spMax int
+
+	// stackDirty is set by Push and used by Reset.
+	// All stack growth must go through Push for this to be accurate.
+	stackDirty bool
 
 	// fp is the frame pointer, top is frames[fp-1]
 	fp int
@@ -209,7 +219,14 @@ func (th *Thread) Validate() {
 // It is used by the repl and by dbms server workers.
 func (th *Thread) Reset() {
 	assert.That(len(th.rules.list) == 0)
-	th.thread1 = thread1{} // zero it
+	// Avoid unnecessary clearing because the stack and frames are large.
+	// The stack is all or nothing because spMax is not exact,
+	// it does not include expression temporaries.
+	if th.stackDirty {
+		clear(th.stack[:])
+	}
+	clear(th.frames[:th.fpMax])
+	th.thread1 = thread1{} // zero it (including stackDirty, spMax, and fpMax)
 	th.Name = str.BeforeFirst(th.Name, " ")
 	th.Suneido.Store(nil)
 	th.ClearReturnMulti()
@@ -259,6 +276,7 @@ func (th *Thread) NewPerms() *Perms {
 func (th *Thread) Push(x Value) {
 	th.stack[th.sp] = x
 	th.sp++
+	th.stackDirty = true
 }
 
 // Pop pops a value off the value stack

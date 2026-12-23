@@ -66,9 +66,8 @@ func BenchmarkJit(b *testing.B) {
 var hundred = SuInt16(100)
 
 func jitfn(th *Thread) Value {
-	th.sp += 2
-	th.stack[0] = Zero // sum
-	th.stack[1] = Zero // i
+	th.Push(Zero) // sum
+	th.Push(Zero) // i
 	for {
 		th.stack[0] = OpAdd(th.stack[0], th.stack[1]) // sum += i
 		th.stack[1] = OpAdd(th.stack[1], One)         // ++i
