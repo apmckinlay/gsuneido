@@ -655,6 +655,48 @@ func TestSummarizeLookupFixedByBug(t *testing.T) {
 		"a=5 m=30 n=4")
 }
 
+// TestMissingRuleKnownBug documents a known bug.
+// If only one source of a union (or minus, intersect, or leftjoin) has a rule,
+// the optimizer treats it as "" on rows from the other source,
+// but it is actually evaluated, so the results can be wrong.
+//
+// It is not fixed because existing queries could depend on the behavior.
+// Treating it as "" often eliminates the other source,
+// which makes the query updateable, faster, and able to be used by a cursor.
+func TestMissingRuleKnownBug(t *testing.T) {
+	t.Skip("known bug")
+	Global.TestDef("Rule_reviewrule",
+		compile.Constant("function() { return .b }"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create stored (k, b, reviewrule) key(k)")
+	db.act("insert { k: 1, b: 0, reviewrule: 5 } into stored")
+	db.adm("create derived (k, b, Reviewrule) key(k)")
+	db.act("insert { k: 2, b: 5 } into derived")
+	db.adm("create omitted (k, b) key(k)")
+	db.act("insert { k: 3, b: 5 } into omitted")
+	db.act("insert { k: 4, b: 6 } into omitted")
+	test := func(query, expected string) {
+		t.Helper()
+		tran := db.NewReadTran(AllPerms)
+		th := &Thread{}
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		var ks []string
+		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
+			ks = append(ks, row.GetVal(q.Header(), "k", th, nil).String())
+		}
+		slices.Sort(ks)
+		assert.T(t).Msg(String(q)).This(strings.Join(ks, " ")).Is(expected)
+	}
+	// where moved into the sources
+	test("derived union omitted where reviewrule is 5", "2 3")
+	test("(stored union derived) union omitted where reviewrule is 5", "1 2 3")
+	// fixed
+	test("(derived where reviewrule is 5) union omitted where reviewrule is 6",
+		"4")
+}
+
 func TestProjectNoneHashProject(t *testing.T) {
 	// ProjectNone must pass the thread to its source,
 	// a hash project (project-map) requires it

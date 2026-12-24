@@ -360,6 +360,9 @@ func (w *Where) Transform() Query {
 	case *Union:
 		// distribute where over union
 		// need project because Union Columns is the union
+		// BUG: project replaces missing columns with ""
+		// but a missing rule is still evaluated on the union's rows,
+		// see TestMissingRuleKnownBug
 		src1 := NewWhere(q.source1, w.project(q.source1), w.t)
 		src2 := NewWhere(q.source2, w.project(q.source2), w.t)
 		return NewUnion(src1, src2).Transform()

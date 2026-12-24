@@ -737,7 +737,9 @@ func fuzzUnion(ft *FT) Query {
 func newCompatibleQS(ft *FT) (Query, Query) {
 	rnd := ft.rnd
 	if rnd.IntN(5) == 3 {
-		return ft.NewFuzzTable(), ft.NewFuzzTable()
+		// NoRules to avoid a rule on only one source, which is a known bug,
+		// see TestMissingRuleKnownBug. (The sources below share their rules.)
+		return ft.newFT().NoRules().Build(), ft.newFT().NoRules().Build()
 	}
 
 	b := ft.newFT().Sizes(73, 5, 5).construct()

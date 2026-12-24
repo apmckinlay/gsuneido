@@ -58,6 +58,7 @@ type buildFT struct {
 	cardinality map[string]int
 	data        [][]string
 	noEmptyKey  bool
+	noRules     bool
 	ruleCols    []string
 }
 
@@ -118,6 +119,11 @@ func (b *buildFT) Prefix(prefix string) *buildFT {
 
 func (b *buildFT) NoEmptyKey() *buildFT {
 	b.noEmptyKey = true
+	return b
+}
+
+func (b *buildFT) NoRules() *buildFT {
+	b.noRules = true
 	return b
 }
 
@@ -208,7 +214,7 @@ func (b *buildFT) makeColumns() {
 		b.cardinality[col] = 1 + b.rnd.IntN(1009)
 	}
 
-	if !b.noEmptyKey && b.rnd.IntN(2) == 0 {
+	if !b.noEmptyKey && !b.noRules && b.rnd.IntN(2) == 0 {
 		nrule := 1 + b.rnd.IntN(ftMaxRules)
 		b.ruleCols = make([]string, 0, nrule)
 		for range nrule {
