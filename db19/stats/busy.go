@@ -12,7 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/ss"
 )
 
@@ -21,7 +23,14 @@ type BusyTally struct {
 	lock  sync.Mutex
 	busy  *ss.Sketch[string]
 	scans map[string]map[int]int
+	// the following are set by Start
+	getIndexes func(table string) [][]string
+	start      time.Time
+	stop       chan struct{} // nil if not running
+	done       chan struct{}
 }
+
+const busyInterval = 2 * time.Hour
 
 const busySize = 100 // AI recommendation
 const busyFile = "busycols.txt"
@@ -60,6 +69,49 @@ func (bt *BusyTally) ResetScans(table string) {
 	delete(bt.scans, table)
 }
 
+// Start starts a goroutine to Save periodically, until Stop.
+// It must not already be running.
+func (bt *BusyTally) Start(getIndexes func(table string) [][]string) {
+	assert.That(bt.stop == nil) // else we would lose track of the first goroutine
+	bt.getIndexes = getIndexes
+	bt.start = time.Now()
+	bt.stop = make(chan struct{})
+	bt.done = make(chan struct{})
+	go bt.run(bt.stop, bt.done)
+}
+
+func (bt *BusyTally) run(stop, done chan struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(busyInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			bt.Save(bt.getIndexes)
+		case <-stop:
+			return
+		}
+	}
+}
+
+// Stop stops the goroutine and waits for it to finish.
+// It does nothing if Start was not called.
+func (bt *BusyTally) Stop() {
+	if bt.stop != nil {
+		close(bt.stop)
+		<-bt.done
+		bt.stop = nil
+	}
+}
+
+// ExitSave does a Save if it hasn't been running long enough for a periodic one.
+// This is for testing/development. It does nothing if not running.
+func (bt *BusyTally) ExitSave() {
+	if bt.stop != nil && time.Since(bt.start) < busyInterval {
+		bt.Save(bt.getIndexes)
+	}
+}
+
 // Save appends busy columns and scanned indexes to a file.
 // getIndexes gets the indexes for a table or nil if not found
 func (bt *BusyTally) Save(getIndexes func(table string) [][]string) {
@@ -79,8 +131,10 @@ func (bt *BusyTally) Save(getIndexes func(table string) [][]string) {
 	}
 	defer f.Close()
 	w := bufio.NewWriter(f)
-	for _, e := range busy.Top() {
-		fmt.Fprintf(w, "%d\t%s\n", e.Count, e.Value)
+	if busy != nil { // nil if there have only been scans
+		for _, e := range busy.Top() {
+			fmt.Fprintf(w, "%d\t%s\n", e.Count, e.Value)
+		}
 	}
 	for table, indexCounts := range scans {
 		indexes := getIndexes(table)

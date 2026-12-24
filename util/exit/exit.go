@@ -84,7 +84,13 @@ func RunFuncs() {
 
 var progress atomics.Value[[]string]
 
+// Progress records a message to be printed if exit times out.
+// It does nothing if not exiting, e.g. when tests close databases,
+// because the messages would accumulate.
 func Progress(s string) {
+	if !exiting.Load() {
+		return
+	}
 	// log.Println("Progress:", s)
 	progress.Store(append(progress.Load(), fmt.Sprint(time.Since(t), " ", s)))
 }

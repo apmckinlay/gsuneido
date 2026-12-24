@@ -15,12 +15,20 @@ import (
 var timestamp SuDate
 var tsLock sync.Mutex
 
-// StartTimestamps is called by gsuneido.go openDbms
+var startTimestamps sync.Once
+
+// StartTimestamps is called by gsuneido.go openDb.
+// It only does anything the first time because timestamps are per process,
+// not per database. Restarting could move the timestamp backwards.
 func StartTimestamps() {
-	// start timestamp ahead one second
-	// to avoid overlap if it restarts in less than a second.
-	timestamp = Now().WithoutMs().Plus(0, 0, 0, 0, 0, 0, 990)
-	go ticker()
+	startTimestamps.Do(func() {
+		// start timestamp ahead one second
+		// to avoid overlap if it restarts in less than a second.
+		tsLock.Lock()
+		timestamp = Now().WithoutMs().Plus(0, 0, 0, 0, 0, 0, 990)
+		tsLock.Unlock()
+		go ticker()
+	})
 }
 
 // ticker runs on the dbms i.e. server or standalone, not client

@@ -88,6 +88,7 @@ loop:
 		db.persist(ep, true)
 		exit.Progress("persist finished")
 	}
+	close(ep.workChan) // after the final persist
 	close(allDone)
 }
 

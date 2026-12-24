@@ -114,3 +114,37 @@ func TestHotcolsLoadAggregates(t *testing.T) {
 	assert.That(result["t"][0] == "a" || result["t"][0] == "c")
 	assert.That(result["t"][1] == "a" || result["t"][1] == "c")
 }
+
+func TestBusyScansOnly(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var bt BusyTally
+	bt.AddScan("t", 0, 20)
+	bt.Save(func(string) [][]string { return [][]string{{"x"}} })
+	_, scans := LoadBusy()
+	assert.T(t).This(scans["t"]["x"]).Is(20)
+}
+
+func TestBusyStartStop(t *testing.T) {
+	t.Chdir(t.TempDir())
+	getIndexes := func(string) [][]string { return [][]string{{"x"}} }
+	saved := func() bool {
+		_, err := os.Stat(busyFile)
+		return err == nil
+	}
+	var bt BusyTally
+	bt.AddScan("t", 0, 20)
+	bt.Stop() // not started, should do nothing
+	bt.ExitSave()
+	assert.T(t).That(!saved())
+	bt.Start(getIndexes)
+	bt.Stop()
+	bt.Stop()
+	bt.ExitSave() // stopped, should do nothing
+	assert.T(t).That(!saved())
+	bt.Start(getIndexes) // can restart after Stop
+	assert.T(t).This(func() { bt.Start(getIndexes) }).Panics("ASSERT FAILED")
+	bt.ExitSave()
+	bt.Stop()
+	_, scans := LoadBusy()
+	assert.T(t).This(scans["t"]["x"]).Is(20)
+}

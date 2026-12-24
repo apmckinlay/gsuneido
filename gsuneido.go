@@ -223,7 +223,7 @@ func main() {
 			sendErrorLog(mainThread.Dbms(), mainThread.SessionId(""))
 		}
 	} else { // standalone
-		dbmsLocal := openDbms()
+		dbmsLocal := startDbms()
 		mainThread.SetDbms(dbms.Unauth(dbmsLocal))
 		if options.WebServer {
 			options.DbStatus.Store("")
@@ -305,7 +305,7 @@ func sendErrorLog(d IDbms, sessionId string) {
 
 // runServer does not return
 func runServer() {
-	dbmsLocal := openDbms()
+	dbmsLocal := startDbms()
 	mainThread.SetDbms(dbms.Unauth(dbmsLocal))
 	startHttpStatus(dbmsLocal)
 	run("Init()")
@@ -322,11 +322,39 @@ func stopServer() {
 	exit.Progress("server stopped")
 }
 
-func openDbms() *dbms.DbmsLocal {
+// startDbms opens the database for the lifetime of the process.
+// It must only be called once because it registers exit functions.
+func startDbms() *dbms.DbmsLocal {
 	startstop := mode != "gui" && !isTerminal(os.Stderr)
 	if startstop {
 		log.Println("start")
 	}
+	db := openDb()
+	db.StartBusy()
+	exit.Add("close database", func() {
+		exit.Progress("database closing")
+		db.CloseKeepMapped() // keep mapped to avoid errors during shutdown
+		exit.Progress("database closed")
+		if startstop {
+			heap := builtin.HeapSys()
+			log.Println("stop, heap:", heap/(1024*1024), "mb,",
+				"in use:", heapInUse()/(1024*1024), "mb,",
+				"goroutines:", runtime.NumGoroutine())
+		}
+	})
+	// separate from "close database" so an error doesn't prevent closing,
+	// and added after it so that it runs before it
+	exit.Add("busy", db.ExitBusy)
+	// go checkState()
+	return dbms.NewDbmsLocal(db)
+}
+
+// openDbms is for tests and benchmarks, it can be opened and closed repeatedly
+func openDbms() *dbms.DbmsLocal {
+	return dbms.NewDbmsLocal(openDb())
+}
+
+func openDb() *db19.Database {
 	var err error
 	db, err := db19.OpenDatabase("suneido.db")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -356,19 +384,7 @@ func openDbms() *dbms.DbmsLocal {
 	SetNewPackFormat(db.NewFormat())
 	db19.StartTimestamps()
 	db19.StartConcur(db, persistInterval())
-	exit.Add("close database", func() {
-		exit.Progress("database closing")
-		db.CloseKeepMapped() // keep mapped to avoid errors during shutdown
-		exit.Progress("database closed")
-		if startstop {
-			heap := builtin.HeapSys()
-			log.Println("stop, heap:", heap/(1024*1024), "mb,",
-				"in use:", heapInUse()/(1024*1024), "mb,",
-				"goroutines:", runtime.NumGoroutine())
-		}
-	})
-	// go checkState()
-	return dbms.NewDbmsLocal(db)
+	return db
 }
 
 func heapInUse() uint64 {
