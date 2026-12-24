@@ -99,6 +99,7 @@ func generateExamples(toolName string, params []stringParam) []map[string]any {
 		examples = []map[string]any{
 			{"code": "1 + 2"},
 			{"code": "Date.Now()"},
+			{"code": "QueryDo('delete tmp')", "update": true},
 			{"code": "result = []\nfor (i = 0; i < 10; i++)\n\tresult.Add(i)\nresult"},
 		}
 	case "suneido_check_code":

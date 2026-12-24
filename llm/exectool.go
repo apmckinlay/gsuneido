@@ -21,23 +21,41 @@ var _ = addTool(toolSpec{
 	name: "suneido_execute",
 	description: "Executes Suneido code for its result or side effects.\n" +
 		"Use this for calculations, data manipulation, or system commands.\n" +
+		"By default the database is read-only: update transactions,\n" +
+		"schema changes, and ServerEval are refused.\n" +
+		"Set update to true only if the code needs these;\n" +
+		"the user must approve the code before it runs.\n" +
+		"Use the code tools to change libraries.\n" +
 		"Errors will include the call stack trace",
-	params: []stringParam{{name: "code", required: true,
-		description: "Suneido code to execute (as the body of a function)"}},
+	params: []stringParam{
+		{name: "code", required: true,
+			description: "Suneido code to execute (as the body of a function)"},
+		{name: "update", kind: paramBool,
+			description: "Allow database changes, requires user approval (default false)"},
+	},
 	summarize: func(args map[string]any) string {
 		code := argString(args, "code")
 		trimmed := strings.TrimSpace(code)
-		if strings.Contains(trimmed, "\n") || strings.Contains(trimmed, "\r") {
-			return mdSummary("Execute") + "\n" + summarizeCodeBlock(code)
+		label := ""
+		// optionalBool (not argBool) to match what the handler accepts
+		if update, _ := optionalBool(args, "update", false); update {
+			label = "update"
 		}
-		return mdSummary("Execute", mdInline(trimmed))
+		if strings.Contains(trimmed, "\n") || strings.Contains(trimmed, "\r") {
+			return mdSummary("Execute", label) + "\n" + summarizeCodeBlock(code)
+		}
+		return mdSummary("Execute", label, mdInline(trimmed))
 	},
 	handler: func(ctx context.Context, args map[string]any) (any, error) {
 		code, err := requireString(args, "code")
 		if err != nil {
 			return nil, err
 		}
-		return execTool(ctx, code)
+		update, err := optionalBool(args, "update", false)
+		if err != nil {
+			return nil, err
+		}
+		return execTool(ctx, code, update)
 	},
 })
 
@@ -54,12 +72,17 @@ type execOutput struct {
 	Print    string       `json:"print,omitempty" jsonschema:"output from Print calls"`
 }
 
-func execTool(ctx context.Context, code string) (result execOutput, err error) {
+// execTool compiles and runs code.
+// The database is read-only unless update is true, which requires approval.
+func execTool(ctx context.Context, code string, update bool) (result execOutput, err error) {
 	var savedCode string
 	var th *core.Thread
 	defer func() {
 		if r := recover(); r != nil {
 			msg := convertPositions(fmt.Sprintf("%v", r), savedCode)
+			if !update && strings.Contains(msg, "not allowed (read-only)") {
+				msg += "\nIf this is required, use update: true (requires user approval)"
+			}
 			if th != nil {
 				if stack := th.StackString(6); stack != "" {
 					msg += "\n" + strings.TrimRight(stack, "\n")
@@ -69,7 +92,11 @@ func execTool(ctx context.Context, code string) (result execOutput, err error) {
 		}
 	}()
 
-	th = toolThread(ctx)
+	if update {
+		th = toolThread(ctx)
+	} else {
+		th = readOnlyToolThread(ctx)
+	}
 	defer th.Close()
 
 	printed := capturePrint(th)
@@ -84,6 +111,13 @@ func execTool(ctx context.Context, code string) (result execOutput, err error) {
 		warnings[i] = convertPositions(w, src)
 	}
 	fn := v.(*core.SuFunc)
+
+	// after compiling, so the user isn't asked to approve invalid code
+	if update {
+		if err := requireApproval(ctx, "execTool", "", code); err != nil {
+			return execOutput{}, err
+		}
+	}
 
 	res := th.Call(fn)
 	results := []execResult{}

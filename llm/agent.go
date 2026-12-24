@@ -568,7 +568,7 @@ func (agent *Agent) executeSingleToolCall(ctx context.Context, tc ToolCall) {
 	}
 	callDisplay = ensureTrailingNewlines(callDisplay, 2)
 	var approvalText string
-	if agent.needsApproval(tc.Function.Name) {
+	if agent.mayNeedApproval(tc.Function.Name) {
 		agent.emit("tool", callDisplay)
 		approval := newToolApproval()
 		approvalFn := func(before, after string) (bool, error) {
@@ -628,8 +628,11 @@ func (agent *Agent) waitForApproval(ctx context.Context, approval *ToolApproval)
 	return true, decision.text, nil
 }
 
-func (*Agent) needsApproval(toolName string) bool {
-	return strings.HasPrefix(toolName, "suneido_create_") ||
+// mayNeedApproval returns whether a tool could call requireApproval.
+// The tool decides whether to actually ask e.g. execute only does for update.
+func (*Agent) mayNeedApproval(toolName string) bool {
+	return toolName == "suneido_execute" ||
+		strings.HasPrefix(toolName, "suneido_create_") ||
 		strings.HasPrefix(toolName, "suneido_delete_") ||
 		strings.HasPrefix(toolName, "suneido_edit_")
 }

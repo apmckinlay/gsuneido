@@ -145,3 +145,37 @@ func TestBuiltinDatabasePerms(t *testing.T) {
 	th.SetPerms(AllPerms)
 	th.Call(fn)
 }
+
+func TestReadOnlyInspection(t *testing.T) {
+	assert := assert.T(t)
+	db := db19.CreateDb(stor.HeapStor(8192))
+	defer db.Close()
+	local := dbms.NewDbmsLocal(db)
+	local.AdminTest("create tmp (k) key(k)")
+	th := NewThread(local, AllPerms)
+	query := SuStr("tmp where k is 1")
+	run := func(src string) Value {
+		return th.Call(compile.Constant("function (query) { "+src+" }"), query)
+	}
+	formatted := run("FormatQuery(query)")
+
+	th.SetDbms(dbms.ReadOnly(local))
+	assert.This(run("FormatQuery(query)")).Is(formatted)
+	assert.This(run("Database.Corrupted?()")).Is(False)
+	assert.This(run("Query.Parse(query).type")).Is(SuStr("where"))
+	assert.This(run("Query.Parse(query).source.name")).Is(SuStr("tmp"))
+	// explicit ServerEval should not recurse
+	assert.This(run("ServerEval('FormatQuery', query)")).Is(formatted)
+	assert.This(run("ServerEval('Database.Corrupted?')")).Is(False)
+
+	refused := func(src, expected string) {
+		t.Helper()
+		assert.Msg(src).This(func() { run(src) }).Panics(expected)
+		th.Reset()
+	}
+	refused("Database.Dump('tmp')", "not allowed (read-only)")
+	refused("Database.Load('tmp')", "not allowed (read-only)")
+	refused("Database('destroy tmp')", "not allowed (read-only)")
+	refused("Database.ClearStats()", "only supported for local")
+	refused("Database.RegenStats()", "only supported for local")
+}

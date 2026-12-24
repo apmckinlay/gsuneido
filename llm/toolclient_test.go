@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/db19"
@@ -289,4 +290,133 @@ func intStr(n int) string {
 		b[i] = '-'
 	}
 	return string(b[i:])
+}
+
+func TestExecToolReadOnlyDbms(t *testing.T) {
+	assert := assert.T(t)
+	db := db19.CreateDb(stor.HeapStor(8192))
+	defer db.Close()
+	db.CheckerSync()
+	db19.StartConcur(db, 50*time.Millisecond)
+	query.DoAdminTest(db, "create tbl (a) key(a)")
+	parent := core.NewThread(dbms.NewDbmsLocal(db), core.AllPerms)
+	client, err := NewToolClient(parent)
+	assert.This(err).Is(nil)
+	defer client.Close()
+
+	// Register thread-aware primitives without importing builtin,
+	// which imports llm.
+	def := func(name string, fn func(th *core.Thread)) {
+		old := core.Global.GetIfPresent(name)
+		t.Cleanup(func() { core.Global.TestDef(name, old) })
+		core.Global.TestDef(name, &core.SuBuiltinRaw{
+			Fn: func(th *core.Thread, _ *core.ArgSpec, _ []core.Value) core.Value {
+				fn(th)
+				return core.True
+			},
+			ParamSpec: core.ParamSpec0,
+		})
+	}
+	def("LlmTestRead", func(th *core.Thread) {
+		tran := th.Dbms().Transaction(false, th.Perms())
+		defer tran.Complete()
+		q := tran.Query("tbl", nil)
+		defer q.Close()
+		q.Get(th, core.Next)
+	})
+	def("LlmTestUpdate", func(th *core.Thread) {
+		tran := th.Dbms().Transaction(true, th.Perms())
+		defer tran.Complete()
+		tran.Action(th, "insert { a: 1 } into tbl")
+	})
+	def("LlmTestReadTranAction", func(th *core.Thread) {
+		tran := th.Dbms().Transaction(false, th.Perms())
+		defer tran.Complete()
+		tran.Action(th, "insert { a: 1 } into tbl")
+	})
+	def("LlmTestAdmin", func(th *core.Thread) {
+		th.Dbms().Admin("destroy tbl", th.Sviews(), th.Perms())
+	})
+	def("LlmTestExec", func(th *core.Thread) {
+		th.Dbms().Exec(th, core.SuObjectOf(core.StrVal("Date")))
+	})
+	def("LlmTestChild", func(th *core.Thread) {
+		child := th.NewChild()
+		defer child.Close()
+		child.Dbms().Transaction(true, child.Perms())
+	})
+
+	ctx := context.Background()
+	exec := func(code string) error {
+		_, err := client.CallTool(ctx, "suneido_execute",
+			map[string]any{"code": code})
+		return err
+	}
+	assert.This(exec("LlmTestRead()")).Is(nil)
+	for _, fn := range []string{"LlmTestUpdate", "LlmTestReadTranAction",
+		"LlmTestAdmin", "LlmTestExec", "LlmTestChild"} {
+		err := exec(fn + "()")
+		assert.Msg(fn).That(err != nil && strings.Contains(err.Error(), "read-only"))
+		// update would not help a write in a read-only transaction
+		assert.Msg(fn).This(strings.Contains(err.Error(), "use update: true")).
+			Is(fn != "LlmTestReadTranAction")
+	}
+	// no hint for other errors
+	err = exec("throw 'other'")
+	assert.That(err != nil && !strings.Contains(err.Error(), "use update: true"))
+
+	// update refused if not approved
+	var asked []string
+	allow := false
+	ctx = context.WithValue(ctx, approvalFnKey{},
+		func(before, after string) (bool, error) {
+			assert.This(before).Is("")
+			asked = append(asked, after)
+			return allow, nil
+		})
+	execUpdate := func(code string, update any) error {
+		_, err := client.CallTool(ctx, "suneido_execute",
+			map[string]any{"code": code, "update": update})
+		return err
+	}
+	err = execUpdate("LlmTestUpdate()", true)
+	assert.That(err != nil && strings.Contains(err.Error(), "DENIED"))
+	assert.This(asked).Is([]string{"LlmTestUpdate()"})
+
+	// not asked for read-only, invalid code, or invalid update
+	asked = nil
+	assert.This(execUpdate("LlmTestRead()", false)).Is(nil)
+	assert.That(execUpdate("LlmTestUpdate()", false) != nil)
+	assert.That(execUpdate("if true", true) != nil)
+	assert.That(execUpdate("LlmTestUpdate()", "maybe") != nil)
+	assert.This(len(asked)).Is(0)
+
+	// nothing was changed
+	tran := parent.Dbms().Transaction(false, core.AllPerms)
+	defer tran.Complete()
+	q := tran.Query("tbl", nil)
+	defer q.Close()
+	row, _, _ := q.Get(parent, core.Next)
+	assert.That(row.Eof())
+
+	// update allowed once approved
+	allow = true
+	assert.This(execUpdate("LlmTestUpdate()", true)).Is(nil)
+	assert.This(asked).Is([]string{"LlmTestUpdate()"})
+	tran2 := parent.Dbms().Transaction(false, core.AllPerms)
+	defer tran2.Complete()
+	q2 := tran2.Query("tbl", nil)
+	defer q2.Close()
+	row, _, _ = q2.Get(parent, core.Next)
+	assert.That(!row.Eof())
+
+	// approval does not carry over to the next call
+	err = exec("LlmTestUpdate()")
+	assert.That(err != nil && strings.Contains(err.Error(), "read-only"))
+
+	// the other tools are not read-only (the code tools need to write)
+	th := toolThread(context.WithValue(ctx, toolThreadKey{}, client.thread))
+	defer th.Close()
+	_, ok := th.Dbms().(*dbms.DbmsReadOnly)
+	assert.That(!ok)
 }

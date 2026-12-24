@@ -746,6 +746,38 @@ func TestAgentWaitForApproval(t *testing.T) {
 	})
 }
 
+func TestAgentExecuteApproval(t *testing.T) {
+	assert := assert.T(t)
+	asked := 0
+	agent := NewAgent(testToolThread(), "", "", "", "",
+		func(_, _ string, approval *ToolApproval) {
+			if approval != nil {
+				asked++
+				assert.This(approval.Before).Is("")
+				assert.This(approval.After).Is("1 + 2")
+				if asked == 1 {
+					approval.Allow("")
+				} else {
+					approval.Deny("not now")
+				}
+			}
+		}, func() {}, func() {})
+	run := func(args string) string {
+		agent.executeSingleToolCall(context.Background(), ToolCall{
+			Function: ToolCallFunction{Name: "suneido_execute", Arguments: args}})
+		return agent.history[len(agent.history)-1].Content
+	}
+	assert.That(strings.Contains(run(`{"code":"1 + 2"}`), `"value":"3"`))
+	assert.This(asked).Is(0)
+	update := `{"code":"1 + 2","update":true}`
+	assert.That(strings.Contains(run(update), `"value":"3"`))
+	assert.This(asked).Is(1)
+	result := run(update)
+	assert.This(asked).Is(2)
+	assert.That(strings.Contains(result, "DENIED"))
+	assert.That(strings.Contains(result, "USER FEEDBACK: not now"))
+}
+
 func TestCapTrailingNewlines(t *testing.T) {
 	assert := assert.T(t)
 	// no trailing newlines - unchanged

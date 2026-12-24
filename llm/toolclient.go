@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/apmckinlay/gsuneido/core"
+	"github.com/apmckinlay/gsuneido/dbms"
 )
 
 // Tool represents a tool definition for LLM function calling.
@@ -97,6 +98,15 @@ type toolThreadKey struct{}
 func toolThread(ctx context.Context) *core.Thread {
 	parent, _ := ctx.Value(toolThreadKey{}).(*core.Thread)
 	return parent.NewChild()
+}
+
+// readOnlyToolThread is like toolThread but the new thread's dbms is
+// read-only, so code it runs (and threads it starts) can't change the database.
+func readOnlyToolThread(ctx context.Context) *core.Thread {
+	parent, _ := ctx.Value(toolThreadKey{}).(*core.Thread)
+	tc := parent.Context()
+	tc.Dbms = dbms.ReadOnly(tc.Dbms)
+	return tc.NewThread()
 }
 
 func (c *ToolClient) getTool(name string) (localTool, bool) {

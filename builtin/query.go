@@ -215,14 +215,15 @@ func sqs_GetSort(arg Value) Value {
 var _ = staticMethod(sqs_Parse, "(parse :string) :unknown")
 
 func sqs_Parse(th *Thread, args []Value) Value {
-	dbms, ok := th.Dbms().(*dbms.DbmsLocal)
+	t := th.Dbms().Transaction(false, th.Perms())
+	defer t.Complete()
+	// check the transaction rather than the dbms, to allow dbms.ReadOnly
+	qt, ok := t.(qry.QueryTran)
 	if !ok {
 		panic("Query.Parse requires a local database")
 	}
-	t := dbms.Transaction(false, th.Perms())
-	defer t.Complete()
 	query := ToStr(args[0])
-	q := qry.JustParse(t.(qry.QueryTran), query)
+	q := qry.JustParse(qt, query)
 	return qry.NewSuQueryNode(q)
 }
 
