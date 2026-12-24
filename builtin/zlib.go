@@ -7,6 +7,7 @@ import (
 	"compress/zlib"
 	"io"
 	"strings"
+	"sync"
 
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/util/assert"
@@ -36,10 +37,19 @@ var zlibMethods = methods("zlib")
 
 var _ = staticMethod(zlib_Compress, "(string :string) :string")
 
+// zlibWriters reuses writers since each zlib.NewWriter allocates over 1 MB.
+// suneido.js compresses most websocket responses so this matters.
+var zlibWriters = sync.Pool{New: func() any { return zlib.NewWriter(io.Discard) }}
+
 func zlib_Compress(arg Value) Value {
 	s := ToStr(arg)
 	var sb strings.Builder
-	w := zlib.NewWriter(&sb)
+	w := zlibWriters.Get().(*zlib.Writer)
+	defer func() {
+		w.Reset(io.Discard) // so the pool doesn't retain the output
+		zlibWriters.Put(w)
+	}()
+	w.Reset(&sb)
 	n, err := io.WriteString(w, s)
 	if err != nil {
 		panic("Zlib.Compress: " + err.Error())
