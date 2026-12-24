@@ -278,9 +278,10 @@ func (p *Project) Transform() Query {
 		if len(cols) == 0 { // no summaries left
 			srcHdr := q.source.Header()
 			if slices.ContainsFunc(p.columns, func(col string) bool {
-				return !srcHdr.HasField(col)
+				return !srcHdr.HasField(col) || isForward(q.source, col)
 			}) {
-				// summarize stores the values of by columns that are rules.
+				// summarize stores the values of by columns that are rules
+				// (or forward references to rules).
 				// Without it they would be evaluated after the project
 				// (or rename) has removed the rule or its dependencies.
 				break
@@ -323,6 +324,29 @@ func (p *Project) Transform() Query {
 		// Intersect and Minus are not eligible
 	}
 	return p.transform(src)
+}
+
+// isForward returns whether col could be an Extend forward reference to a rule.
+// The header has these as fields, but they are not evaluated until read.
+func isForward(q Query, col string) bool {
+	switch q := q.(type) {
+	case *Extend:
+		if i := slices.Index(q.cols, col); i != -1 {
+			_, ok := q.fwd[i]
+			return ok
+		}
+	case *Rename:
+		col = q.renameRev([]string{col})[0]
+	case *Summarize:
+		if !q.wholeRow || slices.Contains(q.cols, col) {
+			return false // summarize stores values
+		}
+	}
+	if q2, ok := q.(q2i); ok && isForward(q2.Source2(), col) {
+		return true
+	}
+	q1, ok := q.(q1i)
+	return ok && isForward(q1.Source(), col)
 }
 
 func (p *Project) splitOver(q2 *Query2) (Query, Query) {

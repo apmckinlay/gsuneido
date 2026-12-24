@@ -771,4 +771,13 @@ func TestProjectSummarizeRuleBug(t *testing.T) {
 	test(sum+"sumrule", "sumrule=5 | sumrule=6")
 	// no rule in the project so the summarize can still be discarded
 	test(sum+"c", "c=7")
+	// extend of a rule is a field, but it holds a reference to the rule
+	const ext = "tmp extend x = sumrule "
+	test(ext+"summarize x, c, min k project x, c", "x=5 c=7 | x=6 c=7")
+	test(ext+"summarize x, c, min k project x", "x=5 | x=6")
+	test(ext+"rename x to y summarize y, c, min k project y", "y=5 | y=6")
+	test(ext+"where c is 7 extend z = x summarize z, c, min k project z",
+		"z=5 | z=6")
+	test("("+ext+"remove sumrule) join by(k) (tmp project k) "+
+		"summarize x, c, min k project x", "x=5 | x=6")
 }
