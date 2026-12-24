@@ -276,6 +276,15 @@ func (p *Project) Transform() Query {
 			}
 		}
 		if len(cols) == 0 { // no summaries left
+			srcHdr := q.source.Header()
+			if slices.ContainsFunc(p.columns, func(col string) bool {
+				return !srcHdr.HasField(col)
+			}) {
+				// summarize stores the values of by columns that are rules.
+				// Without it they would be evaluated after the project
+				// (or rename) has removed the rule or its dependencies.
+				break
+			}
 			return newProject(q.source, p.columns).Transform()
 		}
 		if len(q.by) == 0 && len(cols) == 1 &&

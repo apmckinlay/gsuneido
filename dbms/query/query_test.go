@@ -609,3 +609,39 @@ func TestProjectNoneHashProject(t *testing.T) {
 	q, _, _ = Setup(q, ReadMode, tran)
 	assert.T(t).That(queryAll2(q) != "")
 }
+
+// A project of a summarize must not discard the summarize
+// if it is what makes a rule column physical.
+func TestProjectSummarizeRuleBug(t *testing.T) {
+	Global.TestDef("Rule_sumrule",
+		compile.Constant("function() { return .b }"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create tmp (k, b, c, Sumrule) key(k)")
+	db.act("insert { k: 1, b: 5, c: 7 } into tmp")
+	db.act("insert { k: 2, b: 6, c: 7 } into tmp")
+	db.act("insert { k: 3, b: 6, c: 7 } into tmp")
+	test := func(query, expected string) {
+		t.Helper()
+		tran := db.NewReadTran(AllPerms)
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		hdr := q.Header()
+		th := &Thread{}
+		var rows []string
+		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
+			s := ""
+			for _, col := range hdr.Columns {
+				s += col + "=" + row.GetVal(hdr, col, th, nil).String() + " "
+			}
+			rows = append(rows, strings.TrimSpace(s))
+		}
+		slices.Sort(rows)
+		assert.T(t).Msg(String(q)).This(strings.Join(rows, " | ")).Is(expected)
+	}
+	const sum = "tmp summarize sumrule, c, min k project "
+	test(sum+"sumrule, c rename sumrule to r", "r=5 c=7 | r=6 c=7")
+	test(sum+"sumrule", "sumrule=5 | sumrule=6")
+	// no rule in the project so the summarize can still be discarded
+	test(sum+"c", "c=7")
+}
