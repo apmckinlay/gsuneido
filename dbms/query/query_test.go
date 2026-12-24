@@ -678,16 +678,7 @@ func TestMissingRuleKnownBug(t *testing.T) {
 	db.act("insert { k: 4, b: 6 } into omitted")
 	test := func(query, expected string) {
 		t.Helper()
-		tran := db.NewReadTran(AllPerms)
-		th := &Thread{}
-		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
-		var ks []string
-		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
-			ks = append(ks, row.GetVal(q.Header(), "k", th, nil).String())
-		}
-		slices.Sort(ks)
-		assert.T(t).Msg(String(q)).This(strings.Join(ks, " ")).Is(expected)
+		testKeys(t, db, query, expected)
 	}
 	// where moved into the sources
 	test("derived union omitted where reviewrule is 5", "2 3")
@@ -695,6 +686,43 @@ func TestMissingRuleKnownBug(t *testing.T) {
 	// fixed
 	test("(derived where reviewrule is 5) union omitted where reviewrule is 6",
 		"4")
+}
+
+// TestSingletonRuleKnownBug documents a known bug.
+// singletonFilter only looks at stored fields,
+// so Select on a rule does not match a single row (empty key) table.
+//
+// It is not fixed because existing queries could depend on the behavior.
+func TestSingletonRuleKnownBug(t *testing.T) {
+	t.Skip("known bug")
+	Global.TestDef("Rule_singlerule",
+		compile.Constant("function() { return .k + 3 }"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create single1 (k, Singlerule) key()")
+	db.act("insert { k: 2 } into single1")
+	db.adm("create single2 (k, b) key()")
+	db.act("insert { k: 3, b: 5 } into single2")
+	db.adm("create lin (n, k, singlerule) key(n)")
+	db.act("insert { n: 1, k: 2, singlerule: 5 } into lin")
+	db.act("insert { n: 2, k: 2, singlerule: 6 } into lin")
+	db.act("insert { n: 3, k: 3, singlerule: 6 } into lin")
+	testKeys(t, db, "lin join by(k, singlerule) (single1 union single2)", "2 3")
+}
+
+// testKeys checks the k values from a query, evaluating rules
+func testKeys(t *testing.T, db heapdb, query, expected string) {
+	t.Helper()
+	tran := db.NewReadTran(AllPerms)
+	th := &Thread{}
+	q := ParseQuery(query, tran, nil)
+	q, _, _ = Setup(q, ReadMode, tran)
+	var ks []string
+	for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
+		ks = append(ks, row.GetVal(q.Header(), "k", th, nil).String())
+	}
+	slices.Sort(ks)
+	assert.T(t).Msg(String(q)).This(strings.Join(ks, " ")).Is(expected)
 }
 
 func TestProjectNoneHashProject(t *testing.T) {
