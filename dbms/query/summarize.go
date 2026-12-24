@@ -319,7 +319,15 @@ func (su *Summarize) optSeq(mode Mode, req Require) (Cost, Cost, any) {
 	// Drop them so the source sees only columns it actually has.
 	if req.use == ReqUnique {
 		req.cols = set.Difference(req.cols, su.cols)
-		dbg.Assert(func() bool { return len(req.cols) > 0 })
+		if len(req.cols) == 0 {
+			// The by columns are all fixed so there is at most one group.
+			// There is nothing to seek on so each Lookup reads the source
+			// (frac may be > 1) and filters on the computed columns.
+			dbg.Assert(func() bool { return su.source.Fixed().All(su.by) })
+			srcReq := NoneReq(float32(max(1, req.nseeks)))
+			fixcost, varcost := Optimize(su.source, mode, srcReq)
+			return fixcost, varcost, &summarizeApproach{strat: sumSeq, req: srcReq}
+		}
 	}
 	if su.unique {
 		if req.use != ReqUnique && !set.Disjoint(req.cols, su.cols) {
@@ -527,6 +535,9 @@ func (su *Summarize) Lookup(th *Thread, sels Sels) Row {
 			if slices.Contains(su.by, sel.col) {
 				bySels = append(bySels, sel)
 			}
+		}
+		if len(bySels) == 0 { // by is all fixed, see optSeq
+			return lookupViaSelectGet(su, th, sels)
 		}
 		srcRow := su.source.Lookup(th, bySels)
 		if srcRow.Eof() {

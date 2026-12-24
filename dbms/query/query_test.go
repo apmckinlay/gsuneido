@@ -619,6 +619,42 @@ func TestSummarizeWholeRowTransformBug(t *testing.T) {
 	assert.T(t).This(queryAll2(q)).Is("a=5 max_t=30 t=30")
 }
 
+// When the by columns are all fixed, a join can do a Lookup on a summarize
+// using only computed columns.
+func TestSummarizeLookupFixedByBug(t *testing.T) {
+	db := heapDb()
+	defer db.Close()
+	db.adm("create tmp (k, a, b) key(k)")
+	db.act("insert { k: 1, a: 5, b: 10 } into tmp")
+	db.act("insert { k: 2, a: 5, b: 20 } into tmp")
+	db.act("insert { k: 3, a: 6, b: 40 } into tmp")
+	db.adm("create lin (n, m) key(n)")
+	db.act("insert { n: 1, m: 20 } into lin")
+	db.act("insert { n: 2, m: 40 } into lin")
+	db.act("insert { n: 3, m: 20 } into lin")
+	db.act("insert { n: 4, m: 30 } into lin")
+	test := func(query, expected string) {
+		t.Helper()
+		// CursorMode does not allow temp indexes
+		for _, mode := range []Mode{ReadMode, CursorMode} {
+			tran := db.NewReadTran(AllPerms)
+			q := ParseQuery(query, tran, nil)
+			q, _, _ = Setup(q, mode, tran)
+			assert.T(t).Msg(String(q)).This(queryAll2(q)).Is(expected)
+		}
+	}
+	// by is not a key of the source
+	test("lin join (tmp where a is 5 summarize a, m = max b)",
+		"a=5 m=20 n=1 | a=5 m=20 n=3")
+	test("lin leftjoin (tmp where a is 5 summarize a, m = max b)",
+		"a=5 m=20 n=1 | m=40 n=2 | a=5 m=20 n=3 | m=30 n=4")
+	test("lin join (tmp where a is 9 summarize a, m = max b)", "")
+	// by is a key of the source
+	test("lin join (tmp where a is 5 summarize a, t = total b "+
+		"summarize a, m = max t)",
+		"a=5 m=30 n=4")
+}
+
 func TestProjectNoneHashProject(t *testing.T) {
 	// ProjectNone must pass the thread to its source,
 	// a hash project (project-map) requires it
