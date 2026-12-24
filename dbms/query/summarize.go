@@ -95,18 +95,31 @@ func NewSummarize(src Query, hint sumHint, by, cols, ops, ons []string) *Summari
 			str.Join(", ", set.Difference(by, src.Columns())))
 	}
 	su := &Summarize{hint: hint, by: by, cols: cols, ops: ops, ons: ons}
-	su.source = src
-	su.checkOnColumns()
-	su.unique = hasKey(by, src.Keys(), src.Fixed())
 	// if single min or max, and on is a key, then we can give the whole row
 	su.wholeRow = su.minmax1() &&
 		(slc.ContainsFn(src.Keys(), ons, set.Equal[string]) || isEmptyKey(src.Keys()))
+	return su.init(src)
+}
+
+// withSource returns a new Summarize with a transformed source.
+// It keeps wholeRow because that determines the output columns,
+// and transforming the source can change its keys.
+func (su *Summarize) withSource(src Query) *Summarize {
+	su2 := &Summarize{hint: su.hint, by: su.by,
+		cols: su.cols, ops: su.ops, ons: su.ons, wholeRow: su.wholeRow}
+	return su2.init(src)
+}
+
+func (su *Summarize) init(src Query) *Summarize {
+	su.source = src
+	su.checkOnColumns()
+	su.unique = hasKey(su.by, src.Keys(), src.Fixed())
 	su.checkSummarize()
 	sort.Stable(su)
 	su.header = su.getHeader()
 	su.keys = projectKeys(src.Keys(), su.by)
 	su.indexes = projectIndexes(src.Indexes(), su.by)
-	su.fixed = projectFixed(src.Fixed(), by)
+	su.fixed = projectFixed(src.Fixed(), su.by)
 	su.setNrows(su.getNrows())
 	su.rowSiz.Set(su.source.rowSize() + len(su.cols)*8) // ???
 	su.fast1.Set(src.fastSingle())
@@ -268,10 +281,10 @@ func (su *Summarize) Transform() Query {
 	if p, ok := src.(*Project); ok && p.unique && !su.wholeRow {
 		// remove project-copy
 		// (not for wholeRow, its output includes all the source columns)
-		return NewSummarize(p.source, su.hint, su.by, su.cols, su.ops, su.ons)
+		return su.withSource(p.source)
 	}
 	if src != su.source {
-		return NewSummarize(src, su.hint, su.by, su.cols, su.ops, su.ons)
+		return su.withSource(src)
 	}
 	return su
 }

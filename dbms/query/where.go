@@ -432,7 +432,7 @@ func (w *Where) transformSummarize(q *Summarize) Query {
 	}
 	src := NewWhere(q.source,
 		&ast.Nary{Tok: tok.And, Exprs: before}, w.t)
-	q2 := NewSummarize(src, q.hint, q.by, q.cols, q.ops, q.ons)
+	q2 := q.withSource(src)
 	if after == nil {
 		return q2.Transform()
 	}

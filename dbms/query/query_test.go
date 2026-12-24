@@ -598,6 +598,27 @@ func TestSummarizeSameNameOutput(t *testing.T) {
 		"k=2 z=two | cost=10 count=1 item=pen k=3 max_k=3 z=three")
 }
 
+// Transform must not change whether a summarize is whole row
+// because that changes the columns.
+func TestSummarizeWholeRowTransformBug(t *testing.T) {
+	db := heapDb()
+	defer db.Close()
+	db.adm("create tmp (k, a, b) key(k)")
+	db.act("insert { k: 1, a: 5, b: 10 } into tmp")
+	db.act("insert { k: 2, a: 5, b: 20 } into tmp")
+	db.act("insert { k: 3, a: 6, b: 40 } into tmp")
+	tran := db.NewReadTran(AllPerms)
+	// the where makes the source of the outer summarize a single row,
+	// but once it is moved, the inner summarize has key(a) instead of key()
+	q := ParseQuery("tmp summarize a, t = total b where a is 5 summarize max t",
+		tran, nil)
+	cols := slices.Clone(q.Columns())
+	assert.T(t).This(cols).Is([]string{"a", "t", "max_t"})
+	q, _, _ = Setup(q, ReadMode, tran)
+	assert.T(t).This(q.Columns()).Is(cols)
+	assert.T(t).This(queryAll2(q)).Is("a=5 max_t=30 t=30")
+}
+
 func TestProjectNoneHashProject(t *testing.T) {
 	// ProjectNone must pass the thread to its source,
 	// a hash project (project-map) requires it
