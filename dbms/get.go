@@ -65,6 +65,7 @@ func get(th *Thread, tran qry.QueryTran, args Value, dir Dir) (Row, *Header, str
 		panic("QueryFirst and QueryLast require sort")
 	}
 
+	qry.UnionRuleWarning(query, q)
 	q, fixcost, varcost := qry.Setup1(q, qry.ReadMode, tran)
 	qry.Warnings(query, q)
 	if dir == Strat {

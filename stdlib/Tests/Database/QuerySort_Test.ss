@@ -31,7 +31,8 @@ Test
 		.test(q $ " sort k", [[k: 1, x: 11], [k: 2, x: 22]])
 		.test(q $ " sort neg", [[k: 2, x: 22], [k: 1, x: 11]])
 
-		q = tbl $ " union " $ tbl2 $ '/* CHECKQUERY SUPPRESS: UNION NOT DISJOINT */'
+		q = "(" $ tbl $ " extend neg) union " $ tbl2 $
+			'/* CHECKQUERY SUPPRESS: UNION NOT DISJOINT */'
 		.test(q, [[k: 1], [k: 1, x: 11], [k: 2], [k: 2, x: 22]])
 		.test(q $ " sort k, x", [[k: 1], [k: 1, x: 11], [k: 2], [k: 2, x: 22]])
 		.test(q $ " sort neg, x", [[k: 2], [k: 2, x: 22], [k: 1], [k: 1, x: 11]])

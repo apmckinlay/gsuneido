@@ -5,7 +5,8 @@ function (query)
 	for sup in #(
 		"CHECKQUERY SUPPRESS: PROJECT NOT UNIQUE",
 		"CHECKQUERY SUPPRESS: UNION NOT DISJOINT",
-		"CHECKQUERY SUPPRESS: JOIN MANY TO MANY")
+		"CHECKQUERY SUPPRESS: JOIN MANY TO MANY",
+		"CHECKQUERY SUPPRESS: UNION RULE")
 		if query.Has?(sup)
 			qsups.Add("/* " $ sup $ "*/")
 	return qsups

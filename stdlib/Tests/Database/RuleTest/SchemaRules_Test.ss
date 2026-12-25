@@ -45,7 +45,7 @@ Test
 
 		query = '(' $ co $
 			' union ' $
-			' (' $ cj $ ' extend corule = cjrule) )' $
+			' (' $ cj $ ' extend corule) )' $
 			' extend include = corule is true' $
 			' where include is true
 			/* CHECKQUERY SUPPRESS: UNION NOT DISJOINT */'

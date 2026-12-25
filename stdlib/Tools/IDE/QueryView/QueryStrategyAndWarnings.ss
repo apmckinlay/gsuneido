@@ -8,7 +8,7 @@ function (query, cursor = false)
 			{|q|
 			strategy = QueryStrategy(q, formatted:)
 			}
-	catch (e, "PROJECT NOT UNIQUE|UNION NOT DISJOINT|JOIN MANY TO MANY")
+	catch (e, "PROJECT NOT UNIQUE|UNION NOT DISJOINT|JOIN MANY TO MANY|UNION RULE")
 		{
 		warnings = e.Replace(',', ', ')
 		query = QuerySuppress(query)

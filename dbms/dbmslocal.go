@@ -113,6 +113,7 @@ func (dbms *DbmsLocal) Cursor(query string, sv *Sviews, perms *Perms) ICursor {
 func buildQuery(query string, tran qry.QueryTran, sv *Sviews,
 	mode qry.Mode) (qry.Query, int, int) {
 	q := qry.ParseQuery(query, tran, sv)
+	qry.UnionRuleWarning(query, q)
 	q, fixcost, varcost := qry.Setup(q, mode, tran)
 	qry.Warnings(query, q)
 	return q, fixcost, varcost

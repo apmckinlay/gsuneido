@@ -163,10 +163,12 @@ Test
 			[k: 3])
 		list = Object()
 		// intentionally not QueryList or QueryAll
-		QueryApply(.union(tbl1, tbl2) $ " sort test_simple_default")
+		extend = " extend val = test_simple_default"
+		QueryApply(.union(tbl1 $ extend, tbl2 $ extend) $ " sort val")
 			{|x|
-			list.Add(x.test_simple_default)
+			list.Add(x.val)
 			}
+		Assert(list isSize: 3)
 		Assert(list is: list.Copy().Sort!())
 		}
 	}

@@ -14,7 +14,8 @@ func QueryHash(th *Thread, args []Value) Value {
 	query := ToStr(args[0]) + `
 		/* CHECKQUERY SUPPRESS: PROJECT NOT UNIQUE */
 		/* CHECKQUERY SUPPRESS: UNION NOT DISJOINT */
-		/* CHECKQUERY SUPPRESS: JOIN MANY TO MANY */`
+		/* CHECKQUERY SUPPRESS: JOIN MANY TO MANY */
+		/* CHECKQUERY SUPPRESS: UNION RULE */`
 	details := ToBool(args[1])
 	tran := th.Dbms().Transaction(false, th.Perms())
 	defer tran.Complete()

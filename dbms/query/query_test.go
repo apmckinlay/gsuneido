@@ -15,7 +15,9 @@ import (
 	"github.com/apmckinlay/gsuneido/db19"
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/db19/stor"
+	"github.com/apmckinlay/gsuneido/options"
 	"github.com/apmckinlay/gsuneido/util/assert"
+	"github.com/apmckinlay/gsuneido/util/regex"
 	"github.com/apmckinlay/gsuneido/util/slc"
 )
 
@@ -686,6 +688,56 @@ func TestMissingRuleKnownBug(t *testing.T) {
 	// fixed
 	test("(derived where reviewrule is 5) union omitted where reviewrule is 6",
 		"4")
+}
+
+func TestUnionRuleWarning(t *testing.T) {
+	defer options.WarningsThrow.Store(options.WarningsThrow.Load())
+	options.WarningsThrow.Store(regex.Compile("^UNION RULE"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create stored (k, b, urule) key(k)")
+	db.adm("create derived (k, b, Urule) key(k)")
+	db.adm("create omitted (k, b, b_lower!) key(k)")
+	db.adm("create lin (n, urule) key(n)")
+	check := func(query string) {
+		q := ParseQuery(query, db.NewReadTran(AllPerms), nil)
+		UnionRuleWarning(query, q)
+	}
+	warns := func(query string) {
+		t.Helper()
+		assert.T(t).This(func() { check(query) }).
+			Panics("UNION RULE on only one source: urule")
+	}
+	const un = "(derived union omitted) "
+	warns(un + "where urule is 5")
+	warns("(omitted union derived) where urule is 5")
+	warns("(stored union derived) where urule is 5")
+	warns("(derived minus omitted) where urule is 5")
+	warns("(derived intersect stored) where urule is 5")
+	warns(un + "extend x = urule $ b")
+	warns(un + "summarize urule, count")
+	warns(un + "summarize b, total urule")
+	warns(un + "sort urule")
+	warns(un + "join by(urule) lin")
+	warns("lin leftjoin by(urule) " + un)
+	warns(un + "rename b to c where c is 1 and urule is 5")
+	warns("(" + un + "union omitted) where urule is 5")
+	assert.T(t).This(func() { check(un + "rename urule to r where r is 5") }).
+		Panics("UNION RULE on only one source: r ")
+
+	// not used
+	check(un)
+	check(un + "where b is 5")
+	check(un + "remove urule extend urule = 1 where urule is 1")
+	check(un + "summarize b, urule = count where urule is 1")
+	// not only one source
+	check("(derived union derived) where urule is 5")
+	check("(derived union (omitted extend urule)) where urule is 5")
+	check("(stored union omitted) where urule is 5")
+	check("(stored union omitted) where b_lower! is 5")
+	// used within a source
+	check("(derived where urule is 5) union omitted")
+	check(un + "where urule is 5 /* CHECKQUERY SUPPRESS: UNION RULE */")
 }
 
 // TestSingletonRuleKnownBug documents a known bug.
