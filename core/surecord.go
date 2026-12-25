@@ -284,7 +284,7 @@ func (r *SuRecord) toObject() *SuObject {
 					if !r.ob.hasKey(key) {
 						if raw := r.row.Get(ri).GetRaw(fi); raw != "" {
 							if name, ok := PackedForward(raw); ok {
-								r.attachRule(f, makeFwdRule(name))
+								r.attachRule(f, r.fwdRule(f, name))
 							} else {
 								r.cache(key, Unpack(raw))
 							}
@@ -628,7 +628,7 @@ func (r *SuRecord) getIfPresent(th *Thread, keyval Value) Value {
 func (r *SuRecord) getFromRow(key string) Value {
 	if raw := r.row.GetRaw(r.hdr, key); raw != "" {
 		if name, ok := PackedForward(raw); ok {
-			r.attachRule(key, makeFwdRule(name))
+			r.attachRule(key, r.fwdRule(key, name))
 			return nil
 		}
 		val := Unpack(raw)
@@ -1103,17 +1103,36 @@ func (r *SuRecord) trace(args ...any) {
 
 //-------------------------------------------------------------------
 
-func makeFwdRule(f string) Value {
-	return fwdrule{field: StrVal(f)}
+// fwdRule returns a rule to get the value of col, a PackForward to name
+func (r *SuRecord) fwdRule(col, name string) Value {
+	prev, stale := r.row.getRaw2(r.hdr, name)
+	return fwdrule{field: StrVal(name), col: col, stale: stale, prev: prev}
 }
 
 type fwdrule struct {
 	ValueBase[fwdrule]
 	field Value
+	col   string
+	// stale means field is now something else, see [Row.staleForward]
+	stale bool
+	// prev is the packed value of the something else, for forwardWarning
+	prev string
 }
 
 func (r fwdrule) Call(th *Thread, this Value, _ *ArgSpec) Value {
-	return this.Get(th, r.field)
+	if !r.stale {
+		return this.Get(th, r.field)
+	}
+	name := ToStr(r.field)
+	var val Value
+	if rule := Global.FindName(th, "Rule_"+name); rule != nil {
+		val = th.CallThis(rule, this)
+	}
+	if val == nil {
+		val = EmptyStr
+	}
+	forwardWarning(r.col, name, r.prev, val)
+	return val
 }
 
 func (r fwdrule) Equal(other any) bool {

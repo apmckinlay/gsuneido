@@ -777,6 +777,120 @@ func testKeys(t *testing.T, db heapdb, query, expected string) {
 	assert.T(t).Msg(String(q)).This(strings.Join(ks, " ")).Is(expected)
 }
 
+// Extend stores a reference to a rule by name.
+// If something else gets that name, the reference must still mean the rule.
+func TestExtendRuleRenameBug(t *testing.T) {
+	Global.TestDef("Rule_extrule1",
+		compile.Constant("function() { return .b }"))
+	Global.TestDef("Rule_extrule2",
+		compile.Constant("function() { return .c }"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create stored (k, b, c, extrule1) key(k)")
+	db.act("insert { k: 1, b: 0, c: 0, extrule1: 5 } into stored")
+	db.adm("create derived (k, b, c, Extrule1, Extrule2) key(k)")
+	db.act("insert { k: 2, b: 5, c: 6 } into derived")
+	test := func(query, expected string) {
+		t.Helper()
+		tran := db.NewReadTran(AllPerms)
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		hdr := q.Header()
+		th := &Thread{}
+		var rows []string
+		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
+			s := ""
+			for _, col := range hdr.Columns {
+				if col == "b" || col == "c" {
+					continue
+				}
+				val := row.GetVal(hdr, col, th, nil)
+				s += col + "=" + val.String() + " "
+				assert.T(t).Msg("GetRawVal", col).
+					This(Unpack(row.GetRawVal(hdr, col, th, nil))).Is(val)
+				rec := SuRecordFromRow(row, hdr, "", nil, 0)
+				assert.T(t).Msg("SuRecord", col).
+					This(rec.Get(th, StrVal(col))).Is(val)
+			}
+			rows = append(rows, strings.TrimSpace(s))
+		}
+		slices.Sort(rows)
+		assert.T(t).Msg(String(q)).This(strings.Join(rows, " | ")).Is(expected)
+	}
+	// refers to itself
+	const store = "derived remove extrule2 extend x = extrule1 " +
+		"remove extrule1 rename x to extrule1"
+	test(store, "k=2 extrule1=5")
+	test(store+" where extrule1 is 5", "k=2 extrule1=5")
+	test(store+" where extrule1 is 6", "")
+	test("stored union ("+store+")", "k=1 extrule1=5 | k=2 extrule1=5")
+	test("stored union ("+store+") where extrule1 is 5",
+		"k=1 extrule1=5 | k=2 extrule1=5")
+	test(store+" summarize extrule1, n = count", "extrule1=5 n=1")
+	// refer to each other
+	test("derived extend x = extrule1, y = extrule2 "+
+		"remove extrule1, extrule2 rename x to extrule2, y to extrule1",
+		"k=2 extrule2=5 extrule1=6")
+	// refers to a column that is gone
+	const gone = "derived remove extrule2 extend x = extrule1 remove extrule1"
+	test(gone, "k=2 x=5")
+	test(gone+" where x is 5", "k=2 x=5")
+	test(gone+" extend y = x + 1", "k=2 x=5 y=6")
+	test(gone+" summarize t = total x", "t=5")
+	test("derived project k, b, extrule1 extend x = extrule1 "+
+		"rename extrule1 to extrule3 project k, b, x", "k=2 x=5")
+	// refers to a different stored field
+	test("derived remove extrule2 extend x = extrule1 "+
+		"remove extrule1 extend extrule1 = 9", "k=2 x=5 extrule1=9")
+}
+
+// There should be a warning if and only if
+// fixing extend of a rule changed the value.
+func TestExtendRuleWarning(t *testing.T) {
+	defer options.WarningsThrow.Store(options.WarningsThrow.Load())
+	options.WarningsThrow.Store(regex.Compile("^query extend forward"))
+	Global.TestDef("Rule_warnrule",
+		compile.Constant("function() { return .b }"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create derived (k, j, b, Warnrule) key(k)")
+	db.act("insert { k: 1, j: 1, b: 5 } into derived")
+	db.adm("create same (j, warnrule) key(j)")
+	db.act("insert { j: 1, warnrule: 5 } into same")
+	db.adm("create different (j, warnrule) key(j)")
+	db.act("insert { j: 1, warnrule: 9 } into different")
+	same := func(query string) {
+		tran := db.NewReadTran(AllPerms)
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		th := &Thread{}
+		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
+			SuRecordFromRow(row, q.Header(), "", nil, 0).Get(th, SuStr("x"))
+			for _, col := range q.Header().Columns {
+				row.GetRawVal(q.Header(), col, th, nil)
+			}
+		}
+	}
+	changed := func(query, expected string) {
+		t.Helper()
+		assert.T(t).This(func() { same(query) }).Panics(expected)
+	}
+	const ext = "derived extend x = warnrule "
+	const rem = ext + "remove warnrule "
+	same(ext)
+	same(rem)
+	same(ext + "extend y = x + 1")
+	same("(" + ext + ") join by(j, warnrule) same")
+	same("(" + rem + ") join by(j) same")
+	same("derived extend x = (warnrule) $ '' remove warnrule extend y = x")
+	changed(rem+"extend y = x + 1",
+		"query extend forward: x = warnrule, was: \"\", now: 5")
+	changed("("+rem+") join by(j) different",
+		"query extend forward: x = warnrule, was: 9, now: 5")
+	changed(rem+"rename x to warnrule",
+		"query extend forward: warnrule = warnrule, was: \"\", now: 5")
+}
+
 func TestProjectNoneHashProject(t *testing.T) {
 	// ProjectNone must pass the thread to its source,
 	// a hash project (project-map) requires it
@@ -832,4 +946,28 @@ func TestProjectSummarizeRuleBug(t *testing.T) {
 		"z=5 | z=6")
 	test("("+ext+"remove sumrule) join by(k) (tmp project k) "+
 		"summarize x, c, min k project x", "x=5 | x=6")
+}
+
+func TestProjectSummarizeRuleWarning(t *testing.T) {
+	defer options.WarningsThrow.Store(options.WarningsThrow.Load())
+	options.WarningsThrow.Store(regex.Compile("^query project summarize rule"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create tmp (k, b, c, Sumrule) key(k)")
+	setup := func(query string) {
+		tran := db.NewReadTran(AllPerms)
+		Setup(ParseQuery(query, tran, nil), ReadMode, tran)
+	}
+	warns := func(query string) {
+		t.Helper()
+		assert.T(t).This(func() { setup(query) }).
+			Panics("query project summarize rule: tmp")
+	}
+	warns("tmp summarize sumrule, c, min k project sumrule")
+	warns("tmp extend x = sumrule summarize x, c, min k project x")
+	// no rule in the project
+	setup("tmp summarize sumrule, c, min k project c")
+	// the summarize was never discarded
+	setup("tmp summarize sumrule, c, min k project sumrule, min_k")
+	setup("tmp summarize sumrule, c, min k")
 }

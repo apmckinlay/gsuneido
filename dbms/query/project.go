@@ -284,6 +284,10 @@ func (p *Project) Transform() Query {
 				// (or forward references to rules).
 				// Without it they would be evaluated after the project
 				// (or rename) has removed the rule or its dependencies.
+				//
+				// The summarize used to be discarded,
+				// the warning is to find queries that could be affected.
+				Warning("query project summarize rule:", String(p))
 				break
 			}
 			return newProject(q.source, p.columns).Transform()

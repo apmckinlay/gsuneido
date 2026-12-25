@@ -120,11 +120,12 @@ func TestSuRecordPackCaching(t *testing.T) {
 // falls back to toObject, which attaches a rule for the field,
 // rather than copying the raw forward marker into the packed record
 func TestSuRecordPackForward(t *testing.T) {
+	Global.TestDef("Rule_numrule", fwdrule{field: StrVal("num")})
 	defer SetNewPackFormat(NewPackFormat())
 	for _, newFmt := range []bool{false, true} {
 		SetNewPackFormat(newFmt)
 		var b, b2 RecordBuilder
-		b.Add(IntVal(123)).AddRaw(PackForwardTo("num"))
+		b.Add(IntVal(123)).AddRaw(PackForwardTo("numrule"))
 		b2.Add(IntVal(123))
 		hdr := NewHeader([][]string{{"num", "fwd"}}, nil)
 		r := SuRecordFromRow(NewRow(b.Build()), hdr, "", nil, 0)
@@ -134,7 +135,7 @@ func TestSuRecordPackForward(t *testing.T) {
 		packed := Pack(r)
 		assert.T(t).This(packed).Is(expected) // no fwd member
 		assert.T(t).This(r.userow).Is(false)  // converted
-		assert.T(t).This(r.attachedRules["fwd"].(fwdrule).field).Is(SuStr("num"))
+		assert.T(t).This(r.attachedRules["fwd"].(fwdrule).field).Is(StrVal("numrule"))
 		// the forward still works after packing
 		assert.T(t).This(r.Get(&Thread{}, SuStr("fwd"))).Is(IntVal(123))
 	}

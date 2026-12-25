@@ -84,12 +84,18 @@ func (row Row) String() string {
 //   - returns stored value for Fields (rule ignored)
 //   - calls rule for Columns not in Fields
 func (row Row) GetVal(hdr *Header, fld string, th *Thread, tran *SuTran) Value {
+	// only check the requested column, not the target of a PackForward,
+	// because that may have been removed or renamed
+	if !slices.Contains(hdr.Columns, fld) {
+		return EmptyStr
+	}
+	col := fld
 	for {
-		if !slices.Contains(hdr.Columns, fld) {
-			return EmptyStr
-		}
 		if raw, ok := row.getRaw2(hdr, fld); ok {
 			if name, ok := PackedForward(raw); ok {
+				if row.staleForward(hdr, name) {
+					return SuRecordFromRow(row, hdr, "", tran, 0).Get(th, StrVal(fld))
+				}
 				fld = name
 				continue
 			}
@@ -102,7 +108,11 @@ func (row Row) GetVal(hdr *Header, fld string, th *Thread, tran *SuTran) Value {
 			return StrVal(str.ToLower(ToStr(val)))
 		}
 		if hasRule(th, fld) {
-			return SuRecordFromRow(row, hdr, "", tran, 0).Get(th, StrVal(fld))
+			val := SuRecordFromRow(row, hdr, "", tran, 0).Get(th, StrVal(fld))
+			if !slices.Contains(hdr.Columns, fld) {
+				forwardWarning(col, fld, "", val) // GetVal used to return ""
+			}
+			return val
 		}
 		return EmptyStr
 	}
@@ -152,6 +162,9 @@ func getRawVal(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
 	for {
 		if raw, ok := row.getRaw2(hdr, fld); ok {
 			if name, ok := PackedForward(raw); ok {
+				if row.staleForward(hdr, name) {
+					return recGetRaw(row, hdr, fld, th, tran, rec)
+				}
 				fld = name
 				continue
 			}
@@ -163,14 +176,45 @@ func getRawVal(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
 			return lowerRaw(x)
 		}
 		if hasRule(th, fld) {
-			if *rec == nil {
-				*rec = SuRecordFromRow(row, hdr, "", tran, 0)
-			}
-			v := (*rec).Get(th, StrVal(fld))
-			return Pack(v.(Packable))
+			return recGetRaw(row, hdr, fld, th, tran, rec)
 		}
 		return ""
 	}
+}
+
+func recGetRaw(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
+	rec **SuRecord) string {
+	if *rec == nil {
+		*rec = SuRecordFromRow(row, hdr, "", tran, 0)
+	}
+	v := (*rec).Get(th, StrVal(fld))
+	return Pack(v.(Packable))
+}
+
+// staleForward returns whether the target name of a PackForward
+// now belongs to a stored field.
+// Extend only creates forwards to columns that are not stored,
+// so this means the original was removed or renamed and the name was reused.
+// Following the name would get the wrong value, or loop forever
+// if it leads back to the same field.
+func (row Row) staleForward(hdr *Header, name string) bool {
+	_, stored := row.getRaw2(hdr, name)
+	return stored
+}
+
+// forwardWarning is to find queries that were affected by fixing
+// a PackForward where the target was removed or renamed.
+// prev is the packed value that would have been returned previously.
+func forwardWarning(col, rule, prev string, val Value) {
+	if PackedIsForward(prev) {
+		prev = "" // the result from SuRecord, otherwise it was an infinite loop
+	}
+	prevVal := Unpack(prev)
+	if val.Equal(prevVal) {
+		return
+	}
+	Warning(fmt.Sprintf("query extend forward: %s = %s, was: %.50s, now: %.50s",
+		col, rule, prevVal, val))
 }
 
 func lowerRaw(x string) string {
