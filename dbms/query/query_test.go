@@ -948,6 +948,63 @@ func TestProjectSummarizeRuleBug(t *testing.T) {
 		"summarize x, c, min k project x", "x=5 | x=6")
 }
 
+// TestProjectSummarizeMerge checks that a project of a summarize
+// is combined into a single operation when possible.
+func TestProjectSummarizeMerge(t *testing.T) {
+	Global.TestDef("Rule_mergerule",
+		compile.Constant("function() { return .b }"))
+	Global.TestDef("Rule_unusedrule",
+		compile.Constant("function() { throw 'should not be evaluated' }"))
+	db := heapDb()
+	defer db.Close()
+	db.adm("create tmp (k, b, c, Mergerule, Unusedrule) key(k)")
+	db.act("insert { k: 1, b: 5, c: 7 } into tmp")
+	db.act("insert { k: 2, b: 6, c: 7 } into tmp")
+	db.act("insert { k: 3, b: 6, c: 8 } into tmp")
+	test := func(query, strategy, expected string) {
+		t.Helper()
+		tran := db.NewReadTran(AllPerms)
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		assert.T(t).This(String(q)).Is(strategy)
+		hdr := q.Header()
+		th := &Thread{}
+		var rows []string
+		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
+			s := ""
+			for _, col := range hdr.Columns {
+				s += col + "=" + row.GetVal(hdr, col, th, nil).String() + " "
+			}
+			rows = append(rows, strings.TrimSpace(s))
+		}
+		slices.Sort(rows)
+		assert.T(t).Msg(query).This(strings.Join(rows, " | ")).Is(expected)
+	}
+	// no totals, with a rule
+	test("tmp summarize mergerule, unusedrule, min k project mergerule",
+		"tmp^(k) summarize-map mergerule",
+		"mergerule=5 | mergerule=6")
+	test("tmp summarize k, mergerule, unusedrule, min c project k, mergerule",
+		"tmp^(k) summarize-seq k, mergerule",
+		"k=1 mergerule=5 | k=2 mergerule=6 | k=3 mergerule=6")
+	// no totals, no rule
+	test("tmp summarize b, unusedrule, min k project b",
+		"tmp^(k) project-map b",
+		"b=5 | b=6")
+	// the remaining by columns contain a key
+	test("tmp summarize k, b, unusedrule, count, min c project k, min_c",
+		"tmp^(k) summarize-seq k, min c",
+		"k=1 min_c=7 | k=2 min_c=7 | k=3 min_c=8")
+	// the omitted by columns do affect the grouping
+	test("tmp summarize b, c, count project b, count",
+		"tmp^(k) summarize-map b, c, count project-map b, count",
+		"b=5 count=1 | b=6 count=1")
+	// must not become a whole row summarize
+	test("tmp where k is 2 summarize k, count, min c project min_c",
+		"tmp^(k) where*1 k is 2 summarize-seq k, count, min c project-copy min_c",
+		"min_c=7")
+}
+
 func TestProjectSummarizeRuleWarning(t *testing.T) {
 	defer options.WarningsThrow.Store(options.WarningsThrow.Load())
 	options.WarningsThrow.Store(regex.Compile("^query project summarize rule"))

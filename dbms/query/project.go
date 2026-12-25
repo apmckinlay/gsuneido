@@ -288,7 +288,9 @@ func (p *Project) Transform() Query {
 				// The summarize used to be discarded,
 				// the warning is to find queries that could be affected.
 				Warning("query project summarize rule:", String(p))
-				break
+				// with no totals, summarize is a project that stores rule values
+				return NewSummarize(q.source, q.hint, p.columns,
+					nil, nil, nil).Transform()
 			}
 			return newProject(q.source, p.columns).Transform()
 		}
@@ -299,6 +301,13 @@ func (p *Project) Transform() Query {
 		}
 		if set.HasSubset(p.columns, q.by) {
 			return NewSummarize(q.source, q.hint, q.by, cols, ops, ons).Transform()
+		}
+		// If the remaining by columns still identify the source rows
+		// then the omitted ones don't affect the grouping.
+		// At least one must remain or else it could be whole row.
+		by := set.Intersect(q.by, p.columns)
+		if len(by) > 0 && hasKey(by, q.source.Keys(), q.source.Fixed()) {
+			return NewSummarize(q.source, q.hint, by, cols, ops, ons).Transform()
 		}
 	case *Rename:
 		return p.transformRename(q)

@@ -236,7 +236,9 @@ func (su *Summarize) string2() string {
 	if len(su.by) > 0 {
 		sb.WriteString(" ")
 		sb.WriteString(str.Join(", ", su.by))
-		sb.WriteString(",")
+		if len(su.cols) > 0 { // none if a project removed them
+			sb.WriteString(",")
+		}
 	}
 	sep := " "
 	for i := range su.cols {
