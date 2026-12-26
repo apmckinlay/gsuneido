@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,13 +15,10 @@ import (
 
 	"github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/db19"
-	"github.com/apmckinlay/gsuneido/db19/index/btree"
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
-	"github.com/apmckinlay/gsuneido/db19/meta"
 	"github.com/apmckinlay/gsuneido/db19/meta/schema"
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/util/assert"
-	"github.com/apmckinlay/gsuneido/util/dnum"
 )
 
 // withFormat sets the pack and index key formats for the test
@@ -37,197 +33,39 @@ func withFormat(t *testing.T, newFormat bool) {
 	core.SetNewPackFormat(newFormat)
 }
 
-func TestExponents(t *testing.T) {
-	pos4, both4, pos8, both8 := expSchemes[0], expSchemes[1], expSchemes[2], expSchemes[3]
-	assert.T(t).This(curStrMin).Is(14)
-	assert.T(t).This(pos4.strMin()).Is(24)
-	assert.T(t).This(both4.strMin()).Is(34)
-	assert.T(t).This(pos8.strMin()).Is(32)
-	assert.T(t).This(both8.strMin()).Is(50)
-	assert.T(t).This(expSchemes[4].strMin()).Is(24)
-	for _, newFormat := range []bool{false, true} {
-		withFormat(t, newFormat)
-		test := func(v core.Value, expected ...int) {
-			t.Helper()
-			p := core.PackValue(v)
-			for i, es := range expSchemes {
-				assert.T(t).Msg(v, es).This(es.saves(p)).Is(expected[i])
-			}
-		}
-		num := func(s string) core.Value {
-			return core.SuDnum{Dnum: dnum.FromStr(s)}
-		}
-		test(core.Zero, 0, 0, 0, 0, 0)
-		test(core.One, 1, 1, 1, 1, 1)
-		test(core.IntVal(-1), 0, 1, 0, 1, 1)
-		test(core.IntVal(9999), 1, 1, 1, 1, 1)
-		test(core.IntVal(10000), 0, 0, 1, 1, 1)
-		test(core.IntVal(-10000), 0, 0, 0, 1, 0)
-		test(core.IntVal(999999), 0, 0, 1, 1, 1)
-		test(core.IntVal(1000000), 0, 0, 1, 1, 0)
-		test(core.IntVal(-10), 0, 1, 0, 1, 0)
-		test(num(".1"), 1, 1, 1, 1, 1)
-		test(num(".01"), 1, 1, 1, 1, 0)
-		test(core.IntVal(100000000), 0, 0, 0, 0, 0)
-		test(num(".00001"), 1, 1, 1, 1, 0) // exponent -4
-		test(num(".000001"), 0, 0, 1, 1, 0)
-		test(num("-.000001"), 0, 0, 0, 1, 0)
-		test(core.Inf, 0, 0, 0, 0, 0)
-		test(core.NegInf, 0, 0, 0, 0, 0)
-		test(core.EmptyStr, 0, 0, 0, 0, 0)
-		test(core.True, 0, 0, 0, 0, 0)
-		test(core.SuStr("abc"), 0, 0, 0, 0, 0)
-		test(core.SuStr("\x0d"), 0, 0, 0, 0, 0) // already escaped
-		test(core.SuStr(" x"), 0, -1, 0, -1, 0)
-		test(core.SuStr("123"), 0, 0, 0, -1, 0)
-		test(core.SuStr("234"), 0, 0, 0, 0, 0)
-	}
-}
-
-func TestHeads(t *testing.T) {
-	var hk headKeys
-	add := func(keys ...string) {
-		var heads []uint64
-		for _, k := range keys {
-			hk.addSize(len(k))
-			heads = append(heads, keyHead([]byte(k)))
-		}
-		hk.addHeads(heads, true)
-	}
-	test := func(size, unique, nodes, matches int) {
-		t.Helper()
-		assert.T(t).Msg("size", size).This(hk.bySize[size]).
-			Is(headCounts{unique: unique, nodes: nodes, matches: matches})
-	}
-	add("single") // only counts for sizes
-	assert.T(t).This(hk.nkeys).Is(1)
-	assert.T(t).This(hk.nodes).Is(0)
-	add("", "a", "abc", "abd", "b", "b\x00", "xxxxxxxxy", "xxxxxxxxz")
-	assert.T(t).This(hk.nodes).Is(1)
-	assert.T(t).This(hk.hkeys).Is(8)
-	test(1, 1, 0, 1+9+4+4)
-	test(2, 2, 0, 1+1+4+4+4)
-	test(3, 4, 0, 4+4+4)
-	test(8, 4, 0, 4+4+4) // zero padding and past the end of the head
-	add("ab", "ac")
-	test(1, 1, 0, 18+4)
-	test(2, 4, 1, 14+2)
-
-	hk = headKeys{}
-	add("", strings.Repeat("x", 16), strings.Repeat("x", 17),
-		strings.Repeat("x", 300))
-	assert.T(t).This(hk.sizes[0]).Is(1)
-	assert.T(t).This(hk.sizes[16]).Is(1)
-	assert.T(t).This(hk.sizes[17]).Is(2)
-}
-
-func TestHeadCompares(t *testing.T) {
-	test := func(leaf bool, keys string, expected ...int) {
-		t.Helper()
-		var heads []uint64
-		for k := range strings.SplitSeq(keys, " ") {
-			heads = append(heads, keyHead([]byte(k)))
-		}
-		var hk headKeys
-		hk.addHeads(heads, leaf)
-		assert.T(t).This(hk.compares[:len(expected)]).Is(expected)
-	}
-	// probes for a, b, c are: b a, b, b c
-	test(true, "a b c", 5, 3, 3)
-	// tree node search does not stop at b, it goes on to c
-	test(false, "a b c", 6, 3, 3)
-	// one byte heads are no help
-	test(true, "xa xb xc", 5, 5, 3)
-	test(false, "xa xb xc", 6, 6, 3)
-	// searching for xa also has to compare xb
-	test(true, "xa xb y", 5, 4, 3)
-}
-
-func TestSplitSim(t *testing.T) {
-	// builds with the real btree builder, and checks that
-	// the simulation of the current behavior gives the same result
-	rnd := rand.New(rand.NewPCG(1, 2))
-	test := func(nkeys, groups, maxlen int) {
-		t.Helper()
-		var keys []string
-		for range nkeys {
-			b := make([]byte, rnd.IntN(maxlen))
-			for i := range b {
-				b[i] = byte('a' + rnd.IntN(3))
-			}
-			keys = append(keys, fmt.Sprintf("group%d,%s%d",
-				rnd.IntN(groups), b, rnd.IntN(1e9)))
-		}
-		slices.Sort(keys)
-		keys = slices.Compact(keys)
-		bldr := btree.NewBuilder(stor.HeapStor(64 * 1024))
-		for i, key := range keys {
-			bldr.Add(key, uint64(i+1))
-		}
-		bt := bldr.Finish()
-
-		ss := &splitStat{}
-		for i, m := range splitMins {
-			ss.sims[i].min = m
-		}
-		ix := &Index{Index: &schema.Index{Columns: []string{"a"}}}
-		var leaves, leafBytes, prefixes int
-		var heads headStat
-		tbl := &Table{Schema: &meta.Schema{}}
-		bt.Walk(func(nd btree.Node) {
-			ss.VisitNode(tbl, ix, nd)
-			heads.VisitNode(tbl, ix, nd)
-			if nd.IsLeaf() {
-				leaves++
-				leafBytes += nd.Size()
-				prefixes += nd.PrefixLen()
-			}
-		})
-		ss.finish()
-		now := ss.sims[0].counts[singleField]
-		assert.T(t).This(now.leaves).Is(leaves)
-		assert.T(t).This(now.leafBytes).Is(leafBytes)
-		assert.T(t).This(now.prefixes).Is(prefixes)
-		assert.T(t).This(now.nseps).Is(leaves - 1)
-		assert.T(t).This(now.leaf.compares).Is(heads.leafTail.compares)
-		for i := range ss.sims {
-			sc := ss.sims[i].counts[singleField]
-			assert.T(t).This(sc.keys).Is(len(keys))
-			assert.T(t).This(sc.nseps).Is(sc.leaves - 1)
-			assert.T(t).That(sc.leaves >= leaves)
-			assert.T(t).This(len(ss.sims[i].keys)).Is(0)
-			assert.T(t).This(ss.sims[i].keysLen).Is(0)
-		}
-	}
-	test(1, 1, 5)
-	test(100, 1, 5)
-	test(5000, 50, 10)
-	test(5000, 5, 400) // limited by node size
-	test(3000, 3, 2000)
-}
-
-func TestLeafEnd(t *testing.T) {
-	test := func(min, next, expected int, common ...int) {
-		t.Helper()
-		sim := splitSim{min: min, common: common, keys: make([]string, len(common))}
-		assert.T(t).This(sim.leafEnd(next)).Is(expected)
-	}
-	test(100, 9, 10, 0, 5, 5, 5, 5, 5, 5, 5, 1, 5)
-	test(80, 9, 8, 0, 5, 5, 5, 5, 5, 5, 5, 1, 5)
-	test(90, 9, 9, 0, 5, 5, 5, 5, 5, 5, 5, 1, 5)  // 8 is outside the range
-	test(80, 1, 10, 0, 5, 5, 5, 5, 5, 5, 5, 1, 5) // tied, so fullest
-	test(50, 9, 1, 0)
+// withRegistry gives the test its own empty registry,
+// so tests don't depend on which statistics currently exist
+func withRegistry(t *testing.T) {
+	saved := registry
+	t.Cleanup(func() { registry = saved })
+	registry = nil
 }
 
 func TestSelectVisitors(t *testing.T) {
-	all, err := selectVisitors("")
-	assert.T(t).This(err).Is(nil)
-	assert.T(t).This(len(all)).Is(len(registry))
-	vs, err := selectVisitors("exponents")
-	assert.T(t).This(err).Is(nil)
-	assert.T(t).This(vs).Is([]Visitor{registry[0].v})
-	_, err = selectVisitors("exponents,nonesuch")
-	assert.T(t).That(err != nil)
+	withRegistry(t)
+	one, two, three := &countStat{}, &countStat{}, &countStat{}
+	Register("two", 2, two)
+	Register("three", 3, three)
+	Register("one", 1, one)
+	assert.T(t).This(statNames()).Is([]string{"one", "two", "three"})
+	assert.T(t).This(func() { Register("two", 4, two) }).
+		Panics("duplicate dbstats visitor two")
+
+	test := func(list string, expected ...Visitor) {
+		t.Helper()
+		vs, err := selectVisitors(list)
+		assert.T(t).This(err).Is(nil)
+		assert.T(t).This(len(vs)).Is(len(expected))
+		for i := range vs {
+			assert.T(t).That(vs[i] == expected[i]) // same pointer
+		}
+	}
+	test("", one, two, three)
+	test("two", two)
+	test("three,one", one, three) // in registered order
+	_, err := selectVisitors("one,nonesuch")
+	assert.T(t).This(err.Error()).
+		Is("unknown stats: nonesuch (valid: one,two,three)")
 }
 
 // countStat checks what the framework visits
@@ -251,7 +89,10 @@ func (cs *countStat) VisitRecord(_ *Table, r *Record) {
 		panic("deleted column not removed")
 	}
 }
-func (cs *countStat) Results(w io.Writer, _ *Db) {}
+func (cs *countStat) Results(w io.Writer, _ *Db) {
+	section(w, "Count stat")
+	fmt.Fprintln(w, "    records", cs.recs)
+}
 
 func TestWalk(t *testing.T) {
 	for _, newFormat := range []bool{false, true} {
@@ -284,7 +125,7 @@ func TestWalk(t *testing.T) {
 		assert.T(t).This(err).Is(nil)
 
 		cs := &countStat{}
-		visitors := append([]Visitor{cs}, all(t)...)
+		visitors := []Visitor{cs}
 		info := walk(db, visitors, 1, false)
 		assert.T(t).This(cs.tables).Is(1)
 		assert.T(t).This(cs.recs).Is(nrecs)
@@ -297,35 +138,16 @@ func TestWalk(t *testing.T) {
 		assert.T(t).That(info.LeafBytes > 0 && info.BtreeBytes >= info.LeafBytes)
 
 		var buf bytes.Buffer
-		report(&buf, info, visitors[1:])
+		report(&buf, info, visitors)
 		out := buf.String()
-		assert.T(t).That(strings.Contains(out, "Small number exponents"))
-		assert.T(t).That(strings.Contains(out, "Btree key heads"))
-		hs := visitors[2].(*headStat)
-		assert.T(t).That(hs.leafFull.nkeys >= 2*nrecs)
-		assert.T(t).That(hs.treeFull.nkeys > 0)
-		assert.T(t).That(strings.Contains(out, "tbl (name,date)"))
-		nix := len(hs.indexes)
-		assert.T(t).This(hs.indexes[nix-2].name).Is("tbl (id)")
-		assert.T(t).This(hs.indexes[nix-2].kind).Is(singleField)
-		assert.T(t).This(hs.indexes[nix-1].kind).Is(composite)
-		keys := 0
-		for _, ih := range hs.indexes {
-			keys += ih.keys
-		}
-		assert.T(t).This(keys).Is(hs.leafTail.hkeys)
+		assert.T(t).That(strings.Contains(out, "tables 1, records 1000,"))
+		assert.T(t).That(strings.Contains(out, "\nCount stat\n    records 1000\n"))
 
 		// sampling visits every n'th key
 		info = walk(db, []Visitor{&countStat{}}, 10, false)
 		assert.T(t).This(info.Nkeys).Is(2 * nrecs / 10)
 		db.Close()
 	}
-}
-
-func all(t *testing.T) []Visitor {
-	vs, err := selectVisitors("")
-	assert.T(t).This(err).Is(nil)
-	return vs
 }
 
 func TestDecodeKey(t *testing.T) {
