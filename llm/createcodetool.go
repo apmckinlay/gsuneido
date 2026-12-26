@@ -86,7 +86,7 @@ func createCodeTool(ctx context.Context, library, path, name, code string) (resu
 	rtran := th.Dbms().Transaction(false, th.Perms())
 	rq := rtran.Query(query, nil)
 	hdr := rq.Header()
-	row, _, off := rq.Get(th, core.Next)
+	row, _, _ := rq.Get(th, core.Next)
 	if !row.Eof() {
 		st := core.NewSuTran(rtran, false)
 		groupVal := row.GetVal(hdr, "group", th, st)
@@ -95,35 +95,14 @@ func createCodeTool(ctx context.Context, library, path, name, code string) (resu
 			rtran.Complete()
 			return createCodeOutput{}, fmt.Errorf("definition already exists: %s", name)
 		}
-		// Soft-deleted: restore by updating in place (like edit)
 		vals := make(map[string]string, len(hdr.Fields[0]))
 		for _, f := range hdr.Fields[0] {
 			vals[f] = row.GetRawVal(hdr, f, th, st)
 		}
 		rtran.Complete()
-
-		oldText := core.ToStr(core.Unpack(vals["text"]))
-		if err := requireApproval(ctx, "createCodeTool", oldText, code); err != nil {
+		if err := restoreCode(ctx, th, query, library, name, code, hdr, vals); err != nil {
 			return createCodeOutput{}, err
 		}
-
-		vals["group"] = core.PackValue(core.SuInt16(-1))
-		vals["text"] = core.PackValue(core.StrVal(code))
-		vals["lib_modified"] = core.PackValue(core.Now())
-		if slices.Contains(hdr.Fields[0], "lib_before_text") {
-			if v := vals["lib_before_text"]; v == "" {
-				vals["lib_before_text"] = core.PackValue(core.StrVal(oldText))
-			}
-		}
-
-		utran := th.Dbms().Transaction(true, th.Perms())
-		newRec := buildRecord(hdr, vals)
-		utran.Update(th, library, off, newRec)
-		if conflict := utran.Complete(); conflict != "" {
-			return createCodeOutput{}, fmt.Errorf("transaction conflict: %s", conflict)
-		}
-
-		core.Global.Unload(name)
 		return createCodeOutput{
 			Library:  library,
 			Name:     name,
@@ -145,6 +124,7 @@ func createCodeTool(ctx context.Context, library, path, name, code string) (resu
 
 	// Get max num to assign a unique num to the new record
 	utran := th.Dbms().Transaction(true, th.Perms())
+	defer utran.Abort() // does nothing if completed
 	maxNum := maxLibNum(th, utran, library)
 	iq := utran.Query(library, nil)
 	ihdr := iq.Header()
@@ -169,12 +149,49 @@ func createCodeTool(ctx context.Context, library, path, name, code string) (resu
 	return result, nil
 }
 
+// restoreCode replaces a soft-deleted definition by updating its record in place
+// (like edit), which keeps its num, lib_committed, etc.
+// vals holds the raw values of the existing record, by field name. It is modified.
+func restoreCode(ctx context.Context, th *core.Thread, query, library, name, code string,
+	hdr *core.Header, vals map[string]string) error {
+	oldText := core.ToStr(core.Unpack(vals["text"]))
+	if err := requireApproval(ctx, "createCodeTool", oldText, code); err != nil {
+		return err
+	}
+
+	utran := th.Dbms().Transaction(true, th.Perms())
+	defer utran.Abort() // does nothing if completed
+	off, err := rereadForUpdate(th, utran, query, library, name, hdr, vals)
+	if err != nil {
+		return err
+	}
+
+	vals["group"] = core.PackValue(core.SuInt16(-1))
+	vals["text"] = core.PackValue(core.StrVal(code))
+	vals["lib_modified"] = core.PackValue(core.Now())
+	if slices.Contains(hdr.Fields[0], "lib_before_text") {
+		if v := vals["lib_before_text"]; v == "" {
+			vals["lib_before_text"] = core.PackValue(core.StrVal(oldText))
+		}
+	}
+
+	newRec := buildRecord(hdr, vals)
+	utran.Update(th, library, off, newRec)
+	if conflict := utran.Complete(); conflict != "" {
+		return fmt.Errorf("transaction conflict: %s", conflict)
+	}
+
+	core.Global.Unload(name)
+	return nil
+}
+
 func ensurePathParent(th *core.Thread, library, path string) (int, error) {
 	if path == "" {
 		return 0, nil
 	}
 
 	utran := th.Dbms().Transaction(true, th.Perms())
+	defer utran.Abort() // does nothing if completed
 	parent := 0
 	nextNum := maxLibNum(th, utran, library) + 1
 
@@ -184,11 +201,9 @@ func ensurePathParent(th *core.Thread, library, path string) (int, error) {
 		}
 		num, exists, leaf, err := lookupFolder(th, utran, library, parent, segment)
 		if err != nil {
-			utran.Complete()
 			return 0, err
 		}
 		if leaf {
-			utran.Complete()
 			return 0, fmt.Errorf("path segment is not a folder: %s", segment)
 		}
 		if exists {
@@ -251,6 +266,48 @@ func maxLibNum(th *core.Thread, tran core.ITran, library string) int {
 		return n
 	}
 	return 0
+}
+
+// rereadForUpdate re-reads the record in the update transaction, after
+// approval, and checks that it has not changed since it was first read
+// (orig holds the raw values read then, by field name).
+// The stored field layout must also be the same as hdr
+// because callers use hdr to build the new record, and fields are positional.
+// It returns the record's current offset.
+// Updating by the offset from the earlier read transaction, without this,
+// could silently overwrite a concurrent change or corrupt an index.
+// Reading it in the update transaction also means a change made before
+// this transaction commits will be a conflict.
+// The caller must abort utran if this returns an error or panics
+// e.g. because the library no longer exists.
+func rereadForUpdate(th *core.Thread, utran core.ITran, query, library, name string,
+	hdr *core.Header, orig map[string]string) (uint64, error) {
+	q := utran.Query(query, nil)
+	defer q.Close()
+	// check the layout first because reading a field that no longer exists
+	// could run a rule
+	qhdr := q.Header()
+	if !slices.Equal(qhdr.Fields[0], hdr.Fields[0]) {
+		return 0, fmt.Errorf("the fields of %s were changed since %s was read, nothing was saved, retry the same call",
+			library, name)
+	}
+	row, _, off := q.Get(th, core.Next)
+	same := !row.Eof()
+	if same {
+		st := core.NewSuTran(utran, true)
+		for _, f := range hdr.Fields[0] {
+			if f != "-" && row.GetRawVal(qhdr, f, th, st) != orig[f] {
+				same = false
+				break
+			}
+		}
+	}
+	if !same {
+		return 0, fmt.Errorf("%s in %s was changed since it was read, nothing was saved, "+
+			"use suneido_read_code to get the current version before retrying",
+			name, library)
+	}
+	return off, nil
 }
 
 // buildRecord builds a Record from a map of packed field values, using the

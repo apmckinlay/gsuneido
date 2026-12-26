@@ -110,7 +110,7 @@ func editCodeTool(ctx context.Context, library, name, mode string, line, count i
 	rtran := th.Dbms().Transaction(false, th.Perms())
 	rq := rtran.Query(query, nil)
 	hdr := rq.Header()
-	row, _, off := rq.Get(th, core.Next)
+	row, _, _ := rq.Get(th, core.Next)
 	if row.Eof() {
 		rtran.Complete()
 		return editCodeOutput{}, fmt.Errorf("code not found for: %s in %s", name, library)
@@ -178,13 +178,24 @@ func editCodeTool(ctx context.Context, library, name, mode string, line, count i
 		}, err
 	}
 
+	utran := th.Dbms().Transaction(true, th.Perms())
+	defer utran.Abort() // does nothing if completed
+	off, err := rereadForUpdate(th, utran, query, library, name, hdr, vals)
+	if err != nil {
+		return editCodeOutput{
+			Library:       library,
+			Name:          name,
+			ResultContext: ctxLines,
+			LineCount:     lineCount,
+		}, err
+	}
+
 	if core.ToStr(core.Unpack(vals["lib_before_text"])) == "" {
 		vals["lib_before_text"] = core.PackValue(core.StrVal(oldText))
 	}
 	vals["text"] = core.PackValue(core.StrVal(newText))
 	vals["lib_modified"] = core.PackValue(core.Now())
 
-	utran := th.Dbms().Transaction(true, th.Perms())
 	newRec := buildRecord(hdr, vals)
 	utran.Update(th, library, off, newRec)
 	if conflict := utran.Complete(); conflict != "" {

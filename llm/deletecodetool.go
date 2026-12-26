@@ -58,7 +58,7 @@ func deleteCodeTool(ctx context.Context, library, name string) (deleteCodeOutput
 	rtran := th.Dbms().Transaction(false, th.Perms())
 	rq := rtran.Query(query, nil)
 	hdr := rq.Header()
-	row, _, off := rq.Get(th, core.Next)
+	row, _, _ := rq.Get(th, core.Next)
 	if row.Eof() {
 		rtran.Complete()
 		return deleteCodeOutput{}, fmt.Errorf("code not found for: %s in %s", name, library)
@@ -85,6 +85,11 @@ func deleteCodeTool(ctx context.Context, library, name string) (deleteCodeOutput
 	}
 
 	utran := th.Dbms().Transaction(true, th.Perms())
+	defer utran.Abort() // does nothing if completed
+	off, err := rereadForUpdate(th, utran, query, library, name, hdr, vals)
+	if err != nil {
+		return deleteCodeOutput{}, err
+	}
 	action := "deleted"
 	if softDelete {
 		vals["group"] = core.PackValue(core.SuInt16(-2))
