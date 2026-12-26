@@ -645,6 +645,10 @@ func (it *Iterator) Key() string {
 	return it.cur.key
 }
 
+func (it *Iterator) CompareKey(key string) int {
+	return strings.Compare(it.cur.key, key)
+}
+
 func (it *Iterator) Offset() uint64 {
 	return it.cur.off
 }

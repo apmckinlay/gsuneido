@@ -215,8 +215,12 @@ func (t *ReadTran) Lookup(table string, iIndex int, key string) core.Record {
 }
 
 // IndexIter returns an IndexIter:
-// SimpleIter for read-only transactions with a single btree (no layers),
-// OverIter for update transactions of multiple layers.
+// SimpleIter if there is only a btree (no layers), otherwise a read-only OverIter.
+//
+// The iterator can only be used with this transaction.
+// Next and Prev will panic if they are passed a different transaction,
+// even after Rewind. To iterate across transactions (i.e. cursors)
+// use index.NewOverIter
 func (t *ReadTran) IndexIter(table string, iIndex int) index.IndexIter {
 	t.CheckPerm(table, core.PermRead)
 	if st := getSchemaTable(table); st != nil {
@@ -230,7 +234,7 @@ func (t *ReadTran) IndexIter(table string, iIndex int) index.IndexIter {
 	if si := index.NewSimpleIter(t, ov); si != nil {
 		return si
 	}
-	return index.NewOverIter(table, iIndex)
+	return index.NewReadOverIter(t, table, iIndex)
 }
 
 func (t *ReadTran) Read(string, int, string, string) {

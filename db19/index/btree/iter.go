@@ -4,9 +4,12 @@
 package btree
 
 import (
+	"strings"
+
 	"github.com/apmckinlay/gsuneido/db19/index/iface"
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/util/assert"
+	"github.com/apmckinlay/gsuneido/util/hacks"
 )
 
 // Iterator traverses a range of a btree.
@@ -40,6 +43,11 @@ func (it *Iterator) Key() string {
 		it.curKeySet = true
 	}
 	return it.curKey
+}
+
+// CompareKey compares the current key to the given key, without allocating.
+func (it *Iterator) CompareKey(key string) int {
+	return compare(it.leaf.prefix(), it.leaf.suffix(), key)
 }
 
 // Offset returns the current offset or 0.
@@ -571,6 +579,16 @@ func (it *Iterator) checkRangeOrg() {
 	if !gte(prefix, suffix, it.rng.Org) {
 		it.setEof()
 	}
+}
+
+// compare compares prefix+suffix to key
+// without concatenating prefix and suffix
+func compare(prefix, suffix []byte, key string) int {
+	n := min(len(prefix), len(key))
+	if c := strings.Compare(hacks.BStoS(prefix), key[:n]); c != 0 {
+		return c
+	}
+	return strings.Compare(hacks.BStoS(suffix), key[n:])
 }
 
 // gte returns true if prefix+suffix >= target

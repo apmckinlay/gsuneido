@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/apmckinlay/gsuneido/db19/index/iface"
@@ -1207,4 +1208,16 @@ func makeIter(keys []itertest.KeyOff) itertest.Iter {
 	}
 	bt := b.Finish()
 	return bt.Iterator()
+}
+
+func TestCompare(t *testing.T) {
+	strs := []string{"", "a", "ab", "abc", "abd", "b", "a\x00", "\xff"}
+	for _, prefix := range strs {
+		for _, suffix := range strs {
+			for _, key := range append(strs, prefix+suffix, prefix+suffix+"x") {
+				assert.T(t).This(compare([]byte(prefix), []byte(suffix), key)).
+					Is(strings.Compare(prefix+suffix, key))
+			}
+		}
+	}
 }

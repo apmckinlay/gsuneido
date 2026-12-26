@@ -28,12 +28,20 @@ type OverIter struct {
 	table   string
 	// We need to keep our own curKey/Off independent of the source iterators
 	// because new source iterators may be returned by the callback.
-	curKey  string
-	iters   []iterT
-	iIndex  int
-	curOff  uint64
-	state   iface.State
-	lastDir dir
+	curKey string
+	// curKeyLazy means curKey is out of date
+	// and must be fetched from iters[fastIdx] if it is needed (see needKey).
+	// It is only set when readOnly.
+	curKeyLazy bool
+	// readOnly means t.Read is not required, so curKey can be lazy.
+	// It requires that the transaction (tranNum) does not change.
+	readOnly bool
+	tranNum  int
+	iters    []iterT
+	iIndex   int
+	curOff   uint64
+	state    iface.State
+	lastDir  dir
 	// fastIdx is the index of the winning iterator from the last minIter/maxIter.
 	// -1 means no fast path is available.
 	// secondMin is the minimum key of all non-winning iterators (ixkey.Max if none),
@@ -56,6 +64,22 @@ func NewOverIter(table string, iIndex int) *OverIter {
 	return &OverIter{table: table, iIndex: iIndex, rng: iface.All, fastIdx: -1}
 }
 
+// NewReadOverIter returns an OverIter for a single read-only transaction.
+// It does not track reads, which avoids materializing most btree keys.
+// Do not use it for cursors since they change transactions.
+func NewReadOverIter(t OiTran, table string, iIndex int) *OverIter {
+	oi := NewOverIter(table, iIndex)
+	oi.readOnly = true
+	oi.tranNum = t.Num()
+	return oi
+}
+
+func (oi *OverIter) checkTran(t OiTran) {
+	if oi.readOnly && t.Num() != oi.tranNum {
+		panic("OverIter read-only tran changed")
+	}
+}
+
 func (oi *OverIter) Eof() bool {
 	return oi.state.Eof()
 }
@@ -66,7 +90,19 @@ func (oi *OverIter) HasCur() bool {
 
 func (oi *OverIter) Cur() (string, uint64) {
 	oi.checkHasCur()
+	oi.needKey()
 	return oi.curKey, oi.curOff
+}
+
+// needKey ensures that curKey is up to date, for code that uses curKey.
+// It gets the key from the source iterator, so it only works
+// while that iterator is still positioned on the current item,
+// i.e. not after the source iterators have been moved or replaced.
+func (oi *OverIter) needKey() {
+	if oi.curKeyLazy {
+		oi.curKey = oi.iters[oi.fastIdx].Key()
+		oi.curKeyLazy = false
+	}
 }
 
 func (oi *OverIter) CurOff() uint64 {
@@ -94,6 +130,7 @@ func (oi *OverIter) Range(rng Range) {
 	oi.rng = rng
 	oi.skipStart = 0
 	oi.state = iface.Rewound
+	oi.curKeyLazy = false
 	for _, it := range oi.iters {
 		it.Range(rng)
 	}
@@ -108,6 +145,7 @@ func (oi *OverIter) SkipScan(prefixRng Range, suffixRng Range, skipStart int) {
 	oi.skipRng = suffixRng
 	oi.skipStart = skipStart
 	oi.state = iface.Rewound
+	oi.curKeyLazy = false
 	for _, it := range oi.iters {
 		it.SkipScan(prefixRng, suffixRng, skipStart)
 	}
@@ -117,6 +155,7 @@ func (oi *OverIter) SkipScan(prefixRng Range, suffixRng Range, skipStart int) {
 
 func (oi *OverIter) Next(t OiTran) {
 	// NOTE: keep this code in sync with Prev
+	oi.checkTran(t)
 	if oi.state.Eof() {
 		return // stick at eof
 	}
@@ -136,6 +175,7 @@ func (oi *OverIter) Next(t OiTran) {
 	}
 	var found bool
 	found, oi.curKey, oi.curOff = oi.minIter()
+	oi.curKeyLazy = false
 	if found {
 		t.Read(oi.table, oi.iIndex, prevKey, oi.curKey)
 	} else {
@@ -150,6 +190,7 @@ func (oi *OverIter) update(t OiTran) bool {
 	if ov == oi.overlay {
 		return false
 	}
+	oi.needKey()
 	oi.newIters(ov)
 	return true
 }
@@ -184,19 +225,26 @@ func (oi *OverIter) canFast(modified bool, d dir) bool {
 func (oi *OverIter) fastNext(t OiTran, prevKey string) bool {
 	it := oi.iters[oi.fastIdx]
 	it.Next()
-	if !it.Eof() && it.Key() < oi.secondMin {
+	if !it.Eof() && it.CompareKey(oi.secondMin) < 0 {
 		// still the sole winner, skip full scan.
 		// Safe to use Cur() without checking Delete: any tombstone in this iter
 		// has a companion in another iter, creating a tie in minIter which sets
 		// secondMin <= tombstone key, so the fast path is never taken past a tombstone.
+		oi.lastDir = next
+		if oi.readOnly {
+			oi.curKeyLazy = true
+			oi.curOff = it.Offset()
+			return true
+		}
 		oi.curKey, oi.curOff = it.Cur()
 		t.Read(oi.table, oi.iIndex, prevKey, oi.curKey)
-		oi.lastDir = next
 		return true
 	}
 	// winner advanced past secondMin; fall back to full merge.
 	// The winner's key is now > curKey, so the "it.Key() == curKey" guard in
 	// modNext will skip it — no double-advance.
+	// If curKey was lazy, all the iterators are now past the actual current key,
+	// so the out of date curKey (which is behind it) will not match any of them.
 	oi.fastIdx = -1
 	oi.modNext(false)
 	return false
@@ -298,6 +346,7 @@ func (oi *OverIter) minIter() (bool, string, uint64) {
 
 func (oi *OverIter) Prev(t OiTran) {
 	// NOTE: keep this code in sync with Next
+	oi.checkTran(t)
 	if oi.state.Eof() {
 		return // stick at eof
 	}
@@ -318,6 +367,7 @@ func (oi *OverIter) Prev(t OiTran) {
 	}
 	var found bool
 	found, oi.curKey, oi.curOff = oi.maxIter()
+	oi.curKeyLazy = false
 	if found {
 		t.Read(oi.table, oi.iIndex, oi.curKey, prevKey)
 	} else {
@@ -330,19 +380,25 @@ func (oi *OverIter) Prev(t OiTran) {
 func (oi *OverIter) fastPrev(t OiTran, prevKey string) bool {
 	it := oi.iters[oi.fastIdx]
 	it.Prev()
-	if !it.Eof() && it.Key() > oi.secondMax {
+	if !it.Eof() && it.CompareKey(oi.secondMax) > 0 {
 		// still the sole winner, skip full scan.
 		// Safe to use Cur() without checking Delete/Update: any tombstone or update
 		// in this iter has a companion in another iter, creating a tie in maxIter
 		// which sets secondMax >= that key, so the fast path is never taken past one.
+		oi.lastDir = prev
+		if oi.readOnly {
+			oi.curKeyLazy = true
+			oi.curOff = it.Offset()
+			return true
+		}
 		oi.curKey, oi.curOff = it.Cur()
 		t.Read(oi.table, oi.iIndex, oi.curKey, prevKey)
-		oi.lastDir = prev
 		return true
 	}
 	// winner retreated past secondMax; fall back to full merge.
 	// The winner's key is now < curKey, so the "it.Key() == curKey" guard in
 	// modPrev will skip it — no double-advance.
+	// See fastNext re out of date curKey.
 	oi.fastIdx = -1
 	oi.modPrev(false)
 	return false
@@ -444,6 +500,7 @@ func (oi *OverIter) maxIter() (bool, string, uint64) {
 func (oi *OverIter) Rewind() {
 	oi.all(iterT.Rewind)
 	oi.state = iface.Rewound
+	oi.curKeyLazy = false
 	oi.curKey = ""
 	oi.curOff = 0
 	oi.fastIdx = -1
@@ -451,6 +508,7 @@ func (oi *OverIter) Rewind() {
 
 func (oi *OverIter) String() string {
 	var sb strings.Builder
+	oi.needKey()
 	sb.WriteString("OverIter ")
 	sb.WriteString(oi.state.String())
 	sb.WriteString(" ")

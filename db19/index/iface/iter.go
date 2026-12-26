@@ -30,6 +30,11 @@ type Iter interface {
 	// Key returns the current key.
 	// Returns ixkey.Max when eof (regardless of direction).
 	Key() string
+
+	// CompareKey compares the current key to the given key (-1, 0, +1)
+	// without allocating. There must be a current key (HasCur).
+	CompareKey(key string) int
+
 	Offset() uint64
 
 	HasCur() bool

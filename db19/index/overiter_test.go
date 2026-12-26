@@ -27,6 +27,7 @@ import (
 type testTran struct {
 	getIndex func() *Overlay
 	reads    ranges.Ranges
+	num      int
 }
 
 func (t *testTran) GetIndexI(string, int) *Overlay {
@@ -38,7 +39,7 @@ func (t *testTran) Read(_ string, _ int, from, to string) {
 }
 
 func (t *testTran) Num() int {
-	return 0
+	return t.num
 }
 
 func (t *testTran) GetRecord(off uint64) core.Record {
@@ -1180,6 +1181,114 @@ func TestOverIterFastPathMutInsertPrev(t *testing.T) {
 	assert.This(off).Is(uint64(25))
 }
 
+// TestOverIterLazyKey checks that NewReadOverIter (lazy curKey)
+// gives the same results as NewOverIter
+func TestOverIterLazyKey(t *testing.T) {
+	defer btree.SetSplit(btree.SetSplit(7))
+	rng := rand.New(rand.NewPCG(12, 34))
+	const nkeys = 200
+	mkkey := func(i int) string {
+		return fmt.Sprintf("key%04d", i)
+	}
+	// even keys are in the btree, odd keys are only in layers
+	b := btree.NewBuilder(stor.HeapStor(8192))
+	for i := 0; i < nkeys; i += 2 {
+		assert.That(b.Add(mkkey(i), uint64(i+1)))
+	}
+	bt := b.Finish()
+	randOverlay := func() *Overlay {
+		ov := &Overlay{bt: bt, layers: []*ixbuf.T{{}, {}}}
+		for range rng.IntN(40) {
+			i := rng.IntN(nkeys)
+			key, off := mkkey(i), uint64(i+1)
+			if ov.layers[0].Lookup(key) != 0 || ov.layers[1].Lookup(key) != 0 {
+				continue
+			}
+			if i%2 == 0 {
+				off |= []uint64{ixbuf.Update, ixbuf.Delete}[rng.IntN(2)]
+			}
+			ov.layers[rng.IntN(2)].Insert(key, off)
+		}
+		return ov
+	}
+	for range 500 {
+		ov := randOverlay()
+		getIndex := func() *Overlay { return ov }
+		tran := &testTran{getIndex: getIndex}
+		it1 := NewOverIter("", 0)
+		it2 := NewReadOverIter(tran, "", 0)
+		if rng.IntN(2) == 1 {
+			i := rng.IntN(nkeys)
+			r := Range{Org: mkkey(i), End: mkkey(i + rng.IntN(nkeys))}
+			it1.Range(r)
+			it2.Range(r)
+		}
+		forward := true
+		for range 200 {
+			switch rng.IntN(40) {
+			case 0:
+				ov = randOverlay() // e.g. asof
+			case 1:
+				it1.Rewind()
+				it2.Rewind()
+			case 2, 3:
+				forward = !forward
+			}
+			if forward {
+				it1.Next(tran)
+				it2.Next(tran)
+			} else {
+				it1.Prev(tran)
+				it2.Prev(tran)
+			}
+			assert.T(t).This(it2.Eof()).Is(it1.Eof())
+			assert.T(t).That(!it2.curKeyLazy || it2.fastIdx >= 0)
+			if it1.Eof() {
+				it1.Rewind()
+				it2.Rewind()
+				continue
+			}
+			assert.T(t).This(it2.CurOff()).Is(it1.CurOff())
+			if rng.IntN(4) == 0 { // not always, so curKey gets out of date
+				key1, _ := it1.Cur()
+				key2, _ := it2.Cur()
+				assert.T(t).This(key2).Is(key1)
+			}
+		}
+	}
+}
+
+func TestOverIterLazyKeyAllocation(t *testing.T) {
+	b := btree.NewBuilder(stor.HeapStor(8192))
+	for i := range 1000 {
+		assert.That(b.Add(fmt.Sprintf("key%04d", i), uint64(i+1)))
+	}
+	layer := &ixbuf.T{}
+	layer.Insert("z", 9999)
+	ov := &Overlay{bt: b.Finish(), layers: []*ixbuf.T{layer}}
+	tran := &testTran{getIndex: func() *Overlay { return ov }}
+	for _, step := range []func(*OverIter, OiTran){
+		(*OverIter).Next, (*OverIter).Prev} {
+		it := NewReadOverIter(tran, "", 0)
+		step(it, tran)
+		step(it, tran)
+		allocs := testing.AllocsPerRun(500, func() { step(it, tran) })
+		assert.T(t).This(allocs).Is(0.0)
+		assert.T(t).That(!it.Eof())
+	}
+}
+
+func TestReadOverIterTranChanged(t *testing.T) {
+	ov := OverlayFor(btree.CreateBtree(stor.HeapStor(8192)))
+	getIndex := func() *Overlay { return ov }
+	tran := &testTran{getIndex: getIndex, num: 1}
+	tran2 := &testTran{getIndex: getIndex, num: 2}
+	it := NewReadOverIter(tran, "", 0)
+	it.Next(tran)
+	assert.T(t).This(func() { it.Next(tran2) }).Panics("tran changed")
+	assert.T(t).This(func() { it.Prev(tran2) }).Panics("tran changed")
+}
+
 // BenchmarkOverIterSingle benchmarks iteration when singleIter optimization applies
 // i.e., when there are no layers and mut is empty (read-only transactions)
 func BenchmarkOverIterSingle(b *testing.B) {
@@ -1268,7 +1377,11 @@ func makeIter(keys []itertest.KeyOff) itertest.Iter {
 
 	ov := &Overlay{bt: bt, layers: layers}
 	tran := &testTran{getIndex: func() *Overlay { return ov }}
-	return &testIter{OverIter: NewOverIter("", 0), tran: tran}
+	it := NewOverIter("", 0)
+	if rng.IntN(2) == 1 {
+		it = NewReadOverIter(tran, "", 0)
+	}
+	return &testIter{OverIter: it, tran: tran}
 }
 
 type testIter struct {

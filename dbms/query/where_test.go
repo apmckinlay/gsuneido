@@ -1354,11 +1354,14 @@ func TestWhere_twoIndexes(t *testing.T) {
 	db.act("insert {id: 101, a: 1, b: 0, c: 1} into table")
 	tran2 := db.NewReadTran(AllPerms)
 	defer tran2.Complete()
+	assert.T(t).That(w.bloom != nil)
 	w.SetTran(tran2)
 	assert.T(t).This(w.bloom).Is(nil)
-	w.Rewind()
-	assert.T(t).This(queryAll2(w)).Is("a=1 b=0 c=1 id=101 | " +
-		queryAll2(test("a = 1", OrderReq([]string{"b"}, 1), true, expected)))
+	// ReadMode queries cannot be iterated with a different transaction
+	// (see ReadTran.IndexIter) so use a new query to read the new data
+	tran = tran2 // used by test
+	test("a = 1", OrderReq([]string{"b"}, 1), true,
+		append([]int{101}, expected...))
 }
 
 func TestWhere_CalcFracs(t *testing.T) {
