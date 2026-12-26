@@ -43,8 +43,12 @@ func (n Node) Offset(i int) uint64 {
 	return n.leaf.offset(i)
 }
 
-// AppendKey appends the i'th key of a leaf node (prefix and suffix) to dst
+// AppendKey appends the i'th key to dst,
+// the prefix and suffix for a leaf node, the separator for a tree node
 func (n Node) AppendKey(dst []byte, i int) []byte {
+	if n.leaf == nil {
+		return append(dst, n.tree.key(i)...)
+	}
 	return append(append(dst, n.leaf.prefix()...), n.leaf.suffix(i)...)
 }
 
