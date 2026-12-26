@@ -8,11 +8,13 @@ Controller
 	modelSettingKey:  #AiAgentControl_model
 	effortSettingKey: #AiAgentControl_effort
 	models: (
+		"~anthropic/claude-haiku-latest": [in: .1, out: .5],
+		"~anthropic/claude-sonnet-latest": [in: 2, out: 10],
+		"amazon/ergo-1.0": [in: .85, out: 2.65],
 		"~deepseek/deepseek-flash-latest": [in: .22, out: .40],
 		"google/gemini-helium": [in: 1.5, out: 7.5],
-		"meituan/longcat-2.0": [in: .30, out: 1.20],
-		"minimax/minimax-m3": [in: .23, out: .96],
-		"mistralai/mistral-5-flash": (.08, .24),
+		"minimax/minimax-m4": [in: .8, out: 3.1],
+		"mistralai/mistral-5-flash": (in: .08, out: .24),
 		"nvidia/nemotron-3-ultra-550b-a55b": [in: .50, out: 2.20],
 		"~openai/gpt-luna-latest": [in: .10, out: .50],
 		"~openai/gpt-terra-latest": [in: 1, out: 5],
@@ -573,6 +575,9 @@ Controller
 		// base64 encode to avoid unicode issues
 		b64 = Base64.Encode(chunk)
 		html = `<i data-b64="` $ b64 $ `" data-type="` $ type $ `"></i>`
+		// clear for each tool call, in case a previous one failed before its approval
+		if type is #tool and chunk.Prefix?("**")
+			.editLib = .editName = ""
 		if type is #tool and
 			(chunk.Prefix?("**Edit Code** ") or chunk.Prefix?("**Create Code** "))
 			{

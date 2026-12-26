@@ -3,81 +3,84 @@ class
 	{
 	New(indexName, .token)
 		{
-		.url = 'https://' $ indexName
+		.url = "https://" $ indexName
 		}
+
 	/* vectors = [
 		{ id: string, values: float[], metadata: {} }
 		]
 	*/
-	Upsert(vectors, namespace = '')
+	Upsert(vectors, namespace = "")
 		{
-		header = Object('Api-Key': .token,
-			'Content-Type': 'application/json')
+		header = Object("Api-Key": .token,
+			"Content-Type": "application/json")
 		content = Json.Encode([:vectors, :namespace])
-		res = Json.Decode(Https.Post(.url $ '/vectors/upsert', content, :header))
+		res = Json.Decode(Https2.Post(.url $ "/vectors/upsert", content, :header))
 		return res.upsertedCount
 		}
 
-	DeleteVector(prefix, namespace = '')
+	DeleteVector(prefix, namespace = "")
 		{
-		header = Object('Api-Key': .token,
-			'Content-Type': 'application/json',
-			'Accept': 'application/json')
-		listResult = Json.Decode(Https.Get(Url.Encode(.url $ '/vectors/list',
-			[:namespace, :prefix]), :header))
+		header = Object("Api-Key": .token,
+			"Content-Type": "application/json",
+			Accept: "application/json")
+		listResult = Json.Decode(Https2.Get(
+			Url.Encode(.url $ "/vectors/list",
+				[:namespace, :prefix]), :header))
 		ids = listResult.vectors.Map({ it.id })
 		if ids.Empty?()
 			return 0
 
 		content = Json.Encode([deleteAll: false, :namespace, :ids])
-		Https.Post(.url $ '/vectors/delete', content, :header)
+		Https2.Post(.url $ "/vectors/delete", content, :header)
 		return ids.Size()
 		}
 
-	DeleteAll(namespace = '')
+	DeleteAll(namespace = "")
 		{
-		header = Object('Api-Key': .token,
-			'Content-Type': 'application/json',
-			'Accept': 'application/json')
-		content = Json.Encode([deleteAll: true, :namespace])
-		Https.Post(.url $ '/vectors/delete', content, :header)
-		SuneidoLog('VectorDB DeleteAll', params: [.url], calls:)
+		header = Object("Api-Key": .token,
+			"Content-Type": "application/json",
+			Accept: "application/json")
+		content = Json.Encode([deleteAll:, :namespace])
+		Https2.Post(.url $ "/vectors/delete", content, :header)
+		SuneidoLog("VectorDB DeleteAll", params: [.url], calls:)
 		}
 
-	Query(vector, filter = #(), topK = 10, namespace = '')
+	Query(vector, filter = #(), topK = 10, namespace = "")
 		{
 		return .query(Object(:vector), filter, topK, namespace)
 		}
 
-	QueryById(id, filter = #(), topK = 10, namespace = '')
+	QueryById(id, filter = #(), topK = 10, namespace = "")
 		{
 		return .query(Object(:id), filter, topK, namespace)
 		}
 
-	query(query, filter = #(), topK = 10, namespace = '')
+	query(query, filter = #(), topK = 10, namespace = "")
 		{
-		header = Object('Api-Key': .token,
-			'Content-Type': 'application/json',
-			'Accept': 'application/json')
+		header = Object("Api-Key": .token,
+			"Content-Type": "application/json",
+			Accept: "application/json")
 		body = [:namespace, :topK,
-			includeValues: false,
-			includeMetadata:].Merge(query)
+				includeValues: false,
+				includeMetadata:].
+			Merge(query)
 		if filter.NotEmpty?()
 			body.filter = filter
-		res = Json.Decode(Https.Post(.url $ '/query', Json.Encode(body), :header))
+		res = Json.Decode(Https2.Post(.url $ "/query", Json.Encode(body), :header))
 		return res.matches
 		}
 
-	List(prefix, namespace = '')
+	List(prefix, namespace = "")
 		{
-		header = Object('Api-Key': .token,
-			'Content-Type': 'application/json',
-			'Accept': 'application/json')
+		header = Object("Api-Key": .token,
+			"Content-Type": "application/json",
+			Accept: "application/json")
 		queries = Object(
 			:namespace,
 			:prefix)
-		url = Url.Encode(.url $ '/vectors/list', queries)
-		res = Json.Decode(Https.Get(url, :header))
+		url = Url.Encode(.url $ "/vectors/list", queries)
+		res = Json.Decode(Https2.Get(url, :header))
 		return res.vectors
 		}
 	}

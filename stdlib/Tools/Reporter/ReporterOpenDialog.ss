@@ -83,7 +83,8 @@ Controller
 	On_Context_Delete()
 		{
 		name = .list.GetText(.list.GetCurSel())
-		result = ReporterActions.Delete(name, confirmationDialog:, hwnd: .Window.Hwnd)
+		result = ReporterActions.Delete(name, reporterMode: .reporterMode,
+			confirmationDialog:, hwnd: .Window.Hwnd)
 		if result isnt true
 			return
 		.list.DeleteItem(.list.GetCurSel())
@@ -94,7 +95,7 @@ Controller
 		i = .list.GetCurSel()
 		name = .list.GetText(i)
 
-		if false is newname = ReporterActions.Rename(name, .Window.Hwnd)
+		if false is newname = ReporterActions.Rename(name, .Window.Hwnd, .reporterMode)
 			return
 
 		.list.DeleteItem(i)

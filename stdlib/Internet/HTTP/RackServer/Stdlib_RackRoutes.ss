@@ -20,6 +20,5 @@
 			{
 			throw #TestException
 			}),
-	(Post, "/ConfiglibHttp", "ConfiglibHttp.HandleRequest"),
-	(Post, "/ETAHttp", "ETAHttp.HandleRequest")
+	(Post, "/ConfiglibHttp", "ConfiglibHttp.HandleRequest")
 	)

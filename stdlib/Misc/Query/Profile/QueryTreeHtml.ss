@@ -12,6 +12,7 @@ class
 		.metrics = metrics.Map(.nameToField)
 		WithQuery(query)
 			{|q|
+			q.StartTiming()
 			while false isnt q.Next()
 				{}
 			.q = q.Tree()

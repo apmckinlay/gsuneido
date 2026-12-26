@@ -192,6 +192,13 @@ Test
 		Assert(LogFormatEntry(#(q: "secret=abc")) is: #(q: "***"))
 		Assert(LogFormatEntry(#(q: "token=abc123;")) is: #(q: "***;"))
 
+		// variations on "token"
+		Assert(LogFormatEntry(#(q: "the_token: abc")) is: #(q: "***"))
+		Assert(LogFormatEntry(#(q: "The_token: abc")) is: #(q: "***"))
+		Assert(LogFormatEntry(#(q: "SOME_TOKEN: abc")) is: #(q: "***"))
+		Assert(LogFormatEntry(#(q: ` -H "X-Amz-Security-Token: IBb3JpZasd2l2Vj"`))
+			is: #(q: ' -H "X-Amz-Security-***"'))
+
 		// variations on the word "secret"
 		Assert(LogFormatEntry(#(q: "the_secret: abc")) is: #(q: "***"))
 		Assert(LogFormatEntry(#(q: "secretKey: abc")) is: #(q: "***"))

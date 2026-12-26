@@ -28,9 +28,9 @@ The following properties will are available once the query has been optimized (e
 `varcost`
 : The variable cost for this operation node, incorporating frac.
 
-The following properties will only be available if the query has also been executed:
+The following properties will only be available if [query.StartTiming](<query.StartTiming.md>) was called before reading rows, otherwise they will be zero. The length of a tick depends on the architecture and the machine, so only compare times from the same machine.
 `tget`
-: The TSC count for this sub-tree.
+: The time for this sub-tree, in CPU counter ticks.
 
 `tgetself`
-: The TSC count for just just this operation node, after subtracting the count from child nodes.
+: The time for just this operation node, in ticks, after subtracting the time for child nodes.

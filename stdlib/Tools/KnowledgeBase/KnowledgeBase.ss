@@ -33,7 +33,7 @@ class
 			return 0
 
 		vdb = new VectorDB(info.index_name, info.vectorDB_api)
-		openAI = new OpenAI_Embeddings(info.openAI_api)
+		openAI = new OpenAI_Embeddings(info.openAI_api, useHttpClient2:)
 
 		c = 0
 		outputs = Object()
@@ -175,7 +175,7 @@ class
 			return #()
 
 		vdb = new VectorDB(info.index_name, info.vectorDB_api)
-		openAI = new OpenAI_Embeddings(info.openAI_api)
+		openAI = new OpenAI_Embeddings(info.openAI_api, useHttpClient2:)
 		try
 			vector = openAI.Embeddings(q)[0]
 		catch (e)

@@ -91,5 +91,14 @@ Test
 			Assert(mock.AiAgentControl_editLib is: #stdlib)
 			Assert(mock.AiAgentControl_editName is: summary.Extract(`\w+Example`))
 			}
+
+		// output is not a new tool call
+		mock.Eval(appendMd, ["", #tool])
+		Assert(mock.AiAgentControl_editLib is: #stdlib)
+
+		// other tools should not use the previous target
+		mock.Eval(appendMd, ["**Execute** update `Foo()`", #tool])
+		Assert(mock.AiAgentControl_editLib is: "")
+		Assert(mock.AiAgentControl_editName is: "")
 		}
 	}

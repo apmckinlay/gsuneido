@@ -143,7 +143,12 @@ Controller
 		{
 		if Object?(credentials)
 			credentials = Display(credentials)
-		return credentials.Xor(GetMacAddressHex())
+		return credentials.Xor(.macAddressHex())
+		}
+
+	macAddressHex() // overridden by test
+		{
+		return GetMacAddressHex()
 		}
 
 	Cancel()

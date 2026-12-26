@@ -33,6 +33,7 @@ Test
 
 		mock = Mock(SvcSettings)
 		mock.When.UpdateCredentials([anyArgs:]).CallThrough()
+		mock.When.macAddressHex().Return('0123456789ab')
 		Assert(mock.UpdateCredentials('', '') is: [])
 
 		mock.When.decrypt([anyArgs:]).Return([userId: #test, passhash: #hash])

@@ -17,6 +17,7 @@
 | [query.Prev](<Query/query.Prev.md>) |
 | [query.Rewind](<Query/query.Rewind.md>) |
 | [query.RuleColumns](<Query/query.RuleColumns.md>) |
+| [query.StartTiming](<Query/query.StartTiming.md>) |
 | [query.Strategy](<Query/query.Strategy.md>) |
 | [query.Tree](<Query/query.Tree.md>) |
 

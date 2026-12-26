@@ -47,7 +47,7 @@ if e is WebSocketHandler.QUITLOOP
 			SuRenderBackend().DumpStatus(e)
 			Handler(e, NULL, HandleSetConcurrentError(e.Callstack()))
 			actions = SuRenderBackend().Actions
-			.send(wsHandler, Pack(FlatObject(actions, maxLevel: 15)))
+			.send(wsHandler, .PackActions(actions))
 			}
 		catch (err)
 			{
@@ -66,7 +66,7 @@ if e is WebSocketHandler.QUITLOOP
 			{
 			event = Unpack(req.body)
 			if false isnt actions = SuRenderBackend().EventHandler(@event)
-				.send(wsHandler, Pack(FlatObject(actions, maxLevel: 15)))
+				.send(wsHandler, .PackActions(actions))
 			},
 			{
 			if originalAlert isnt false
@@ -82,8 +82,20 @@ SuRenderBackend().AddLog('MessageLoop\r\n' $
 		wsHandler = SuRenderBackend().WSHandler
 		// use try here to avoid socket errors from skipping .Loop call
 		// message control will handle the failure and resend the content later
-		try .send(wsHandler, Pack(FlatObject(actions, maxLevel: 15)))
+		try .send(wsHandler, .PackActions(actions))
 		wsHandler.Loop()
+		}
+
+	// FlatObject keeps the response within Pack's nesting limit (16),
+	// but copies every nested object, so only use it when Pack fails.
+	// The failure is detected by PackSize, before allocating or copying.
+	// The browser side (SuRender) handles both forms with FlatObject.Build.
+	PackActions(actions)
+		{
+		try
+			return Pack(Object(ob: actions, extra: #()))
+		catch (unused, 'object nesting overflow')
+			return Pack(FlatObject(actions, maxLevel: 15))
 		}
 
 	send(wsHandler, packed)
