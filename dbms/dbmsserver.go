@@ -34,8 +34,6 @@ import (
 // This is the multiplexed server.
 // It only works with the gSuneido multiplexed client.
 
-var workers *mux.Workers
-
 var serverConns = make(map[uint32]*serverConn)
 var serverConnsLock sync.Mutex // guards serverConns and idleCount
 
@@ -80,7 +78,7 @@ var ServerKey []byte
 
 // Server listens and accepts connections. It never returns.
 func Server(dbms *DbmsLocal) {
-	workers = mux.NewWorkers(doRequest)
+	workers := mux.NewWorkers(doRequest)
 	config := serverTLSConfig()
 	// Listen for plain TCP connection to handle version mismatch
 	l, err := net.Listen("tcp", ":"+options.Port)
@@ -97,7 +95,7 @@ func Server(dbms *DbmsLocal) {
 			Fatal("DbmsServer:", err)
 		}
 		// start a new goroutine to avoid blocking
-		go newServerConn(dbms, conn, config)
+		go newServerConn(dbms, conn, config, workers)
 	}
 }
 
@@ -146,7 +144,10 @@ func (sc *serverConn) serverLog(args ...any) {
 	log.Println(args...)
 }
 
-func newServerConn(dbms *DbmsLocal, conn net.Conn, config *tls.Config) {
+// newServerConn handles a connection. It does not return until it is closed.
+// It returns nil if the connection was not successfully set up.
+func newServerConn(dbms *DbmsLocal, conn net.Conn, config *tls.Config,
+	workers *mux.Workers) *serverConn {
 	trace.ClientServer.Println("server connection")
 	conn.Write(serverHello(dbms.db.NewFormat()))
 	if errmsg := checkHello(conn); errmsg != "" {
@@ -154,14 +155,14 @@ func newServerConn(dbms *DbmsLocal, conn net.Conn, config *tls.Config) {
 			serverVersionMismatch(dbms, conn)
 		}
 		conn.Close()
-		return
+		return nil
 	}
 	// Upgrade to TLS after successful hello
 	tlsConn := tls.Server(conn, config)
 	if err := tlsConn.Handshake(); err != nil {
 		log.Println("ERROR: dbms server: TLS handshake failed:", err)
 		conn.Close()
-		return
+		return nil
 	}
 	addr := str.BeforeLast(tlsConn.RemoteAddr().String(), ":") // strip port
 	msc := mux.NewServerConn(tlsConn)
@@ -172,6 +173,7 @@ func newServerConn(dbms *DbmsLocal, conn net.Conn, config *tls.Config) {
 	serverConns[sc.id] = sc
 	serverConnsLock.Unlock()
 	msc.Run(workers.Submit)
+	return sc
 }
 
 func serverVersionMismatch(dbms *DbmsLocal, conn net.Conn) {

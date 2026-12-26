@@ -66,8 +66,8 @@ func batchSetup(t *testing.T, nrows int) (*DbmsLocal, *muxSession, *countConn) {
 	}
 	ut.Commit()
 	p1, p2 := net.Pipe()
-	workers = mux.NewWorkers(doRequest)
-	go newServerConn(dbmsLocal, p1, serverTLSConfig())
+	workers := mux.NewWorkers(doRequest)
+	go newServerConn(dbmsLocal, p1, serverTLSConfig(), workers)
 	assert.This(checkHello(p2)).Is("")
 	p2.Write(hello())
 	tlsConn := tls.Client(p2, clientTLSConfig())

@@ -39,6 +39,7 @@ type ClientConn struct {
 	conn
 	lock        sync.Mutex
 	nextSession atomic.Uint32 // the next session id
+	closing     atomic.Bool   // set by Shutdown
 }
 
 type respch chan []byte
@@ -49,6 +50,16 @@ func NewClientConn(rw io.ReadWriteCloser) *ClientConn {
 	m := ClientConn{rw: rw, rchs: make(map[uint32]respch)}
 	go m.conn.reader(m.client)
 	return &m
+}
+
+// Shutdown closes the connection deliberately,
+// so unlike losing the connection, it is not fatal.
+// The caller must be finished with all the connection's sessions.
+// There must not be any requests in progress, because they would
+// wait forever for a response, and sessions must not be used after this.
+func (cc *ClientConn) Shutdown() {
+	cc.closing.Store(true) // must be before Close, which ends the reader
+	cc.Close()
 }
 
 type ServerConn struct {
@@ -238,6 +249,9 @@ func (c *conn) reader(handler func(uint32, []byte)) {
 func (cc *ClientConn) client(id uint32, data []byte) {
 	// need to send id for client to pipeline messages
 	if data == nil {
+		if cc.closing.Load() {
+			return
+		}
 		core.Fatal("lost connection:", cc.err.Load())
 	}
 	cc.getrch(id) <- data

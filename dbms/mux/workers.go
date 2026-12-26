@@ -5,6 +5,7 @@ package mux
 
 import (
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 type Workers struct {
 	ch        chan task
 	h         workfn
+	done      chan struct{} // closed by Stop
+	wg        sync.WaitGroup
 	killClock atomic.Int64
 }
 
@@ -36,9 +39,16 @@ type workfn func(wb *WriteBuf, th *core.Thread, id uint64, rb []byte)
 // NewWorkers creates a new goroutine pool
 func NewWorkers(h workfn) *Workers {
 	ch := make(chan task) // intentionally unbuffered
-	ws := &Workers{ch: ch, h: h}
-	go ws.killer()
+	ws := &Workers{ch: ch, h: h, done: make(chan struct{})}
+	ws.wg.Go(ws.killer)
 	return ws
+}
+
+// Stop terminates the workers and waits for them to finish.
+// Submit must not be called during or after Stop, and Stop only called once.
+func (ws *Workers) Stop() {
+	close(ws.done)
+	ws.wg.Wait()
 }
 
 // Submit passes a task to a worker
@@ -50,7 +60,7 @@ func (ws *Workers) Submit(c *conn, id uint64, data []byte) {
 	default:
 		// otherwise start a new one
 		ws.killClock.Store(0) // prevent immediate kill
-		go ws.worker(t)
+		ws.wg.Go(func() { ws.worker(t) })
 	}
 }
 
@@ -81,20 +91,31 @@ func (ws *Workers) worker(t task) {
 		th.Invalidate()
 		t = <-ws.ch // blocking, wait for message
 		if t.c == nil {
-			return // got poison pill so terminate
+			return // got poison pill (or ch was closed) so terminate
 		}
 		th.Validate()
 	}
 }
 
 func (ws *Workers) killer() {
+	// Close ch here, rather than in Stop, because killer sends on it.
+	// This terminates all the workers, once they are idle.
+	defer close(ws.ch)
 	const interval = 2 * time.Second
 	const createDelay = 10 // * interval
 	const minWorkers = 3
 	for {
-		time.Sleep(interval)
+		select {
+		case <-time.After(interval):
+		case <-ws.done:
+			return
+		}
 		if ws.killClock.Add(1) > createDelay && nWorker.Load() > minWorkers {
-			ws.ch <- task{} // send poison pill to a worker
+			select {
+			case ws.ch <- task{}: // send poison pill to a worker
+			case <-ws.done:
+				return
+			}
 		}
 	}
 }

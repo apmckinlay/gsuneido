@@ -297,13 +297,21 @@ func (ms *muxSession) getRow() Row {
 type muxTran struct {
 	*muxSession
 	tn int
+	// ended is set once the server has ended the transaction
+	ended bool
 }
 
 var _ ITran = (*muxTran)(nil)
 
+// Abort does nothing if the transaction has already ended, the same as local,
+// so it can be deferred. (The server gives an error for an ended transaction.)
 func (tc *muxTran) Abort() string {
+	if tc.ended {
+		return ""
+	}
 	tc.PutCmd(commands.Abort).PutInt(tc.tn)
 	tc.Request()
+	tc.ended = true
 	return ""
 }
 
@@ -316,6 +324,7 @@ func (tc *muxTran) Asof(asof int64) int64 {
 func (tc *muxTran) Complete() string {
 	tc.PutCmd(commands.Commit).PutInt(tc.tn)
 	tc.Request()
+	tc.ended = true // not set if Request panics, so Abort will still be sent
 	if tc.GetBool() {
 		return ""
 	}

@@ -49,8 +49,8 @@ func TestClientServer(t *testing.T) {
 	_, _, _, expectedOff := dbmsLocal.Get(th, getArgs, Only)
 	assert.T(t).That(expectedOff != 0)
 	p1, p2 := net.Pipe()
-	workers = mux.NewWorkers(doRequest)
-	go newServerConn(dbmsLocal, p1, serverTLSConfig())
+	workers := mux.NewWorkers(doRequest)
+	go newServerConn(dbmsLocal, p1, serverTLSConfig(), workers)
 	// Exchange hello over plain connection
 	errmsg := checkHello(p2)
 	assert.This(errmsg).Is("")
