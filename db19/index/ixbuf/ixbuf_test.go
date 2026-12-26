@@ -280,6 +280,127 @@ func TestMergeUpdate(t *testing.T) {
 	assert.T(t).This(x.String()).Is("a+1 b+22 d+4")
 }
 
+// TestMergeLayers merges random layers and compares the result
+// to combining the entries for each key one at a time
+func TestMergeLayers(t *testing.T) {
+	n := uint64(5000)
+	if testing.Short() {
+		n = 500
+	}
+	for seed := range n {
+		r := rand.New(rand.NewPCG(seed, 0))
+		layers := randLayers(r)
+		expected := map[string]uint64{}
+		before := make([]string, len(layers))
+		for i, ib := range layers {
+			before[i] = ib.String()
+			iter := ib.Iter()
+			for key, off, ok := iter(); ok; key, off, ok = iter() {
+				if prev, exists := expected[key]; exists {
+					off, _ = Combine(prev, off)
+				}
+				if off == 0 {
+					delete(expected, key)
+				} else {
+					expected[key] = off
+				}
+			}
+		}
+
+		ib := Merge(layers...)
+
+		ib.Check()
+		assert.T(t).Msg("seed", seed).This(ib.Len()).Is(len(expected))
+		iter := ib.Iter()
+		for key, off, ok := iter(); ok; key, off, ok = iter() {
+			assert.T(t).Msg("seed", seed, "key", key).
+				This(off).Is(expected[key])
+		}
+		for i, ib := range layers {
+			if ib.String() != before[i] {
+				t.Fatal("seed", seed, "Merge modified its input")
+			}
+		}
+	}
+}
+
+// randLayers returns the layers for a random valid sequence of changes.
+// The first layer is usually larger, like the base layer in an Overlay.
+func randLayers(r *rand.Rand) []*ixbuf {
+	nkeys := 1 + r.IntN([]int{5, 50, 500, 5000}[r.IntN(4)])
+	inBtree := r.IntN(3) == 0 // if true, all the keys initially exist
+	exists := map[int]bool{}
+	layers := make([]*ixbuf, 2+r.IntN(5))
+	for i := range layers {
+		nacts := r.IntN(20)
+		if i == 0 || r.IntN(8) == 0 {
+			nacts = r.IntN(nkeys * 2)
+		}
+		ib := &ixbuf{}
+		for range nacts {
+			k := r.IntN(nkeys)
+			key := fmt.Sprintf("%04d", k)
+			off := uint64(1 + r.IntN(1_000_000))
+			ex, ok := exists[k]
+			if !ok {
+				ex = inBtree
+			}
+			switch {
+			case !ex:
+				ib.Insert(key, off)
+				exists[k] = true
+			case r.IntN(2) == 0:
+				ib.Update(key, off)
+			default:
+				ib.Delete(key, off)
+				exists[k] = false
+			}
+		}
+		layers[i] = ib
+	}
+	return layers
+}
+
+// TestMergeShares repeatedly merges one key into a larger ixbuf
+// and checks that almost all the chunks are shared,
+// and that small chunks do not accumulate
+func TestMergeShares(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	ib := &ixbuf{}
+	for ib.Len() < 20_000 {
+		ib.Insert(strconv.Itoa(r.Int()), 1)
+	}
+	nmerges := 1000
+	copied := 0
+	for range nmerges {
+		shared := map[*slot]bool{}
+		for _, c := range ib.chunks {
+			shared[&c[0]] = true
+		}
+		x := &ixbuf{}
+		x.Insert(strconv.Itoa(r.Int()), 1)
+		ib = Merge(ib, x)
+		for _, c := range ib.chunks {
+			if !shared[&c[0]] {
+				copied++
+			}
+		}
+	}
+	// normally one chunk is copied, or two if it splits
+	if copied > 2*nmerges {
+		t.Error("copied", copied, "chunks in", nmerges, "merges")
+	}
+	small := 0
+	for _, c := range ib.chunks {
+		if len(c) < goal(ib.size)/2 {
+			small++
+		}
+	}
+	if small > len(ib.chunks)/10 {
+		t.Error(small, "of", len(ib.chunks), "chunks are small")
+	}
+}
+
 func BenchmarkMerge(b *testing.B) {
 	r := str.UniqueRandom(4, 8)
 	gen := func(nkeys int) *ixbuf {
@@ -289,10 +410,68 @@ func BenchmarkMerge(b *testing.B) {
 		}
 		return ib
 	}
-	x := gen(1000)
-	y := gen(1)
-	for b.Loop() {
-		Ib = Merge(x, y)
+	for _, n := range []int{1000, 100_000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			x := gen(n)
+			for range 1000 { // like the base layer after many merges
+				x = Merge(x, gen(1))
+			}
+			y := gen(1)
+			for b.Loop() {
+				Ib = Merge(x, y)
+			}
+		})
+	}
+	// similar sized layers with random keys, so runs are short
+	// and there is little or nothing to share
+	for _, nlayers := range []int{2, 5} {
+		for _, n := range []int{10, 1000, 20_000} {
+			b.Run(fmt.Sprintf("interleaved/%dx%d", nlayers, n), func(b *testing.B) {
+				layers := make([]*ixbuf, nlayers)
+				for i := range layers {
+					layers[i] = gen(n)
+				}
+				for b.Loop() {
+					Ib = Merge(layers...)
+				}
+			})
+		}
+	}
+	// inserts and then updates of all or most of the same keys
+	for _, pct := range []int{100, 90} {
+		for _, n := range []int{10, 1000, 20_000} {
+			b.Run(fmt.Sprintf("update%d/%d", pct, n), func(b *testing.B) {
+				x := gen(n)
+				y := &ixbuf{}
+				i := 0
+				iter := x.Iter()
+				for key, off, ok := iter(); ok; key, off, ok = iter() {
+					if i%100 < pct {
+						y.Update(key, off+1)
+					}
+					i += 37 // spread out the ones that are skipped
+				}
+				for b.Loop() {
+					Ib = Merge(x, y)
+				}
+				assert.That(Ib.Len() == n)
+			})
+		}
+	}
+	// inserts and then deletes of the same keys, so the result is empty
+	for _, n := range []int{10, 1000, 20_000} {
+		b.Run(fmt.Sprintf("cancel/%d", n), func(b *testing.B) {
+			x := gen(n)
+			y := &ixbuf{}
+			iter := x.Iter()
+			for key, off, ok := iter(); ok; key, off, ok = iter() {
+				y.Delete(key, off)
+			}
+			for b.Loop() {
+				Ib = Merge(x, y)
+			}
+			assert.That(Ib.Len() == 0)
+		})
 	}
 }
 

@@ -19,7 +19,6 @@ import (
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/dbg"
-	"github.com/apmckinlay/gsuneido/util/slc"
 )
 
 const Update = 1 << 62
@@ -245,16 +244,19 @@ func Combine(off1, off2 uint64) (result uint64, oldoff uint64) {
 // so again, the inputs cannot change.
 func Merge(ibs ...*ixbuf) *ixbuf {
 	assert.That(len(ibs) > 1)
-	in := make([][]chunk, 0, len(ibs))
-	size := int32(0)
+	inputs := make([]input, len(ibs))
+	in := make([]*input, 0, len(ibs)) // pointers so sorting is faster
+	size, largest := int32(0), int32(0)
 	nc := 0
 	var single *ixbuf
-	for _, ib := range ibs {
+	for i, ib := range ibs {
 		if ib.size == 0 {
 			continue
 		}
-		in = append(in, ib.chunks)
+		inputs[i] = input{cur: ib.chunks[0], rest: ib.chunks[1:], layer: i}
+		in = append(in, &inputs[i])
 		size += ib.size
+		largest = max(largest, ib.size)
 		nc += len(ib.chunks)
 		single = ib
 	}
@@ -263,117 +265,220 @@ func Merge(ibs ...*ixbuf) *ixbuf {
 	} else if len(in) == 1 {
 		return single
 	}
-	m := merge{goal: goal(size), in: in, out: make([]chunk, 0, nc)}
+	goal := goal(size)
+	maxExtra := goal / 2
+	if largest <= size/2 {
+		// no layer dominates, so assume they are interleaved
+		// and most of the slots will be copied
+		maxExtra = 2 * goal
+	}
+	m := merge{goal: goal, minSize: goal / 2, in: in, out: make([]chunk, 0, nc+1),
+		extra: min(int(size-largest), maxExtra), total: int(size)}
 	return m.merge()
 }
 
 type merge struct {
-	in   [][]chunk
-	buf  chunk
-	out  []chunk
-	goal int
-	size int
+	in      []*input // sorted by first key, then layer
+	buf     chunk    // pending output, always our own copy so it can be modified
+	out     []chunk
+	goal    int // desired maximum chunk size
+	minSize int // chunks smaller than this are combined with their neighbors
+	extra   int // extra space in buf for keys from the smaller ixbuf's
+	total   int // total size of the inputs
+	size    int // number of slots in out
 }
 
-func (m *merge) merge() *ixbuf {
-	in := make([]chunk, len(m.in))
-	for i := range m.in {
-		in[i] = m.in[i][0]
-		m.in[i] = m.in[i][1:]
-	}
-	passthru := false
-	for len(m.in) > 0 {
-		// find minimum, inlined for speed
-		i := 0
-		key := in[0].firstKey()
-		for j := 1; j < len(in); j++ {
-			key2 := in[j].firstKey()
-			if key2 < key {
-				i = j
-				key = key2
-			}
-		}
-		// i now has the minimum key
-		if !passthru || !m.passthru(in, i) {
-			m.outputSlot(in[i][0])
-			if len(in[i]) > 1 {
-				// advance to next slot
-				in[i] = in[i][1:]
-				continue
-			}
-		}
-		if len(m.in[i]) > 0 {
-			// advance to next chunk
-			in[i] = m.in[i][0]
-			m.in[i] = m.in[i][1:]
-		} else {
-			// remove empty input
-			in = append(in[:i], in[i+1:]...)
-			m.in = append(m.in[:i], m.in[i+1:]...)
-		}
-		passthru = true
-	}
-	return m.result()
+// input is the remaining part of one of the ixbuf's being merged
+type input struct {
+	cur     chunk // never empty
+	rest    []chunk
+	partial bool // true if some of cur has already been output
+	layer   int  // the position in the Merge arguments, oldest first
 }
 
-func (m *merge) outputSlot(s2 slot) {
-	last := len(m.buf) - 1
-	if last >= 0 {
-		s1 := &m.buf[last]
-		if s2.key == s1.key {
-			s1.off, _ = Combine(s1.off, s2.off)
-			if s1.off == 0 {
-				m.buf = m.buf[:last]
-			}
-			return
-		}
-	}
-	if len(m.buf) > m.goal {
-		m.flushbuf()
-	}
-	m.buf = append(m.buf, s2)
-}
-
-func (m *merge) passthru(in []chunk, i int) bool {
-	// i is the minimum
-	lastkey := in[i].lastKey()
-	for j := range len(m.in) {
-		if j != i && lastkey >= in[j].firstKey() {
-			return false
-		}
-	}
-	// if the chunk updates the previous, we can't pass through
-	last := len(m.buf) - 1
-	if last >= 0 && in[i].firstKey() == m.buf[last].key {
+// advance skips n chunks of rest and makes the next one current.
+// It returns false if there are no more chunks.
+func (in *input) advance(n int) bool {
+	if n >= len(in.rest) {
 		return false
 	}
-	m.outputChunk(in[i])
+	in.cur, in.rest, in.partial = in.rest[n], in.rest[n+1:], false
 	return true
 }
 
-func (m *merge) outputChunk(c chunk) {
-	if len(c) > m.goal/2 {
-		m.flushbuf()
-		// pass entire chunk through to output
-		m.out = append(m.out, c)
-		m.size += len(c)
-	} else {
-		m.buf = append(m.buf, c...) // could exceed goal
+// merge repeatedly outputs the run of slots from one input
+// that are less than the first keys of all the other inputs.
+// The end of the run is found by searching, so when a small ixbuf
+// is merged into a large one, most chunks are passed through
+// without looking at their keys.
+//
+// This is similar to a zigzag join, in that the key from one input
+// is used to skip ahead in another, except that this is a union,
+// so what we skip over is output rather than discarded.
+func (m *merge) merge() *ixbuf {
+	for i := len(m.in) - 2; i >= 0; i-- {
+		reposition(m.in[i:])
 	}
+	for len(m.in) > 1 {
+		if m.run(m.in[0], m.in[1].cur.firstKey()) {
+			reposition(m.in)
+		} else {
+			m.in = m.in[1:] // remove empty input
+		}
+	}
+	in := m.in[0]
+	m.addChunk(in.cur, in.partial)
+	for _, c := range in.rest {
+		m.addChunk(c, false)
+	}
+	m.flush()
+	return &ixbuf{chunks: m.out, size: int32(m.size)}
 }
 
-func (m *merge) flushbuf() {
-	if len(m.buf) == 0 {
+// reposition moves the first input to its correct position.
+// The rest must already be sorted.
+// Equal keys are ordered by layer so that Combine is done oldest to newest.
+func reposition(in []*input) {
+	x := in[0]
+	key := x.cur.firstKey()
+	i := 1
+	for ; i < len(in); i++ {
+		c := strings.Compare(key, in[i].cur.firstKey())
+		if c < 0 || (c == 0 && x.layer < in[i].layer) {
+			break
+		}
+		in[i-1] = in[i]
+	}
+	in[i-1] = x
+}
+
+// run outputs the slots from in that are less than limit.
+// If the first key equals limit (a tie) it just outputs the first slot.
+// It returns false if the input is now empty.
+func (m *merge) run(in *input, limit string) bool {
+	if len(in.cur) > 1 && in.cur[1].key >= limit {
+		// fast path for when inputs are interleaved, also handles most ties
+		return m.addPart(in, 1)
+	}
+	if in.cur.lastKey() < limit {
+		m.addChunk(in.cur, in.partial)
+		n := searchLastKeys(in.rest, limit)
+		for _, c := range in.rest[:n] {
+			m.addChunk(c, false)
+		}
+		if !in.advance(n) {
+			return false
+		}
+		if in.cur.firstKey() >= limit {
+			return true
+		}
+	}
+	// gallop returns 0 if there is a tie
+	return m.addPart(in, max(1, gallop(in.cur, limit)))
+}
+
+// addPart outputs the first n slots of the current chunk and advances past them.
+// It returns false if the input is now empty.
+func (m *merge) addPart(in *input, n int) bool {
+	if m.buf == nil { // not len 0, reuse buf if its slots were all canceled
+		// the rest of cur will probably also end up in buf
+		size := len(in.cur)
+		m.buf = make(chunk, 0, max(size, min(size+m.extra, 2*m.goal)))
+	}
+	m.addSlots(in.cur[:n])
+	if n == len(in.cur) {
+		return in.advance(0)
+	}
+	in.cur, in.partial = in.cur[n:], true
+	return true
+}
+
+// gallop is equivalent to search
+// but faster when the result is near the beginning
+func gallop(c chunk, key string) int {
+	i, j := 0, 1
+	for j <= len(c) && c[j-1].key < key {
+		i = j
+		j *= 2
+	}
+	return i + search(c[i:min(j-1, len(c))], key)
+}
+
+// searchLastKeys returns the index of the first chunk with lastKey >= key,
+// or len if there is none.
+// It gallops so it is fast when the result is near the beginning.
+func searchLastKeys(chunks []chunk, key string) int {
+	i, j := 0, 1
+	for j <= len(chunks) && chunks[j-1].lastKey() < key {
+		i = j
+		j *= 2
+	}
+	j = min(j-1, len(chunks))
+	for i < j {
+		h := int(uint(i+j) >> 1) // i <= h < j
+		if chunks[h].lastKey() < key {
+			i = h + 1
+		} else {
+			j = h
+		}
+	}
+	return i
+}
+
+// addChunk outputs an entire chunk, sharing it if possible, otherwise copying
+func (m *merge) addChunk(c chunk, partial bool) {
+	if partial || !m.canShare(c) {
+		m.addSlots(c)
 		return
 	}
-	m.out = append(m.out, slc.Clone(m.buf))
-	m.size += len(m.buf)
-	m.buf = m.buf[:0] // reuse buf
+	m.flush()
+	m.out = append(m.out, c)
+	m.size += len(c)
 }
 
-func (m *merge) result() *ixbuf {
-	m.flushbuf()
-	return &ixbuf{chunks: m.out, size: int32(m.size)}
+// canShare returns whether c can be output as is, after flushing buf
+func (m *merge) canShare(c chunk) bool {
+	if len(c) < m.minSize {
+		return false
+	}
+	n := len(m.buf)
+	if n == 0 {
+		return true
+	}
+	return n >= m.minSize && // else flush would output a small chunk
+		m.buf[n-1].key != c[0].key // else we need to combine
+}
+
+// addSlots copies slots to buf, combining the first one if necessary
+func (m *merge) addSlots(c chunk) {
+	if last := len(m.buf) - 1; last >= 0 && m.buf[last].key == c[0].key {
+		s := &m.buf[last]
+		s.off, _ = Combine(s.off, c[0].off)
+		if s.off == 0 {
+			m.buf = m.buf[:last]
+		}
+		c = c[1:]
+	}
+	// We can only flush here, once we have a larger key.
+	// Until then the last slot in buf may need to be combined.
+	if len(m.buf)+len(c) > 2*m.goal {
+		m.flush()
+		// we filled one buffer so assume we will fill another
+		m.buf = make(chunk, 0, max(len(c), min(2*m.goal, m.total-m.size)))
+	}
+	m.buf = append(m.buf, c...)
+}
+
+// flush outputs buf, split evenly if it is larger than the goal.
+// The output takes over the memory, it is not copied.
+func (m *merge) flush() {
+	for n := (len(m.buf) + m.goal - 1) / m.goal; n > 0; n-- {
+		size := len(m.buf) / n
+		m.out = append(m.out, m.buf[:size:size])
+		m.size += size
+		m.buf = m.buf[size:]
+	}
+	m.buf = nil
 }
 
 func (c chunk) firstKey() string {
