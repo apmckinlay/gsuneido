@@ -279,7 +279,9 @@ func (sj *SemiJoin) Rewind() {
 }
 
 func (sj *SemiJoin) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { sj.tget += tsc.Read() - t }(tsc.Read())
+	if sj.timing {
+		defer sj.addTime(tsc.Read())
+	}
 	if sj.reverse {
 		if sj.revState.Eof() {
 			return Row{}

@@ -472,7 +472,9 @@ func (su *Summarize) Rewind() {
 }
 
 func (su *Summarize) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { su.tget += tsc.Read() - t }(tsc.Read())
+	if su.timing {
+		defer su.addTime(tsc.Read())
+	}
 	if su.state.Eof() {
 		return Row{}
 	}

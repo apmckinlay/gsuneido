@@ -594,7 +594,9 @@ func (p *Project) rewind() {
 }
 
 func (p *Project) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { p.tget += tsc.Read() - t }(tsc.Read())
+	if p.timing {
+		defer p.addTime(tsc.Read())
+	}
 	if p.state.Eof() {
 		return Row{}
 	}

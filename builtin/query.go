@@ -150,6 +150,13 @@ func query_RuleColumns(this Value) Value {
 	return this.(ISuQueryCursor).RuleColumns()
 }
 
+var _ = method(query_StartTiming, "() :void")
+
+func query_StartTiming(this Value) Value {
+	this.(ISuQueryCursor).StartTiming()
+	return nil
+}
+
 var _ = method(query_Strategy, "(formatted :boolean = false) :string")
 
 func query_Strategy(_ *Thread, this Value, args []Value) Value {

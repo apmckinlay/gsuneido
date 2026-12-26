@@ -3,7 +3,11 @@
 
 package query
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/apmckinlay/gsuneido/util/tsc"
+)
 
 type metrics struct {
 	fixcost  Cost
@@ -13,6 +17,9 @@ type metrics struct {
 	ngets    int32
 	nsels    int32
 	nlooks   int32
+	// timing is set by StartTiming. Get only updates tget if it is set
+	// because reading the TSC twice per row per operation is slow.
+	timing   bool
 	tget     uint64
 	tgetself uint64
 }
@@ -28,11 +35,35 @@ func (m *metrics) setCost(frac float64, fixcost, varcost Cost) {
 	m.varcost = varcost
 }
 
+// addTime is deferred by Get when timing is set. t is the starting TSC.
+func (m *metrics) addTime(t uint64) {
+	m.tget += tsc.Read() - t
+}
+
+// StartTiming makes Get accumulate tget for q0 and the operations below it.
+// Rows that have already been read are not included.
+// It is idempotent, calling it again does not reset tget.
+//
+// Times are in tsc ticks, which differ between architectures and machines.
+// They are always zero on architectures other than amd64 and arm64.
+func StartTiming(q0 Query) { // recursive
+	if _, ok := q0.(*ProjectNone); ok {
+		return // no timing, and its metrics are shared
+	}
+	q0.Metrics().timing = true
+	switch q := q0.(type) {
+	case q2i:
+		StartTiming(q.Source())
+		StartTiming(q.Source2())
+	case q1i:
+		StartTiming(q.Source())
+	}
+}
+
+// CalcSelf sets tgetself and costself from the current totals.
+// It always recalculates because more rows may have been read since last time.
 func CalcSelf(q0 Query) { // recursive
 	m := q0.Metrics()
-	if m.tgetself != 0 {
-		return // already calculated
-	}
 	switch q := q0.(type) {
 	case q2i:
 		m1 := q.Source().Metrics()

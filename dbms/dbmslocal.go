@@ -531,6 +531,14 @@ func (q queryLocal) Output(th *Thread, rec Record) {
 	q.Query.Output(th, rec)
 }
 
+// StartTiming turns on timing (tget) for any rows read after this.
+func (q queryLocal) StartTiming() {
+	qry.StartTiming(q.Query)
+}
+
+// Tree returns the query as a tree of SuQueryNode.
+// tget and tgetself are zero unless StartTiming was called
+// before reading rows.
 func (q queryLocal) Tree() Value {
 	qry.CalcSelf(q.Query)
 	return qry.NewSuQueryNode(q.Query)

@@ -439,7 +439,9 @@ func (jb *joinBase) rewind() {
 }
 
 func (jn *Join) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { jn.tget += tsc.Read() - t }(tsc.Read())
+	if jn.timing {
+		defer jn.addTime(tsc.Read())
+	}
 	for {
 		if jn.row2.Eof() && !jn.nextRow1(th, dir) {
 			return Row{}
@@ -742,7 +744,9 @@ func (lj *LeftJoin) pop(n1, n2 int) int {
 // execution
 
 func (lj *LeftJoin) Get(th *Thread, dir Dir) (r Row) {
-	defer func(t uint64) { lj.tget += tsc.Read() - t }(tsc.Read())
+	if lj.timing {
+		defer lj.addTime(tsc.Read())
+	}
 	row1out := true
 	for {
 		if lj.row2.Eof() {

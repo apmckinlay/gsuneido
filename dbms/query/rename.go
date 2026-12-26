@@ -181,7 +181,9 @@ func (r *Rename) setApproach(req Require, _ any, tran QueryTran) {
 // execution --------------------------------------------------------
 
 func (r *Rename) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { r.tget += tsc.Read() - t }(tsc.Read())
+	if r.timing {
+		defer r.addTime(tsc.Read())
+	}
 	row := r.source.Get(th, dir)
 	if !row.Eof() {
 		r.ngets++

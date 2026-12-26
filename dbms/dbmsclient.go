@@ -439,6 +439,10 @@ func (qc *muxQueryCursor) Strategy(formatted bool) string {
 	return qc.GetStr()
 }
 
+func (qc *muxQueryCursor) StartTiming() {
+	panic("query StartTiming is not supported from a client")
+}
+
 func (qc *muxQueryCursor) Tree() Value {
 	panic("query Tree is not supported from a client")
 }

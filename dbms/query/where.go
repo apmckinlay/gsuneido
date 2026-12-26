@@ -1024,7 +1024,9 @@ func andExpr(exprs []ast.Expr) ast.Expr {
 var MakeSuTran func(qt QueryTran) *SuTran
 
 func (w *Where) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { w.tget += tsc.Read() - t }(tsc.Read())
+	if w.timing {
+		defer w.addTime(tsc.Read())
+	}
 	if w.selConflict || w.eof {
 		return Row{}
 	}

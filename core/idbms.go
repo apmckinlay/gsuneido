@@ -214,6 +214,11 @@ type IQueryCursor interface {
 	// Strategy returns a description of the optimized query
 	Strategy(formatted bool) string
 
+	// StartTiming turns on timing for rows read after this.
+	// Calling it again has no effect.
+	StartTiming()
+
+	// Tree returns the optimized query as a tree of nodes, for inspection
 	Tree() Value
 }
 

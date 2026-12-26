@@ -138,7 +138,9 @@ func (t *Times) Rewind() {
 }
 
 func (t *Times) Get(th *Thread, dir Dir) Row {
-	defer func(t0 uint64) { t.tget += tsc.Read() - t0 }(tsc.Read())
+	if t.timing {
+		defer t.addTime(tsc.Read())
+	}
 	if t.state.Eof() {
 		return Row{}
 	}

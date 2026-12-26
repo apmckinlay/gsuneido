@@ -19,6 +19,7 @@ type ISuQueryCursor interface {
 	Order() Value
 	Rewind()
 	RuleColumns() Value
+	StartTiming()
 	Strategy(formatted bool) Value
 	Tree() Value
 }
@@ -75,6 +76,11 @@ func (qc *SuQueryCursor) RuleColumns() Value {
 func (qc *SuQueryCursor) Strategy(formatted bool) Value {
 	qc.ckActive()
 	return StrVal(qc.iqc.Strategy(formatted))
+}
+
+func (qc *SuQueryCursor) StartTiming() {
+	qc.ckActive()
+	qc.iqc.StartTiming()
 }
 
 func (qc *SuQueryCursor) Tree() Value {

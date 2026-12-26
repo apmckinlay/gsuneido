@@ -392,7 +392,9 @@ func (tbl *Table) Get(_ *Thread, dir Dir) Row {
 
 func (tbl *Table) GetFilter(dir Dir, offFilter func(uint64) bool,
 	keyFilter func(key string, off uint64) bool) Row {
-	defer func(t uint64) { tbl.tget += tsc.Read() - t }(tsc.Read())
+	if tbl.timing {
+		defer tbl.addTime(tsc.Read())
+	}
 	tbl.ensureIter()
 	for {
 		if dir == Prev {

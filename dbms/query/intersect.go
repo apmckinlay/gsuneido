@@ -207,7 +207,9 @@ func (it *Intersect) setApproach(req Require, approach any, tran QueryTran) {
 }
 
 func (it *Intersect) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { it.tget += tsc.Read() - t }(tsc.Read())
+	if it.timing {
+		defer it.addTime(tsc.Read())
+	}
 	for {
 		row := it.source1.Get(th, dir)
 		if row.Eof() {

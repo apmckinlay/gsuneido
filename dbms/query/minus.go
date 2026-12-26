@@ -104,7 +104,9 @@ func (m *Minus) setApproach(req Require, approach any, tran QueryTran) {
 }
 
 func (m *Minus) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { m.tget += tsc.Read() - t }(tsc.Read())
+	if m.timing {
+		defer m.addTime(tsc.Read())
+	}
 	for {
 		row := m.source1.Get(th, dir)
 		if row.Eof() {

@@ -238,7 +238,9 @@ func (e *Extend) setApproach(req Require, _ any, tran QueryTran) {
 // execution --------------------------------------------------------
 
 func (e *Extend) Get(th *Thread, dir Dir) Row {
-	defer func(t uint64) { e.tget += tsc.Read() - t }(tsc.Read())
+	if e.timing {
+		defer e.addTime(tsc.Read())
+	}
 	if e.conflict {
 		return Row{}
 	}
