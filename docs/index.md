@@ -21,6 +21,8 @@
 		- [Arguments](#arguments)
 		- [Parameters](#parameters)
 		- [Passing Arguments to Parameters](#passing-arguments-to-parameters)
+		- [Multiple Return Values](#multiple-return-values)
+		- [Closures](#closures)
 	- [Iterators and Sequences](#iterators-and-sequences)
 - [Compiler](#compiler)
 	- [Byte Code](#byte-code)
@@ -33,7 +35,9 @@
 	- [SuneidoAPP](#suneidoapp)
 - [Concurrency](#concurrency)
 - [Database](#database)
+	- [Client-Server](#client-server)
 	- [Storage](#storage)
+	- [Compact and Versions](#compact-and-versions)
 	- [Shutdown and Startup](#shutdown-and-startup)
 	- [Database File Structure](#database-file-structure)
 	- [Repair](#repair)
@@ -41,15 +45,18 @@
 		- [Objects](#objects-1)
 		- [Records](#records-1)
 	- [Indexes](#indexes)
+		- [Key Encoding](#key-encoding)
 	- [Optimizations](#optimizations)
 		- [Btrees](#btrees)
 		- [ixbuf](#ixbuf)
 	- [Transactions](#transactions)
+		- [Conflicts and Limits](#conflicts-and-limits)
 	- [Repair](#repair-1)
 	- [Metadata](#metadata)
 	- [Queries](#queries)
 		- [Query Optimization](#query-optimization)
 			- [Transform](#transform)
+			- [Optimize](#optimize)
 			- [Fixed](#fixed)
 		- [Fast Single](#fast-single)
 		- [Mode](#mode)
@@ -83,6 +90,12 @@ This is a work in progress. It will likely never be "complete". But it may be us
 - **cmd** - miscellaneous command line utilities
 - **res** - windows resources
 - **util** - low level general purpose utilities
+- **llm** - the AI agent and its tools
+- **typechecker** - static type checking of Suneido code
+- **tests** - language tests
+- **stdlib** - the standard library (Suneido code)
+- **suneidoc** - the user documentation
+- **docs** - design documentation, including this file
 
 Source file names starting with "su" are usually the language level implementation. e.g. dnum.go is the internal implementation, sudnum.go is the Value wrapper.
 
@@ -92,9 +105,7 @@ Uses the Go testing framework.
 
 # Portable Tests
 
-To reduce the duplication of tests in the different implementations, there are "portable tests". These tests are contained in text files in their own repository (<https://github.com/apmckinlay/suneido_tests>)
-
-The files are designed to be read by the Suneido lexer/scanner and executed by "fixtures" that must be written for each implementation.
+To reduce the duplication of tests in the different implementations, there used to be "portable tests" in their own repository. Now that gSuneido is the only current implementation, these have been merged into the Go tests, primarily in the **tests** directory.
 
 See also <http://thesoftwarelife.blogspot.ca/2014/05/portable-tests.html>
 
@@ -106,7 +117,7 @@ See core/value.go
 
 Suneido is a dynamically typed language. Variables may hold different types at different times.
 
-Some types have multiple internal representations. Numbers can be either small integers or decimal floating point. Strings can be either simple strings, deferred concatenations, or exceptions (with an attached call stack). This is mostly invisible at the Suneido language level. It means that we have to canonicalize values in SuObject so e.g. ob[5] is the same whether the 5 is an integer or a dnum.
+Some types have multiple internal representations. Numbers can be either 16 bit integers, 64 bit integers, or decimal floating point. Strings can be either small strings, simple strings, deferred concatenations, or exceptions (with an attached call stack). This is mostly invisible at the Suneido language level. It means that we have to canonicalize values in SuObject so e.g. ob[5] is the same whether the 5 is an integer or a dnum.
 
 Values implement the Value interface (core/value.go). Most values also implement the Packable interface (core/pack.go)
 
@@ -128,7 +139,7 @@ Many things treat false and "" as zero. However, the first argument to ranges an
 
 ### Decimal Floating Point
 
-See util/dnum.go and core/sudnum.go
+See util/dnum/dnum.go and core/sudnum.go
 
 Numbers in Suneido are stored in **decimal** floating point so that decimal fractions (like .1) can be represented exactly.
 
@@ -140,7 +151,7 @@ See also [Bit Twiddling (Dnum)](https://thesoftwarelife.blogspot.com/2018/03/bit
 
 ### Integers
 
-See core/suint.go and core/suint64.go
+See core/suint16.go and core/suint64.go
 
 Although Suneido does not expose different kinds of numbers, for performance integers are internally handled separately.
 
@@ -159,7 +170,7 @@ func NewSmi(i int) interface{} {
 }
 ```
 
-We can then define methods on *smi to support the Value interface. (core/suint.go)
+We can then define methods on *smi to support the Value interface. (core/suint16.go)
 
 To get the integer back out of the pointer we have to use the unsafe package, but in a safe way :-)
 
@@ -169,9 +180,9 @@ See also [Go Interfaces and Immediate Integers](https://thesoftwarelife.blogspot
 
 #### 64 bit Integers
 
-Before 2025-05-09 full 64 bit integers were not supported. Integers outside the 16 bit SuInt range were stored in SuDnum which only handles roughly 53 bits. Some integer operations were limited to 32 bits for historical reasons. The Win32 interface uses integers for pointers but this was ok because Windows does not use the full 64 address range.
+Before 2025-05-09 full 64 bit integers were not supported. Integers outside the 16 bit SuInt16 range were stored in SuDnum which only handles roughly 53 bits. Some integer operations were limited to 32 bits for historical reasons. The Win32 interface uses integers for pointers but this was ok because Windows does not use the full 64 address range.
 
-SuInt64 was added to hold full 64 bit values. IntVal was extended to return either an SuInt or an SuInt64 depending on the value. SuIntToInt does the reverse. 
+SuInt64 was added to hold full 64 bit values. IntVal was extended to return either an SuInt16 or an SuInt64 depending on the value. SuIntToInt does the reverse. 
 
 Integer arithmetic does not overflow to SuDnum
 
@@ -181,13 +192,15 @@ e.g. `0x7fff_ffff_ffff_ffff * 10 => -10`
 
 Suneido strings are just byte strings. They are not zero terminated and can contain arbitrary binary data. Normally they hold 7 bit ascii characters.
 
+Small strings (up to 255 bytes) are usually SuStrP (core/sustrp.go), a pointer to a length byte followed by the contents. Because it is a pointer, it can be stored in a Value without an additional allocation, like small integers. Larger strings are SuStr, a Go string.
+
 ### Concatenation
 
 Suneido does not require the use of a “string builder”. It optimizes concatenation so it can be used to build large strings efficiently.
 
 See core/ops.go OpCat
 
-If the result of concatenating two SuStr's is small it uses a normal Go string concatenation. Otherwise it creates an SuConcat (core/suconcat.go) which is a byte slice that can be appended to and converted back to a Go string or SuStr without allocation. (Since the byte slice is never modified, just appended to.)
+If the result of a concatenation is small it is an SuStrP. Otherwise it creates an SuConcat (core/suconcat.go) which is a byte slice that can be appended to and converted back to a Go string or SuStr without allocation. (Since the byte slice is never modified, just appended to.)
 
 ## Exceptions
 
@@ -203,7 +216,7 @@ Go doesn't have try-catch like C++ or Java. However, it does have panic and reco
 
 See core/suobject.go
 
-In Suneido, an "object" is a general purpose data structure combining a list/array (a slice of Value) and a hash map. The hash map is not a native Go map because of their limitations on key types. The hash map implementation is in util/hmap/hmap.go
+In Suneido, an "object" is a general purpose data structure combining a list/array (a slice of Value) and a hash map. The hash map is not a native Go map because of their limitations on key types. The hash map implementation is in util/shmap/map.go. It is a Swiss table, based on the Go map implementation.
 
 Objects are a good fit for function call arguments, with unnamed arguments in the list part, and named arguments in the map part.
 
@@ -299,6 +312,14 @@ Optimizations:
 
 gSuneido has "signatures" on ParamSpec and ArgSpec which provide fast matching. This is mostly for built in functions since interpreted functions already have so much overhead.
 
+### Multiple Return Values
+
+Functions can return multiple values e.g. `return a, b`. The values are passed back on the Thread, so no object is allocated.
+
+### Closures
+
+A block that shares variables with its containing function is compiled as a closure. The shared variables are stored separately from the local variables, on the heap. See [Closures](Closures.md) and [Closure Changes](Closure_Changes.md).
+
 ## Iterators and Sequences
 
 A user defined iterator is a class providing a Next method that returns the instance itself when it reaches the end. The reason for using itself rather than e.g. false is that the iterator itself is highly unlikely to be an actual value. Unfortunately, this convention is not used by some things like queries, which return false. (In this case safely, because they otherwise return records.)
@@ -352,6 +373,8 @@ If any blocks are found during parsing, an extra pass is done over the AST to de
 
 The gSuneido byte code does not pack any options or arguments into the op codes or use variable length ints for arguments. This simplifies the interpreter. It also means there are lots of byte codes available, allowing specialized op codes for things like for-in.
 
+There are also combined op codes for common sequences, e.g. LoadValue to load a variable and then a literal value. This reduces the number of instructions that are executed.
+
 ## Interpreter
 
 A standard loop containing a giant switch with one case per op code.
@@ -402,13 +425,13 @@ gSuneido takes a different approach. The DLL functions, structs, and callbacks a
 
 The message loop could be written in Suneido, or in Go, or in C. To minimize the transitions between Go and C, it is implemented in C.
 
-The interface to the Windows web browser component is also written in C/C++. Originally this was the Internet Explorer component, and later the Edge component.
+The interface to the Windows web browser component is also written in C/C++. Originally this was the Internet Explorer component, but now it is only the Edge component (WebView2).
 
 ## COM
 
 Only the IDispatch interface is implemented.
 
-This is used primarily for the browser control and Image.
+This is used primarily for Image.
 
 It might be better to make Image built-in. It was originally built-in on cSuneido but it was moved to stdlib to work with the jSuneido Windows interface.
 
@@ -432,6 +455,12 @@ Since the Go mutex is **not** reentrant, to avoid deadlock a method that locks m
 
 ![database design](images/dbms_design.svg)
 
+## Client-Server
+
+The client and server communicate with a binary protocol over TLS. A client uses a single connection, with multiple sessions multiplexed over it (dbms/mux). On the server, requests are handled by a pool of worker goroutines.
+
+A client connection starts out with no permissions, other than being able to load code. The application's Auth function checks the user and sets the permissions for the connection - which tables can be read and written, whether the schema can be changed, and which functions can be called with ServerEval. The server enforces these. See dbms/dbmsunauth.go for the steps.
+
 ## Storage
 
 Suneido memory maps the database file. The file is mapped in chunks (of 64mb). Additional chunks are added as the database expands.
@@ -448,11 +477,19 @@ When the database is closed, the root of the current state is at the end of the 
 
 To minimize write amplification, new states are only written periodically. (Once every 10 seconds when GUI, every minute when server.)
 
+## Compact and Versions
+
+Compact copies the database to a new file, leaving behind old versions of the data and indexes, and then renames the original to .bak. It also collects the statistics used by query optimization.
+
+Normally, compact writes the records of a table in the order of the same index as before. But if another index has been scanned significantly more, then it switches to that one.
+
+The first eight bytes of the file are the version. gsndo005 has more compact packed values and index keys than gsndo004. Both versions can be used, but -compact converts to the new one. -compact=old converts back.
+
 ## Shutdown and Startup
 
-At shutdown, the final state is written to the end of the file and the size of the file is written at the beginning of the file.
+At shutdown, the final state is written to the end of the file, followed by a shutdown marker.
 
-At startup, if the stored size does not point to a valid state at the end of the file, then we know the database was not shutdown properly.
+At startup, if the file does not end with a shutdown marker, then we know the database was not shut down properly (or corruption was detected while it was running) and it needs to be repaired.
 
 ## Database File Structure
 
@@ -468,13 +505,13 @@ Corruption can occur for several reasons:
 - Suneido process killed during io
 - Bugs in Suneido
 
-When the database is shutdown properly a shutdown marker is written to the end of the file. If corruption is detected during operation a corrupt marker is written. At startup, if the file has a corrupt marker or does not have a shutdown marker, then a full check will be required.
+When the database is shutdown properly a shutdown marker is written to the end of the file. If corruption is detected during operation a corrupt marker is written. At startup, if the file has a corrupt marker or does not have a shutdown marker, then all the indexes will need to be checked.
 
 The repair process will attempt to recover the database as of some previous point in time.
 
 Recover maintains atomic transactions. i.e. either a transaction will be recovered completely or not at all, never partially.
 
-States written to the file have special markers. The repair process searches backwards through the file for these markers.
+States written to the file have special markers. The repair process searches backwards through the file for these markers. See [below](#repair-1) for how it finds the most recent valid state.
 
 Once the most recent valid state has been found, it copies up to and including the valid state to a new file and renames the old file to .bak. If there's nothing to be truncated, then it does not copy the file, it just writes a shutdown marker.
 
@@ -482,7 +519,9 @@ Once the most recent valid state has been found, it copies up to and including t
 
 Data values are "packed" (aka serialized or marshaled) to store in the database and to transfer client-server.
 
-Each packed value starts with a tag byte that indicates the type of value. In the case of true and false, the tag specifies the actual value.
+Each packed value starts with a tag byte that indicates the type of value, except for most strings. In the case of true and false, the tag specifies the actual value.
+
+There are two packed formats, depending on the version of the database. In the old format (gsndo004) strings also have a tag. In the new format (gsndo005) strings are packed as themselves if their first byte is from 14 to 242. Otherwise, they are prefixed with an escape byte (13 or 243) so they still sort correctly. Dates are also shorter in the new format. The tags in the two formats do not overlap so either format can always be read. The Pack built-in function always uses the old format.
 
 Packed values are comparable as raw unsigned bytes. This allows indexing, sorting, and selecting in the database without unpacking values. This starts with tag values having the same order as types compare in Suneido.
 
@@ -490,7 +529,7 @@ The length of packed values is tracked externally, it is not stored in the packe
 
 Packing is a two stage process. First, a pack size method is called on the value. Then the pack method itself is called, passing it a buffer with sufficient room.
 
-Unpacking looks at the tag and then calls static methods for the type.
+Unpacking looks at the first byte and then calls static methods for the type.
 
 Packed values are normally in strings for immutability and because strings are smaller than byte slices in Go.
 
@@ -511,6 +550,8 @@ Following the tag are:
   - one or more of:
     - varuint size + packed member name value
     - varuint size + packed member value
+
+Named members are sorted by their packed names, so the result does not depend on the order they were added.
 
 ### Records
 
@@ -536,9 +577,13 @@ Suneido supports three kinds of indexes:
 - indexes - allows duplicates
 - unique indexes - unique like a key, but allows multiple empty values
 
-All three are implemented with the same btrees. Because the btrees require unique values, key fields are added to indexes and empty values in unique indexes Thanks to the encoding that gSuneido btrees use, this does not add much space overhead.
+All three are implemented with the same btrees. Because the btrees require unique values, key fields are added to indexes and empty values in unique indexes.
 
 Uniqueness is enforced by lookups prior to outputting or updating records.
+
+### Key Encoding
+
+Like packed values, index keys must be comparable as raw bytes. A single field key is just the packed value. For multiple fields, the values are separated by a zero byte, and zero bytes within values are encoded as 0,ff. (The old format uses 0,0 as the separator and encodes zero bytes as 0,1.) An entry is limited to 4096 bytes. See db19/index/ixkey
 
 ## Optimizations
 
@@ -546,13 +591,15 @@ It's possible to have redundant keys e.g. key(a) and key(a,b). gSuneido identifi
 
 Originally, the first, shortest key was used to make non-key indexes unique. This was improved to select the key that required the least number of additional fields. e.g. with key(a,b) key(c,d,e) index(d,e) it's better to use key(c,d,e) because it only requires one additional field (c).
 
-We also identify unique indexes that contain a key. Like a non-primary key, these do not require any uniqueness lookups.
+A unique index that contains a key is redundant because the key already ensures that it is unique. Creating one is not allowed, although older databases may still have them.
 
 ### Btrees
 
-gSuneido btrees use [partial incremental encoding](https://thesoftwarelife.blogspot.com/2019/02/partial-incremental-encoding.html) which greatly reduces the size of the btrees compared to storing full keys. On average, less than 2 bytes per key are stored in the index.
+gSuneido btrees are B+ trees i.e. only the leaf nodes point to data records. They are immutable, and nodes are used directly in their file format, without unpacking.
 
-This is a tradeoff between complexity, read speed, and index size. More compact btrees means higher fanout which means faster lookups. However, insertion and deletion are more complex due to the encoding.
+A node has a count, a sorted array of field positions and offsets, and then the contents of the fields. This allows binary search within a node. Leaf nodes store the prefix common to all the keys in the node once. Tree nodes store separators, which are only as long as needed to distinguish the nodes below them.
+
+Prior to October 2025, btrees used [partial incremental encoding](https://thesoftwarelife.blogspot.com/2019/02/partial-incremental-encoding.html). That was smaller, but nodes had to be decoded sequentially, and insertion and deletion were more complex.
 
 When the server is stopped, all the indexes are stored in the btrees in the database file. However, while the server is running, indexes are "layered". In progress transactions store their updates as an in-memory "overlay" on the index. When a transaction commits, this layer is added to the global state. Background processes merge these layers. It is not until the next persist (e.g. once per minute) that the in memory layers are written to the btrees in the database file.
 
@@ -587,7 +634,7 @@ Read-only transactions do not do any locking and do not conflict with any other 
 
 Versioning is handled by an append only database. The root of the state is a single atomic value in the Database struct. When a transaction commits, it atomically swaps in a new state.
 
-The database is stored in a single suneido.db file containing both data and indexes. It is only ever appended to. Except that the size is written to the start of the file at shut down to determine at start up whether it was shut down properly (didn't crash).
+The database is stored in a single suneido.db file containing both data and indexes. It is only ever appended to. At shut down a marker is appended, which is used at start up to determine whether it was shut down properly (didn't crash).
 
 gSuneido enhances concurrency by:
 
@@ -600,6 +647,14 @@ gSuneido enhances concurrency by:
 
 Suneido does not use a log (although in a sense, the append-only database serves as the log). This means that transactions are not necessary durable (the 'D' in ACID) in the case of system failure (OS or hardware). Transactions are guaranteed to be atomic (the 'A' in ACID) however. In modern computer systems, with multiple layers of caching, it is difficult to guarantee that data has been durably written to the storage device, especially when using memory mapped file access. It is also slow to force this and wait for it to complete. Writing a separate log also doubles the amount of writing since every change must be written to the log as well as the database. Suneido trades a small amount of durability for speed. A crash may also lose some committed transactions because indexes are only persisted once per minute. Note that even with a separate log you are not immune to hardware failures that affect both the log and the database.
 
+### Conflicts and Limits
+
+See db19/check.go
+
+Reads are tracked as ranges on specific indexes. Writes are tracked as sets of keys. A conflict with a transaction that has already committed aborts the current transaction. A conflict with one that is still active aborts one of the two at random.
+
+Update transactions are limited to 20,000 reads, 10,000 writes, and 20 seconds. If there are too many outstanding update transactions (currently 200) then starting new ones is gradually slowed down.
+
 ## Repair
 
 gSuneido's database file is not intended to be scanned. For example, data records are not tagged with what table they belong to. Nor are deletes recorded explicitly. The only way to find the data records is via the indexes, and the only way to find the indexes is via the meta data that is pointed to by the state root.
@@ -610,13 +665,15 @@ When the server shuts down there is a final persist so the last thing in the fil
 
 State roots are delimited by magic values. When the server starts it checks if the end of the database is a valid state root. If not, then it searches backwards for the magic values to find a valid state. Each state corresponds to the value of the database at a given point in time.
 
-Once a state root has been located (either at the end of the file, or by searching) it is checked. For a normal startup, where a valid state is found at the end of the file, a quick check is done. Otherwise, it means the database was not shut down properly and a full check is done. This could be because it crashed, or because the operating system crashed, or the hardware itself (e.g. power failure).
+Once a state root has been located (either at the end of the file, or by searching) it is checked. For a normal startup, where a valid state is found at the end of the file, a quick check is done. Otherwise, it means the database was not shut down properly and all the indexes are checked. This could be because it crashed, or because the operating system crashed, or the hardware itself (e.g. power failure).
 
 A quick check takes advantage of the append-only nature of the database. This means that offset in the database file correspond roughly to age. In addition, immutable btree updates mean path copying, so the paths leading to newer records will be later offsets in the file. So the quick check can traverse (and check) the newer data. This is based on the idea that if the server crashes, that it will most likely be recent data that may not be written correctly.
 
-A full check checks entire indexes (in parallel) i.e. that the keys in the index match the values in the data records, and that the indexes match each other in terms of number of records and checksum of record offsets.
+A normal check looks at entire indexes, with tables checked in parallel. It verifies the checksum of each data record, and that the indexes match each other in terms of number of records and checksum of record offsets. This is what is used by repair.
 
-If checking fails for a given state, then we search backwards for a previous state. If no valid state can be found then the database is not repairable.
+A full check (-fullcheck) also verifies that the keys in the indexes match the values in the data records, and that foreign keys exist. This is slower, so it is not used by repair.
+
+If checking fails for a given state, then we search backwards for a good state. To reduce the number of states that have to be checked, it goes back in increasing jumps until it finds a good state, and then does a binary search for the most recent good one. This assumes that all the states before the damage are good. If no valid state can be found then the database is not repairable.
 
 ## Metadata
 
@@ -632,7 +689,9 @@ We have all the data in memory, so rather than actually merging chunks from disk
 
 Each time we write a chunk of changes, we also write a checksum of the hamt. This is a checksum of the entire hamt, not just the changes. The checksum excludes tombstones. When we read a chain of chunks we compare the checksum of the most recent chunk to the resulting hamt. This is more to catch errors in the code rather than memory or storage errors.
 
-Database.Check() checks the in-memory meta data first, including all the indexes. Then it rereads the disk meta data and confirms (by checksum) that it matches the in-memory meta data.
+The checksums are verified when a state is read from the file i.e. at startup and by repair.
+
+Database.Check() does a persist and then checks the resulting state, including all the indexes.
 
 ## Queries
 
@@ -646,18 +705,13 @@ Each query operation e.g. where or join is a node class. Optimization and execut
 
 Query (and query expression) execution is done by a tree walking interpreter. There is no byte code as there is for the language.
 
-Lower level iterators stick at eof bidirectionally. i.e. once they hit eof, both Next and Prev will return eof. However, Query operations rewind after hitting eof. And then SuQuery sticks at eof unidirectionally. i.e. once Next hits eof it will stick, but Prev will give the last row, and vice versa.
+Lower level iterators stick at eof bidirectionally. i.e. once they hit eof, both Next and Prev will return eof. Query operations also stick at eof until they are rewound. The dbms layer rewinds the query when it hits eof. And then SuQuery sticks at eof unidirectionally. i.e. once Next hits eof it will stick, but Prev will give the last row, and vice versa.
 
 ```
 Query
 	Table
 	Nothing
 	ProjectNone
-	schemaTable
-		Tables
-		TablesLookup
-		Columns
-		Indexes
 	Query1
 		Extend
 		Project / Remove
@@ -666,6 +720,7 @@ Query
 		Summarize
 		TempIndex
 		Where
+		View
 	Query2
 		Compatible
 			Union
@@ -677,7 +732,10 @@ Query
 			joinBase
 				Join
 				LeftJoin
+				SemiJoin
 ```
+
+The schema tables (e.g. tables, columns, indexes, views) are virtual. They are implemented by transactions, so queries treat them as a normal Table. See db19/schema.go
 
 ### Query Optimization
 
@@ -703,7 +761,11 @@ e.g. `table where false`
 
 e.g. `table1 join (table2 where false)`
 
-=> `table1`
+=> `NOTHING`
+
+or `table1 leftjoin (table2 where false)`
+
+=> `table1` (extended with empty values for the table2 columns)
 
 - combine adjacent equal operations (where, rename, extend, project)
 
@@ -723,6 +785,21 @@ Moving where's toward the tables helps in two ways:
 
 - it reduces the number of rows that later operations must process
 - if the where can be moved adjacent to the table it can make use of table indexes
+
+#### Optimize
+
+Each operation asks its sources for what it needs using a Require (require.go). This is one of: nothing in particular, a certain order, grouped by certain columns, or lookup by a unique key. It also includes the fraction of the rows that are expected to be read. A requirement is satisfied by either an existing index or a temporary index, whichever costs less.
+
+Costs are split into fixed (e.g. building a temporary index) and variable (depending on how much is read).
+
+Where on a table can use:
+
+- index ranges
+- skip scan, when the first fields of the index are not selected but later ones are
+- filtering on the index before reading the data
+- a second index, to build a bloom filter
+
+To estimate how many rows will be selected, Where probes the btrees and uses statistics. The database tracks which columns are used in where's, and compact collects the cardinality, common values, and quantiles for them. These are stored in the `_stats_` table.
 
 #### Fixed
 
