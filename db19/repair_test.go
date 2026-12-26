@@ -45,6 +45,14 @@ func TestSearch(t *testing.T) {
 	fmt.Println("result", i, off)
 }
 
+func TestSearchNoStates(t *testing.T) {
+	r := repair{store: stor.HeapStor(8192)}
+	i, off, state := r.search()
+	assert.T(t).This(i).Is(0)
+	assert.T(t).This(off).Is(uint64(0))
+	assert.T(t).That(state == nil)
+}
+
 func TestPrintStates(t *testing.T) {
 	// go test -tags portable -run ^TestPrintStates$ ./db19 -v -vet=off -count=1
 	assert.TestOnlyIndividually(t)

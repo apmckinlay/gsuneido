@@ -64,7 +64,7 @@ func (r *repair) search() (int, uint64, *DbState) {
 		offsets, done = scnr.getUpTo(i)
 		if done {
 			i = len(offsets) - 1
-			if i == prev {
+			if i <= prev { // less if there are no states at all (i is -1)
 				return 0, 0, nil // no more states
 			}
 			last = true
