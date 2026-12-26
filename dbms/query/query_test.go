@@ -889,6 +889,11 @@ func TestExtendRuleWarning(t *testing.T) {
 		"query extend forward: x = warnrule, was: 9, now: 5")
 	changed(rem+"rename x to warnrule",
 		"query extend forward: warnrule = warnrule, was: \"\", now: 5")
+	// the target name is reused by a stored field that is empty
+	db.adm("create empty (j, warnrule) key(j)")
+	db.act("insert { j: 1 } into empty")
+	changed("("+rem+") join by(j) empty extend y = x + 1",
+		"query extend forward: x = warnrule, was: \"\", now: 5")
 }
 
 func TestProjectNoneHashProject(t *testing.T) {

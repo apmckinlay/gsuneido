@@ -1105,7 +1105,11 @@ func (r *SuRecord) trace(args ...any) {
 
 // fwdRule returns a rule to get the value of col, a PackForward to name
 func (r *SuRecord) fwdRule(col, name string) Value {
-	prev, stale := r.row.getRaw2(r.hdr, name)
+	prev, stale := r.row.staleForward(r.hdr, name)
+	// Get calls the rule for an empty field, so it isn't a problem.
+	// This is normal on the client because the server flattens rows,
+	// so a field from the other source of a union is empty instead of missing.
+	stale = stale && prev != ""
 	return fwdrule{field: StrVal(name), col: col, stale: stale, prev: prev}
 }
 

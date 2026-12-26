@@ -6,8 +6,10 @@ package core
 import (
 	"testing"
 
+	"github.com/apmckinlay/gsuneido/options"
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/pack"
+	"github.com/apmckinlay/gsuneido/util/regex"
 )
 
 // TestSuRecordRawPack checks that packing an unmodified database record
@@ -139,4 +141,21 @@ func TestSuRecordPackForward(t *testing.T) {
 		// the forward still works after packing
 		assert.T(t).This(r.Get(&Thread{}, SuStr("fwd"))).Is(IntVal(123))
 	}
+}
+
+// TestSuRecordForwardToEmpty is for client-server, where rows are flattened
+// so a column that is a field on only one source of a union
+// is an empty field, instead of missing, for rows from the other source.
+// Get has always called the rule for empty fields so there is no change
+// and there should not be a warning.
+func TestSuRecordForwardToEmpty(t *testing.T) {
+	defer options.WarningsThrow.Store(options.WarningsThrow.Load())
+	options.WarningsThrow.Store(regex.Compile("^query extend forward"))
+	Global.TestDef("Rule_fwdemptyrule", fwdrule{field: StrVal("k")})
+	hdr := SimpleHeader([]string{"k", "fwdemptyrule", "x"})
+	var b RecordBuilder
+	b.Add(IntVal(123)).AddRaw("").AddRaw(PackForwardTo("fwdemptyrule"))
+	row := NewRow(b.Build())
+	rec := SuRecordFromRow(row, hdr, "", nil, 0)
+	assert.T(t).This(rec.Get(&Thread{}, SuStr("x"))).Is(IntVal(123))
 }

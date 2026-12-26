@@ -93,8 +93,12 @@ func (row Row) GetVal(hdr *Header, fld string, th *Thread, tran *SuTran) Value {
 	for {
 		if raw, ok := row.getRaw2(hdr, fld); ok {
 			if name, ok := PackedForward(raw); ok {
-				if row.staleForward(hdr, name) {
-					return SuRecordFromRow(row, hdr, "", tran, 0).Get(th, StrVal(fld))
+				if prev, stale := row.staleForward(hdr, name); stale {
+					val := SuRecordFromRow(row, hdr, "", tran, 0).Get(th, StrVal(fld))
+					if prev == "" { // fwdRule does not warn for empty
+						forwardWarning(col, name, "", val)
+					}
+					return val
 				}
 				fld = name
 				continue
@@ -162,8 +166,12 @@ func getRawVal(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
 	for {
 		if raw, ok := row.getRaw2(hdr, fld); ok {
 			if name, ok := PackedForward(raw); ok {
-				if row.staleForward(hdr, name) {
-					return recGetRaw(row, hdr, fld, th, tran, rec)
+				if prev, stale := row.staleForward(hdr, name); stale {
+					raw := recGetRaw(row, hdr, fld, th, tran, rec)
+					if prev == "" && raw != "" { // fwdRule does not warn for empty
+						forwardWarning(fld, name, "", Unpack(raw))
+					}
+					return raw
 				}
 				fld = name
 				continue
@@ -197,9 +205,9 @@ func recGetRaw(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
 // so this means the original was removed or renamed and the name was reused.
 // Following the name would get the wrong value, or loop forever
 // if it leads back to the same field.
-func (row Row) staleForward(hdr *Header, name string) bool {
-	_, stored := row.getRaw2(hdr, name)
-	return stored
+// It also returns the packed value of the stored field.
+func (row Row) staleForward(hdr *Header, name string) (string, bool) {
+	return row.getRaw2(hdr, name)
 }
 
 // forwardWarning is to find queries that were affected by fixing
