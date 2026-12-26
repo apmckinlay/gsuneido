@@ -287,6 +287,37 @@ func TestCoverage(t *testing.T) {
 		Is(compile.Constant("#(17: 1, 25: 1, 53: 10, 62: 1)").(*SuObject))
 }
 
+// TestCoverageLoops checks backward jumps when the loop body
+// starts with a try (which has no Cover) and ends with an empty block
+// (which leaves a Cover pending).
+func TestCoverageLoops(t *testing.T) {
+	prev := options.Coverage.Load()
+	defer options.Coverage.Store(prev)
+	const body = `{ try n += x catch {}; {} }`
+	for _, src := range []string{
+		`for x in #(1, 2, 3) ` + body,
+		`for m, x in #(1, 2, 3) ` + body,
+		`for x in 1..4 ` + body,
+		`x = 2; for ..3 ` + body,
+		`x = 1; for (; x < 4; ++x) ` + body,
+		`x = 1; for (;; ++x) { try { if x > 3 { return n }; n += x } catch {}; {} }`,
+		`x = 0; while ++x < 4 ` + body,
+		`x = 0; do { try n += ++x catch {}; {} } while x < 3`,
+		`x = 0; forever { try { if ++x > 3 { return n }; n += x } catch {}; {} }`,
+	} {
+		for _, cover := range []bool{false, true} {
+			options.Coverage.Store(cover)
+			fn := compile.Constant("function () { n = 0; " + src +
+				"; return n }").(*SuFunc)
+			if cover {
+				fn.StartCoverage(true)
+			}
+			var th Thread
+			assert.T(t).Msg(src, "cover", cover).This(th.Call(fn)).Is(SuInt16(6))
+		}
+	}
+}
+
 func TestSuClassDefaultGet(t *testing.T) {
 	f := compile.Constant(`function() {
 		c = class {

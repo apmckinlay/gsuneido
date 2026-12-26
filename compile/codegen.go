@@ -519,7 +519,7 @@ func (cg *cgen) switchStmt(node *ast.Switch, labels *Labels) {
 func (cg *cgen) foreverStmt(node *ast.Forever) {
 	labels := cg.newLabels()
 	cg.statement(node.Body, labels, false)
-	cg.emitJump(op.Jump, labels.cont-len(cg.code)-3)
+	cg.emitBwdJump(op.Jump, labels.cont)
 	cg.placeLabel(labels.brk)
 }
 
@@ -583,6 +583,7 @@ func (cg *cgen) forInStmt(node *ast.ForIn) {
 
 	cg.placeLabel(labels.cont)
 	cg.placeLabel(start)
+	cg.emitCover() // so relative is correct
 	label := loop - len(cg.code) - 4
 	if node.Var2.Name == "" {
 		cg.emit(op.ForIn, byte(cg.name(node.Var.Name)),
@@ -613,6 +614,7 @@ func (cg *cgen) forRange(node *ast.ForIn) {
 	if node.Var.Name == "" {
 		cg.emitBwdJump(op.ForRange, loop)
 	} else {
+		cg.emitCover() // so relative is correct
 		label := loop - len(cg.code) - 4
 		cg.emit(op.ForRangeVar, byte(cg.name(node.Var.Name)),
 			byte(label>>8), byte(label))
