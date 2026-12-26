@@ -131,9 +131,15 @@ func BenchmarkTableGetCost(b *testing.B) {
 const cacheSize = 64 * 1024 * 1024
 
 var sink byte
-var evictBuf = make([]byte, 2*cacheSize)
+
+// evictBuf is allocated by evictCache so that it is only in memory
+// for the benchmarks that use it, not for tests and fuzzing
+var evictBuf []byte
 
 func evictCache() {
+	if evictBuf == nil {
+		evictBuf = make([]byte, 2*cacheSize)
+	}
 	for i := 0; i < len(evictBuf); i += 64 {
 		evictBuf[i]++
 	}
