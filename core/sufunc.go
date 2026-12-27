@@ -19,6 +19,10 @@ type SuFunc struct {
 	// ClassName is used to privatize dot params
 	ClassName string
 
+	// dotNames are the member names for dot parameters, nil if there are none.
+	// They are built once, instead of on every call.
+	dotNames []Value
+
 	// SrcPos contains pairs of source and code position deltas
 	SrcPos string
 
@@ -43,18 +47,33 @@ var _ Value = (*SuFunc)(nil)
 
 func (f *SuFunc) Call(th *Thread, this Value, as *ArgSpec) Value {
 	args := th.Args(&f.ParamSpec, as)
+	for i, name := range f.dotNames {
+		if name != nil {
+			this.Put(th, name, args[i])
+		}
+	}
+	return th.invoke(f, this)
+}
+
+// SetClassName sets ClassName and the member names for dot parameters
+// It must be called for class methods, the only place dot parameters are allowed.
+func (f *SuFunc) SetClassName(className string) {
+	f.ClassName = className
+	f.dotNames = nil
 	for i, flag := range f.Flags {
 		if flag&DotParam == DotParam {
 			name := f.Names[i]
 			if flag&PubParam == PubParam {
 				name = str.Capitalize(name)
 			} else { // privatize
-				name = f.ClassName + "_" + name
+				name = className + "_" + name
 			}
-			this.Put(th, StrVal(name), args[i])
+			if f.dotNames == nil {
+				f.dotNames = make([]Value, len(f.Flags))
+			}
+			f.dotNames[i] = StrVal(name)
 		}
 	}
-	return th.invoke(f, this)
 }
 
 func (f *SuFunc) Type() types.Type {

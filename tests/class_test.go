@@ -20,6 +20,11 @@ var _ = Register("classes and instances", `
 "class{M(a,b,c,d){a+b+c+d}}.M(1,2,3,4)", 10
 "class{M(a,b,c,d,e){a+b+c+d+e}}.M(1,2,3,4,5)", 15
 
+// dot parameters
+"c = class{New(.X, .y){} F(){ .X + .y }}; c(1,2).F()", 3
+"c = class{New(.X, .y){} }; c(1,2).Members().Sort!()[0]", "X"
+"c = class{F(z, .X = 5, ._Y = 6){ z + .X + .Y }}; (new c).F(1)", 12
+
 // access to "this"
 "class{X: 123}.X", 123
 "class{M(){.X} X: 123}.M()", 123

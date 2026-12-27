@@ -242,7 +242,7 @@ func (p *Parser) member(closing tok.Token, base Gnum) (k Value, v Value) {
 		fn := p.codegen(p.lib, p.name, ast, p.prevDef)
 		p.name = prevName
 		if f, ok := fn.(*SuFunc); ok {
-			f.ClassName = p.className
+			f.SetClassName(p.className)
 		}
 		return InternStrVal(name), fn
 	}
