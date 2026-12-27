@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1880,4 +1881,49 @@ func TestWhere_dateBounds(t *testing.T) {
 		}
 		db.Close()
 	}
+}
+
+// TestWhere_sharedConstants checks that queries do not share Constant nodes,
+// because CanEvalRaw and Unraw modify them.
+func TestWhere_sharedConstants(t *testing.T) {
+	db := heapDb()
+	defer db.Close()
+	db.adm("create table (k,d) key(k)")
+	db.adm("create table2 (k,e) key(k)")
+	for i := range 10 {
+		db.act(fmt.Sprintf("insert { k: %d, d: #20200101 } into table", i))
+	}
+	setup := func(query string) Query {
+		tran := db.NewReadTran(AllPerms)
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		return q
+	}
+	count := func(q Query) int {
+		th := &Thread{}
+		n := 0
+		for !q.Get(th, Next).Eof() {
+			n++
+		}
+		return n
+	}
+
+	for _, where := range []string{"d < Date.End()", "d > Date.Begin()"} {
+		query := "table where " + where
+		q := setup(query)
+		assert.T(t).This(len(setup(query).Simple(&Thread{}))).Is(10)
+		assert.T(t).Msg(where).This(count(q)).Is(10)
+	}
+
+	// for go test -race
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 10 {
+				count(setup("table where d > Date.Begin() and d < Date.End()"))
+				count(setup("(table union table2) where e isnt k"))
+			}
+		})
+	}
+	wg.Wait()
 }

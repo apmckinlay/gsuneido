@@ -483,9 +483,6 @@ func foldCat(exprs []Expr) []Expr {
 	return exprs[:dst]
 }
 
-var dateBegin = Constant{Val: DateBegin}
-var dateEnd = Constant{Val: DateEnd}
-
 func (f Folder) Call(fn Expr, args []Arg, end int32) Expr {
 	return f.foldCall(&Call{Fn: fn, Args: args, End: end})
 }
@@ -497,9 +494,9 @@ func (Folder) foldCall(c *Call) Expr {
 			if c, ok := fn.M.(*Constant); ok {
 				switch StrOrEmpty(c.Val) {
 				case "Begin":
-					return &dateBegin
+					return &Constant{Val: DateBegin}
 				case "End":
-					return &dateEnd
+					return &Constant{Val: DateEnd}
 				}
 			}
 		}

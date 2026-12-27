@@ -496,12 +496,10 @@ func (w *Where) project(q Query) *ast.Nary {
 	return expr.(*ast.Nary)
 }
 
-var emptyConstant = ast.Constant{Val: EmptyStr}
-
 func nEmpty(n int) []ast.Expr {
 	list := make([]ast.Expr, n)
 	for i := range list {
-		list[i] = &emptyConstant
+		list[i] = &ast.Constant{Val: EmptyStr}
 	}
 	return list
 }
