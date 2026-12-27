@@ -22,6 +22,7 @@ import (
 	"github.com/apmckinlay/gsuneido/compile"
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/db19"
+	"github.com/apmckinlay/gsuneido/db19/stats"
 	"github.com/apmckinlay/gsuneido/db19/tools"
 	"github.com/apmckinlay/gsuneido/dbms"
 	"github.com/apmckinlay/gsuneido/options"
@@ -308,6 +309,7 @@ func runServer() {
 	dbmsLocal := startDbms()
 	mainThread.SetDbms(dbms.Unauth(dbmsLocal))
 	startHttpStatus(dbmsLocal)
+	go stats.MonitorFaults()
 	run("Init()")
 	options.DbStatus.Store("")
 	exit.Add("stop server", stopServer)

@@ -15,6 +15,7 @@ import (
 	"github.com/apmckinlay/gsuneido/core/trace"
 	"github.com/apmckinlay/gsuneido/db19"
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
+	"github.com/apmckinlay/gsuneido/db19/stats"
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/db19/tools"
 	qry "github.com/apmckinlay/gsuneido/dbms/query"
@@ -72,6 +73,7 @@ func (*DbmsLocal) Auth(th *Thread, data Value) (result bool) {
 }
 
 func (dbms *DbmsLocal) Check(full bool) string {
+	defer stats.BulkRead()()
 	if err := dbms.db.Check(full); err != nil {
 		return err.Error()
 	}
@@ -135,6 +137,7 @@ func (dbms *DbmsLocal) EnableTrigger(table string) {
 }
 
 func (dbms *DbmsLocal) Dump(table, to, publicKey string) string {
+	defer stats.BulkRead()()
 	var err error
 	if table == "" {
 		if to == "" {
