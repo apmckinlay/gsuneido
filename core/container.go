@@ -29,44 +29,92 @@ type Container interface {
 
 // iterators
 
+type iterKind byte
+
+const (
+	iterValues iterKind = iota
+	iterMembers
+	iterAssocs
+)
+
 func IterValues(ob Container, list, named bool) Iter {
-	return &obIter{ob: ob, list: list, named: named,
-		iter:   ob.Iter2(list, named),
-		result: func(k, v Value) Value { return v }}
+	return newObIter(ob, list, named, iterValues)
 }
 
 func IterMembers(ob Container, list, named bool) Iter {
-	return &obIter{ob: ob, list: list, named: named,
-		iter:   ob.Iter2(list, named),
-		result: func(k, v Value) Value { return k }}
+	return newObIter(ob, list, named, iterMembers)
 }
 
 func IterAssocs(ob Container, list, named bool) Iter {
-	return &obIter{ob: ob, list: list, named: named,
-		iter:   ob.Iter2(list, named),
-		result: func(k, v Value) Value { return SuObjectOf(k, v) }}
+	return newObIter(ob, list, named, iterAssocs)
 }
 
+// obIter keeps its state in fields rather than closures
+// so starting an iteration is a single allocation.
 type obIter struct {
-	ob     Container
-	iter   func() (Value, Value)
-	result func(Value, Value) Value
-	list   bool
-	named  bool
+	ob        Container
+	src       *SuObject
+	namedIter func() (Value, Value, bool)
+	next      int
+	version   int32
+	list      bool
+	named     bool
+	kind      iterKind
+}
+
+func newObIter(ob Container, list, named bool, kind iterKind) *obIter {
+	src := ob.ToObject()
+	src.RLock()
+	defer src.RUnlock()
+	return obIterLocked(ob, src, list, named, kind)
+}
+
+// obIterLocked requires that the src lock is already held
+func obIterLocked(ob Container, src *SuObject, list, named bool, kind iterKind) *obIter {
+	if !list && !named { // neither means both, same as Iter2
+		list, named = true, true
+	}
+	return &obIter{ob: ob, src: src, version: src.version,
+		list: list, named: named, kind: kind}
 }
 
 func (it *obIter) Next() Value {
-	k, v := it.iter()
-	if v == nil {
+	ob := it.src
+	ob.RLock()
+	defer ob.RUnlock()
+	ob.versionCheck(it.version)
+	if it.list && it.next < len(ob.list) {
+		i := it.next
+		it.next++
+		switch it.kind {
+		case iterValues:
+			return ob.list[i]
+		case iterMembers:
+			return IntVal(i)
+		}
+		return SuObjectOf(IntVal(i), ob.list[i])
+	}
+	if !it.named || (it.namedIter == nil && ob.named.Size() == 0) {
 		return nil
 	}
-	return it.result(k, v)
+	if it.namedIter == nil {
+		it.namedIter = ob.named.Iter()
+	}
+	k, v, ok := it.namedIter()
+	if !ok {
+		return nil
+	}
+	switch it.kind {
+	case iterValues:
+		return v
+	case iterMembers:
+		return k
+	}
+	return SuObjectOf(k, v)
 }
 
 func (it *obIter) Dup() Iter {
-	oi := *it
-	oi.iter = it.ob.Iter2(it.list, it.named)
-	return &oi
+	return newObIter(it.ob, it.list, it.named, it.kind)
 }
 
 func (it *obIter) Infinite() bool {
@@ -93,8 +141,8 @@ func (it *obIter) Instantiate() *SuObject {
 	InstantiateMax(n)
 	list := make([]Value, n)
 	i := 0
-	for k, v := it.iter(); v != nil; k, v = it.iter() {
-		list[i] = it.result(k, v)
+	for x := it.Next(); x != nil; x = it.Next() {
+		list[i] = x
 		InstantiateMax(len(list))
 		i++
 	}

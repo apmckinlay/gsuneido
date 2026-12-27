@@ -879,8 +879,7 @@ func (ob *SuObject) clockCheck(clock uint32, op string) {
 }
 
 func (ob *SuObject) Iter() Iter {
-	return &obIter{ob: ob, iter: ob.Iter2(true, true),
-		result: func(k, v Value) Value { return v }}
+	return newObIter(ob, true, true, iterValues)
 }
 
 func (ob *SuObject) ToRecord(th *Thread, hdr *Header) Record {

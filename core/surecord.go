@@ -436,8 +436,7 @@ func (r *SuRecord) Iter() Iter {
 	r.Lock()
 	defer r.Unlock()
 	r.toObject()
-	return &obIter{ob: &r.ob, iter: r.ob.iter2(true, true),
-		result: func(k, v Value) Value { return v }}
+	return obIterLocked(&r.ob, &r.ob, true, true, iterValues)
 }
 
 // ------------------------------------------------------------------
