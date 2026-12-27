@@ -4,7 +4,11 @@
 package query
 
 import (
+	"cmp"
 	"fmt"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	. "github.com/apmckinlay/gsuneido/core"
@@ -92,6 +96,53 @@ func TestTempIndexEmptyRecord(t *testing.T) {
 	ti.Rewind()
 	assert.T(t).That(ti.Get(th, Prev).EqualRecs(NewRow("\x00")))
 	assert.T(t).That(ti.Get(th, Prev).Eof())
+}
+
+// TestTempIndexSingle uses enough rows for several sortlist blocks.
+// groupedOrder has duplicate a values so both a and b affect the order.
+// The source records are on the heap, and only the temp index refers to them,
+// so this also checks that it keeps them from being garbage collected.
+func TestTempIndexSingle(t *testing.T) {
+	old := MakeSuTran
+	defer func() { MakeSuTran = old }()
+	MakeSuTran = func(QueryTran) *SuTran { return nil }
+	const nrows = 10_000
+	th := &Thread{}
+	cols := []string{"a", "b"}
+	src := newMockSource(cols, nrows, groupedOrder, true)
+	expected := make([]Row, 0, nrows)
+	for row := src.Get(th, Next); !row.Eof(); row = src.Get(th, Next) {
+		rec := strings.Clone(string(row.Get(0)))
+		expected = append(expected, NewRow(Record(rec)))
+	}
+	src.Rewind()
+	slices.SortFunc(expected, func(x, y Row) int {
+		return cmp.Or(
+			strings.Compare(x.Get(0).GetRaw(0), y.Get(0).GetRaw(0)),
+			strings.Compare(x.Get(0).GetRaw(1), y.Get(0).GetRaw(1)))
+	})
+	ti := NewTempIndex(src, cols, testTran{})
+	check := func(dir Dir, i int) {
+		t.Helper()
+		assert.T(t).That(ti.Get(th, dir).EqualRecs(expected[i]))
+	}
+	check(Next, 0)
+	runtime.GC()
+	for i := 1; i < nrows; i++ {
+		check(Next, i)
+	}
+	assert.T(t).That(ti.Get(th, Next).Eof())
+	ti.Rewind()
+	for i := nrows - 1; i >= 0; i-- {
+		check(Prev, i)
+	}
+	assert.T(t).That(ti.Get(th, Prev).Eof())
+	for i := 0; i < nrows; i += 97 {
+		rec := expected[i].Get(0)
+		row := ti.Lookup(th, Sels{
+			{col: "a", val: rec.GetRaw(0)}, {col: "b", val: rec.GetRaw(1)}})
+		assert.T(t).That(row.EqualRecs(expected[i]))
+	}
 }
 
 // orderKind is the order in which mockSource generates rows (a, b).

@@ -12,13 +12,14 @@ import (
 	"github.com/apmckinlay/gsuneido/db19/index/iface"
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/util/assert"
+	"github.com/apmckinlay/gsuneido/util/multi"
 	"github.com/apmckinlay/gsuneido/util/sortlist"
 	"github.com/apmckinlay/gsuneido/util/str"
 	"github.com/apmckinlay/gsuneido/util/tsc"
 )
 
 // TempIndex is inserted by SetApproach as required.
-// It builds a sortlist of either Record or Row.
+// It builds a sortlist of either record pointers or Row.
 // Keys are not constructed for the index or Lookup/Select
 // so there are no size limits.
 type TempIndex struct {
@@ -229,19 +230,25 @@ func (ti *TempIndex) conflict() bool {
 //-------------------------------------------------------------------
 // single is for ti.source.Header().Fields len == 1.
 // Since there is only one table,
-// we can store the single record directly in the sortlist.
+// we can store just the record pointer in the sortlist.
+// This is half the size of a Record or Row.
+// The length is not needed because Row gets it from the record.
 
 type singleIter struct {
-	iter *sortlist.Iter[Record]
+	iter *sortlist.Iter[*byte]
+}
+
+func singleRow(p *byte) Row {
+	return Row{Ptrs: multi.New(p)}
 }
 
 func (ti *TempIndex) single() rowIter {
 	th2 := ti.th.NewChild() // sortlist runs in the background
 	defer th2.Close()
 	b := sortlist.NewSorting(
-		func(x Record) bool { return x == "" },
-		func(x, y Record) bool {
-			return ti.less(th2, NewRow(x), NewRow(y))
+		func(p *byte) bool { return p == nil },
+		func(x, y *byte) bool {
+			return ti.less(th2, singleRow(x), singleRow(y))
 		})
 	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
 	nrows := 0
@@ -251,7 +258,7 @@ func (ti *TempIndex) single() rowIter {
 		if row.Eof() {
 			break
 		}
-		b.Add(row.Get(0))
+		b.Add(row.Ptrs.Get(0))
 		nrows++
 		if nrows > tempindexWarn && !warned {
 			Warning("temp index large >", tempindexWarn)
@@ -262,8 +269,8 @@ func (ti *TempIndex) single() rowIter {
 		log.Println("temp index large =", nrows)
 	}
 	// NOTE: the closure captures ti not ti.th
-	lt := func(rec Record, key []string) bool {
-		return ti.less2(ti.th, NewRow(rec), key)
+	lt := func(p *byte, key []string) bool {
+		return ti.less2(ti.th, singleRow(p), key)
 	}
 	return singleIter{b.Finish().Iter(lt)}
 }
@@ -323,7 +330,7 @@ func (it singleIter) get() Row {
 	if it.iter.Eof() {
 		return Row{}
 	}
-	return NewRow(it.iter.Cur())
+	return singleRow(it.iter.Cur())
 }
 
 //-------------------------------------------------------------------
