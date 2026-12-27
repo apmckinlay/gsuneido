@@ -26,12 +26,17 @@ func Object(arg Value) Value {
 
 var _ = exportMethods(&ObjectMethods, "ob")
 
+var strAt = StrVal("at")
+var strAll = StrVal("all")
+var strList = StrVal("list")
+var strNamed = StrVal("named")
+
 var _ = method(ob_Add, "(@args) :object")
 
 func ob_Add(th *Thread, as *ArgSpec, this Value, args []Value) Value {
 	ob := ToContainer(this)
 	iter := NewArgsIter(as, args)
-	if at := getNamed(as, args, StrVal("at")); at != nil {
+	if at := getNamed(as, args, strAt); at != nil {
 		if i, ok := at.IfInt(); ok {
 			addAt(ob, i, iter)
 		} else {
@@ -76,7 +81,7 @@ var _ = method(ob_Delete, "(@args) :object")
 
 func ob_Delete(th *Thread, as *ArgSpec, this Value, args []Value) Value {
 	ob := ToContainer(this)
-	if all := getNamed(as, args, StrVal("all")); all == True {
+	if all := getNamed(as, args, strAll); all == True {
 		ob.DeleteAll()
 	} else {
 		iter := NewArgsIter(as, args)
@@ -356,9 +361,9 @@ func iterWhich(as *ArgSpec, args []Value) (list bool, named bool) {
 		if k == nil {
 			panic("usage: () or (list:) or (named:)")
 		}
-		if k.Equal(StrVal("list")) {
+		if k.Equal(strList) {
 			list = true
-		} else if k.Equal(StrVal("named")) {
+		} else if k.Equal(strNamed) {
 			named = true
 		}
 	}

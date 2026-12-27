@@ -26,13 +26,15 @@ var (
 	Zero     = SuInt16(0)
 	One      = SuInt16(1)
 	MinusOne = SuInt16(-1)
-	MaxInt   = SuDnum{Dnum: dnum.FromInt(math.MaxInt32)}
 	Inf      = SuDnum{Dnum: dnum.PosInf}
 	NegInf   = SuDnum{Dnum: dnum.NegInf}
 	True     = SuBool(true)
 	False    = SuBool(false)
 	EmptyStr = NewSuStrP("")
 )
+
+// MaxInt is a Value so that pushing it does not allocate
+var MaxInt Value = SuDnum{Dnum: dnum.FromInt(math.MaxInt32)}
 
 func OpIs(x Value, y Value) Value {
 	return SuBool(x.Equal(y))
