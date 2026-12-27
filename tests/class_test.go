@@ -20,6 +20,19 @@ var _ = Register("classes and instances", `
 "class{M(a,b,c,d){a+b+c+d}}.M(1,2,3,4)", 10
 "class{M(a,b,c,d,e){a+b+c+d+e}}.M(1,2,3,4,5)", 15
 
+// Default
+"class{Default(method){method}}.Foo()", "Foo"
+"class{Default(method){method}}.Foo(123)" throws "too many arguments"
+"class{Default(method, a){method $ a}}.Foo(1)", "Foo1"
+"class{Default(method, a){method $ a}}.Foo(1, 2)" throws "too many arguments"
+"class{Default(method, a){method $ a}}.Foo()" throws "missing argument"
+"class{Default(m,a,b,c){m $ a $ b $ c}}.Foo(1,2,3)", "Foo123"
+"class{Default(m,a,b,c,d){m $ a $ b $ c $ d}}.Foo(1,2,3,4)", "Foo1234"
+"class{Default(m,a,b,c,d,e){m $ a $ b $ c $ d $ e}}.Foo(1,2,3,4,5)", "Foo12345"
+"class{Default(m,a,b){m $ a $ b}}.Foo(1, b: 2)", "Foo12"
+"class{Default(m,a,b){m $ a $ b}}.Foo(@#(1,2))", "Foo12"
+"class{Default(@args){args}}.Foo(1, b: 2)", '#(Foo, 1, b: 2)'
+
 // dot parameters
 "c = class{New(.X, .y){} F(){ .X + .y }}; c(1,2).F()", 3
 "c = class{New(.X, .y){} }; c(1,2).Members().Sort!()[0]", "X"

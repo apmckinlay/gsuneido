@@ -238,9 +238,14 @@ func (d *defaultAdapter) Call(th *Thread, this Value, as *ArgSpec) Value {
 		base := th.sp - 1 - int(as.Nargs)
 		copy(th.stack[base+1:th.sp], th.stack[base:]) // shift over
 		th.stack[base] = method
-		as2 := *as
-		as2.Nargs++
-		as = &as2
+		if len(as.Spec) == 0 && as.Nargs < 4 {
+			as = &StdArgSpecs[as.Nargs+1] // avoids allocation
+		} else {
+			as2 := *as
+			as2.Nargs++
+			as2.Signature = 0 // the old one doesn't include method
+			as = &as2
+		}
 	}
 	return d.fn.Call(th, this, as)
 }
