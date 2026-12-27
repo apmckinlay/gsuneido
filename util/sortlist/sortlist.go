@@ -6,6 +6,9 @@
 // Blocks are individually sorted once they are full.
 // Blocks are two-way merged.
 // A background goroutine is used to do the sorting and merging concurrently.
+// It is not started until the first block is full.
+//
+// The first block starts small and grows, so small lists are cheap.
 //
 // Blocks are recycled by merges so we use at most two extra blocks.
 //
@@ -23,45 +26,65 @@ import (
 
 const blockSize = 4096
 
-type block[T any] [blockSize]T
+// initialSize is the starting capacity of the first block.
+const initialSize = 16
 
+// List blocks are blockSize except that the last one may be shorter,
+// in which case it ends with a zero terminator.
 type List[T any] struct {
-	blocks []*block[T]
+	blocks [][]T
 	size   int
 }
 
 type void struct{}
 
 type Builder[T any] struct {
-	zero      func(x T) bool
-	less      func(x, y T) bool
-	block     *block[T] // current block
-	work      chan void // send to tell worker there is something to do
-	done      chan any  // worker sends nil or error when finished
-	zeroBlock *block[T]
-	blocks    []*block[T]
-	free      []*block[T]
-	i         int  // index in current block
-	stopped   bool // work has been closed (by Finish or Abort)
+	zero func(x T) bool
+	less func(x, y T) bool
+	// BeforeWorker is optional. If it is set, it is called by Add
+	// just before the worker goroutine is started, if it is started.
+	// i.e. until then less is only called by the caller's goroutine.
+	BeforeWorker func()
+	// BeforeSort is optional. If it is set, it is called once for each block
+	// just before the block is sorted, and may modify the values.
+	// Like less, it is called by the worker for full blocks
+	// and by the caller's goroutine (in Finish) for a partial last block,
+	// but never by both at the same time.
+	BeforeSort func(block []T)
+	block      []T       // current block
+	work       chan void // send to tell worker there is something to do
+	done       chan any  // worker sends nil or error when finished
+	zeroBlock  []T
+	blocks     [][]T
+	free       [][]T
+	sorting    bool // sort incrementally
+	stopped    bool // work has been closed (by Finish or Abort)
 }
 
 // NewSorting returns a new list Builder with incremental sorting.
-// WARNING: this creates a goroutine which must be ended by Finish or Abort.
+// WARNING: Add may start a goroutine which must be ended by Finish or Abort.
 // Use defer b.Abort() so the worker is ended if there is a panic.
 func NewSorting[T any](zero func(x T) bool, less func(x, y T) bool) *Builder[T] {
+	return &Builder[T]{less: less, zero: zero, blocks: make([][]T, 0, 4),
+		sorting: true}
+}
+
+func (b *Builder[T]) startWorker() {
+	if b.BeforeWorker != nil {
+		b.BeforeWorker()
+	}
+	b.work = make(chan void)
 	// done is buffered so the worker never blocks sending to it,
 	// which lets Abort end it regardless of where the builder stopped
-	li := &Builder[T]{less: less, zero: zero, blocks: make([]*block[T], 0, 4),
-		work: make(chan void), done: make(chan any, 1)}
-	go li.worker()
-	return li
+	b.done = make(chan any, 1)
+	go b.worker()
 }
 
 // Abort ends the worker goroutine (if it is still running)
 // and waits for it to exit so it no longer references the blocks
 // or calls less. It does nothing after Finish so it can be deferred.
 func (b *Builder[T]) Abort() {
-	if b.done == nil || b.stopped {
+	if b.done == nil || b.stopped { // not started or already ended
 		return
 	}
 	b.stopped = true
@@ -75,54 +98,70 @@ func (b *Builder[T]) Abort() {
 
 // NewUnsorted returns a new list Builder without sorting.
 func NewUnsorted[T any](zero func(x T) bool) *Builder[T] {
-	return &Builder[T]{blocks: make([]*block[T], 0, 4), zero: zero}
+	return &Builder[T]{blocks: make([][]T, 0, 4), zero: zero}
 }
 
 // Add adds a value to the list.
 func (b *Builder[T]) Add(x T) {
 	assert.That(!b.zero(x))
-	if b.block == nil {
-		b.block = new(block[T])
-	}
-	b.block[b.i] = x
-	b.i++
-	if b.i >= blockSize { // block full
-		b.i = 0
+	b.push(x)
+	if len(b.block) >= blockSize { // block full
 		if b.done != nil {
 			b.waitWorker()
+		} else if b.sorting {
+			b.startWorker()
 		}
 		b.blocks = append(b.blocks, b.block)
 		b.block = nil
-		if b.done != nil {
+		if b.sorting {
 			b.work <- void{} // signal worker to process this block
 		}
 	}
 }
 
+// push adds to the current block, allocating or growing it if necessary.
+// append is not used to grow because it would go past blockSize.
+func (b *Builder[T]) push(x T) {
+	if len(b.block) >= cap(b.block) {
+		n := blockSize
+		if len(b.blocks) == 0 { // first block
+			n = min(max(initialSize, 4*cap(b.block)), blockSize)
+		}
+		block := make([]T, len(b.block), n)
+		copy(block, b.block)
+		b.block = block
+	}
+	b.block = append(b.block, x)
+}
+
+// endBlock terminates the current block and adds it to the list.
+func (b *Builder[T]) endBlock() {
+	var zero T
+	b.push(zero) // terminator
+	b.blocks = append(b.blocks, b.block)
+	b.block = nil
+}
+
 // Finish completes sorting and merging and returns the ordered List.
 // No more values should be added after this.
 func (b *Builder[T]) Finish() List[T] {
-	var zero T
-	size := len(b.blocks)*blockSize + b.i
-	if b.done == nil { // unsorted, no worker
+	size := len(b.blocks)*blockSize + len(b.block)
+	if !b.sorting {
 		if b.block != nil { // partial last block
-			b.block[b.i] = zero // terminator
-			b.blocks = append(b.blocks, b.block)
-			b.block = nil
+			b.endBlock()
 		}
 		return List[T]{blocks: b.blocks, size: size}
-	} else {
+	}
+	if b.done != nil {
 		b.waitWorker()
 		b.stopped = true
 		close(b.work) // end worker
 	}
 	if b.block != nil { // partial last block
 		if b.less != nil {
-			sort.Sort(ablock[T]{block: b.block, n: b.i, less: b.less})
+			b.sortBlock(b.block)
 		}
-		b.block[b.i] = zero // terminator
-		b.blocks = append(b.blocks, b.block)
-		b.block = nil
+		b.endBlock()
 		b.merges(len(b.blocks))
 	}
 	b.finishMerges()
@@ -132,17 +171,14 @@ func (b *Builder[T]) Finish() List[T] {
 // Sort sorts the list by the given compare function.
 // It is used to re-sort by a different compare function.
 func (b *Builder[T]) Sort(less func(x, y T) bool) {
-	var zero T
 	b.less = less
 	if b.block != nil { // partial last block
-		b.block[b.i] = zero // terminator
-		b.blocks = append(b.blocks, b.block)
-		b.block = nil
+		b.endBlock()
 	}
 	for bi, block := range b.blocks {
 		n := blockSize
 		if bi == len(b.blocks)-1 {
-			if i := slices.IndexFunc(block[:], b.zero); i >= 0 {
+			if i := slices.IndexFunc(block, b.zero); i >= 0 {
 				n = i
 			}
 		}
@@ -184,13 +220,19 @@ func (b *Builder[T]) worker() {
 			b.done <- e
 		}
 	}()
-	b.done <- nil
 	for range b.work {
 		nb := len(b.blocks)
-		sort.Sort(ablock[T]{block: b.blocks[nb-1], n: blockSize, less: b.less})
+		b.sortBlock(b.blocks[nb-1])
 		b.merges(nb)
 		b.done <- nil
 	}
+}
+
+func (b *Builder[T]) sortBlock(block []T) {
+	if b.BeforeSort != nil {
+		b.BeforeSort(block)
+	}
+	sort.Sort(ablock[T]{block: block, n: len(block), less: b.less})
 }
 
 func (b *Builder[T]) merges(nb int) {
@@ -201,9 +243,13 @@ func (b *Builder[T]) merges(nb int) {
 }
 
 func (b *Builder[T]) merge(nb, size int) {
-	leftLast := b.blocks[nb-size-1][blockSize-1]
 	rightFirst := b.blocks[nb-size][0]
-	if b.zero(rightFirst) || b.less(leftLast, rightFirst) {
+	if b.zero(rightFirst) {
+		return // nothing to do
+	}
+	// the right is not empty so the left blocks are full
+	leftLast := b.blocks[nb-size-1][blockSize-1]
+	if b.less(leftLast, rightFirst) {
 		return // nothing to do
 	}
 	out := newMergeOutput(b)
@@ -245,7 +291,7 @@ func (b *Builder[T]) iter(startBlock, nBlocks int) func() (T, bool) {
 		if i+1 < blockSize {
 			i++
 		} else {
-			assert.That(blocks[bi] != b.zeroBlock)
+			assert.That(b.zeroBlock == nil || &blocks[bi][0] != &b.zeroBlock[0])
 			b.free = append(b.free, blocks[bi]) // recycle block
 			if bi+1 < len(blocks) {
 				bi++
@@ -262,25 +308,25 @@ func (b *Builder[T]) iter(startBlock, nBlocks int) func() (T, bool) {
 }
 
 // alloc is used by mergeOutput to recycle blocks
-func (b *Builder[T]) alloc() *block[T] {
+func (b *Builder[T]) alloc() []T {
 	nf := len(b.free)
 	if nf > 0 {
 		block := b.free[nf-1]
 		b.free = b.free[:nf-1]
 		return block
 	}
-	return new(block[T])
+	return make([]T, blockSize)
 }
 
 // getZeroBlock returns an all-zero block used to pad the block list
 // to a power of two for merging. It is created lazily.
-func (b *Builder[T]) getZeroBlock() *block[T] {
+func (b *Builder[T]) getZeroBlock() []T {
 	if b.zeroBlock == nil {
 		if len(b.free) == 0 {
-			b.zeroBlock = new(block[T]) // already zeroed
+			b.zeroBlock = make([]T, blockSize) // already zeroed
 		} else {
 			b.zeroBlock = b.alloc()
-			clear(b.zeroBlock[:]) // recycled blocks aren't zeroed
+			clear(b.zeroBlock) // recycled blocks aren't zeroed
 		}
 	}
 	return b.zeroBlock
@@ -289,12 +335,12 @@ func (b *Builder[T]) getZeroBlock() *block[T] {
 // mergeOutput is used to accumulate the result of a merge.
 type mergeOutput[T any] struct {
 	parent *Builder[T]
-	blocks []*block[T]
+	blocks [][]T
 	i      int // index in current/last block
 }
 
 func newMergeOutput[T any](parent *Builder[T]) *mergeOutput[T] {
-	return &mergeOutput[T]{blocks: make([]*block[T], 0, 4), i: blockSize,
+	return &mergeOutput[T]{blocks: make([][]T, 0, 4), i: blockSize,
 		parent: parent}
 }
 
@@ -309,9 +355,9 @@ func (mo *mergeOutput[T]) add(x T) {
 
 // ablock handles sorting a possibly partial block
 type ablock[T any] struct {
-	*block[T]
-	less func(x, y T) bool
-	n    int
+	block []T
+	less  func(x, y T) bool
+	n     int
 }
 
 func (ab ablock[T]) Len() int {
@@ -328,7 +374,8 @@ func (ab ablock[T]) Less(i, j int) bool {
 	return ab.less(b[i], b[j])
 }
 
-// Iter from Builder returns a function that returns 0 when finished
+// Iter from Builder returns a function that returns 0 when finished,
+// and continues to return 0 if it is called again.
 func (b *Builder[T]) Iter() func() T {
 	var zero T
 	blocks := b.blocks
@@ -339,10 +386,10 @@ func (b *Builder[T]) Iter() func() T {
 	i := -1
 	return func() T {
 		if i+1 < blockSize {
-			i++
-			if b.zero(blocks[bi][i]) {
-				return zero // finished
+			if b.zero(blocks[bi][i+1]) {
+				return zero // finished, don't advance so it stays finished
 			}
+			i++
 		} else {
 			if bi+1 < len(blocks) {
 				bi++
@@ -358,7 +405,7 @@ func (b *Builder[T]) Iter() func() T {
 // Iter is used by tempindex
 type Iter[T any] struct {
 	less   iterLess[T]
-	blocks []*block[T]
+	blocks [][]T
 	size   int
 	i      int
 	state

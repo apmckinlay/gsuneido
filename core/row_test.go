@@ -103,6 +103,38 @@ func TestRowUnion(t *testing.T) {
 	test(NewRow("").With(""), "")
 }
 
+func TestRowGetRawAt(t *testing.T) {
+	fields := [][]string{{"a", "-", "f"}, {"b"}, {"b", "a"}}
+	hdr := NewHeader(fields, []string{"a", "b", "f", "a_lower!", "none"})
+	mk := func(vals ...string) Record {
+		var rb RecordBuilder
+		for _, val := range vals {
+			rb.AddRaw(val)
+		}
+		return rb.Build()
+	}
+	a, b := Pack(SuStr("Aa")), Pack(SuStr("Bb"))
+	at := hdr.FieldsAt(hdr.Columns)
+	test := func(row Row, fast ...bool) {
+		t.Helper()
+		for i, col := range hdr.Columns {
+			raw, ok := row.GetRawAt(at[i])
+			assert.T(t).Msg(row, col).This(ok).Is(fast[i])
+			if ok {
+				assert.T(t).Msg(row, col).
+					This(raw).Is(row.GetRawVal(hdr, col, nil, nil))
+			}
+		}
+	}
+	// columns are a, b, f, a_lower!, none
+	test(NewRow(mk(a, "", b)).With(mk(b)).With(""), true, true, true, false, false)
+	test(NewRow(mk(a, "", PackForwardTo("none"))).With(mk(b)).With(""),
+		true, true, false, false, false)
+	test(NewRow(mk()).With(mk()).With(mk()), true, true, true, false, false)
+	// the other side of a union
+	test(NilsRow(2).With(mk(b, a)), false, false, false, false, false)
+}
+
 func TestHeaderGetFields(t *testing.T) {
 	test := func(fields [][]string, expected []string) {
 		t.Helper()

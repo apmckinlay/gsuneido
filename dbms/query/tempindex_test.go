@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apmckinlay/gsuneido/compile"
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/bit"
@@ -142,6 +143,189 @@ func TestTempIndexSingle(t *testing.T) {
 		row := ti.Lookup(th, Sels{
 			{col: "a", val: rec.GetRaw(0)}, {col: "b", val: rec.GetRaw(1)}})
 		assert.T(t).That(row.EqualRecs(expected[i]))
+	}
+}
+
+func TestKeyHead(t *testing.T) {
+	vals := []string{"", "\x00", "\x00\x00", "a", "a\x00", "a\x00b", "ab", "abcdefg",
+		"abcdefg\x00", "abcdefgh", "abcdefgh\x00", "abcdefghi", "abcdefgi",
+		"b", "\xff", "\xff\xff\xff\xff\xff\xff\xff\xff\xff"}
+	for i, x := range vals {
+		for j, y := range vals {
+			if keyHead(x) < keyHead(y) {
+				assert.T(t).That(x < y)
+			}
+			if i < j { // vals are sorted
+				assert.T(t).That(keyHead(x) <= keyHead(y))
+			}
+		}
+	}
+}
+
+// rowsSource is a QueryMock that returns a list of rows
+type rowsSource struct {
+	*QueryMock
+	rows []Row
+	i    int
+}
+
+func (s *rowsSource) Rewind() {
+	s.i = 0
+}
+
+func (s *rowsSource) Get(*Thread, Dir) Row {
+	if s.i >= len(s.rows) {
+		return Row{}
+	}
+	s.i++
+	return s.rows[s.i-1]
+}
+
+// TestTempIndexMulti checks the order, Lookup, and Select
+// for first columns where keyHead does and doesn't decide the order,
+// that have a rule, and where a union has nil records,
+// with sizes that do and don't use the background worker.
+func TestTempIndexMulti(t *testing.T) {
+	old := MakeSuTran
+	defer func() { MakeSuTran = old }()
+	MakeSuTran = func(QueryTran) *SuTran { return nil }
+	Global.TestDef("Rule_tim", compile.Constant(
+		`function() { return .b % 1000 $ "rule" }`))
+	th := &Thread{}
+	hdr := NewHeader([][]string{{"a", "k"}, {"b", "s"}, {"s", "k", "b"}},
+		[]string{"a", "b", "k", "s", "tim", "s_lower!"})
+	mkrows := func(nrows int) []Row {
+		rows := make([]Row, nrows)
+		for i := range rows {
+			r := int(bit.Shuffle32(uint32(i)))
+			k := SuStr([]string{"", "x", "x\x00", "same start 1", "same start 2",
+				"same start"}[r%6])
+			s := SuStr(fmt.Sprint("Same Start ", r%(nrows/3+1)))
+			var rb1, rb2 RecordBuilder
+			rb1.Add(IntVal(i))
+			if i%2 == 0 { // the first side of a union
+				rb1.Add(k)
+				rb2.Add(IntVal(r))
+				rb2.Add(s)
+				rows[i] = JoinRows(NewRow(rb1.Build()).With(rb2.Build()), NilsRow(1))
+			} else {
+				rb2.Add(s)
+				rb2.Add(k)
+				rb2.Add(IntVal(r))
+				rows[i] = JoinRows(NilsRow(2), NewRow(rb2.Build()))
+			}
+		}
+		return rows
+	}
+	for _, nrows := range []int{0, 1, 15, 16, 17, 1000, 4095, 4096, 4097, 10_000} {
+		rows := mkrows(nrows)
+		for _, order := range [][]string{{"b"}, {"k", "b"}, {"s", "b"},
+			{"s_lower!", "b"}, {"tim", "b"}, {"a", "b"}} {
+			key := func(row Row) []string {
+				key := make([]string, len(order))
+				for i, col := range order {
+					key[i] = row.GetRawVal(hdr, col, th, nil)
+				}
+				return key
+			}
+			type expect struct {
+				key []string
+				row Row
+			}
+			expected := make([]expect, nrows)
+			for i, row := range rows {
+				expected[i] = expect{key(row), row}
+			}
+			slices.SortFunc(expected, func(x, y expect) int {
+				return slices.Compare(x.key, y.key)
+			})
+			src := &rowsSource{rows: rows, QueryMock: &QueryMock{
+				ColumnsResult: hdr.Columns,
+				HeaderResult:  hdr,
+				KeysResult:    [][]string{{"b"}},
+				FixedResult:   Fixed{},
+				NrowsN:        nrows,
+				NrowsP:        nrows,
+				RowSizeResult: 16,
+			}}
+			ti := NewTempIndex(src, order, testTran{})
+			assert := assert.T(t).Msg(nrows, order)
+			for _, e := range expected {
+				assert.That(ti.Get(th, Next).EqualRecs(e.row))
+			}
+			assert.That(ti.Get(th, Next).Eof())
+			ti.Rewind()
+			for _, e := range slices.Backward(expected) {
+				assert.That(ti.Get(th, Prev).EqualRecs(e.row))
+			}
+			assert.That(ti.Get(th, Prev).Eof())
+			for i := 0; i < nrows; i += 1 + nrows/100 {
+				e := expected[i]
+				sels := make(Sels, len(order))
+				for j, col := range order {
+					sels[j] = Sel{col: col, val: e.key[j]}
+				}
+				assert.That(ti.Lookup(th, sels).EqualRecs(e.row))
+				ti.Select(sels)
+				assert.That(ti.Get(th, Next).EqualRecs(e.row))
+				assert.That(ti.Get(th, Next).Eof())
+				sels[len(sels)-1].val = "nonexistent"
+				assert.That(ti.Lookup(th, sels).Eof())
+			}
+			for i := 0; i < nrows; i += 1 + nrows/10 {
+				first := expected[i].key[0]
+				ti.Select(Sels{{col: order[0], val: first}})
+				for _, e := range expected {
+					if e.key[0] == first {
+						assert.That(ti.Get(th, Next).EqualRecs(e.row))
+					}
+				}
+				assert.That(ti.Get(th, Next).Eof())
+			}
+		}
+	}
+}
+
+// TestTempIndexSharedRule checks that a rule used by several order columns
+// is only evaluated once per row for each comparison.
+func TestTempIndexSharedRule(t *testing.T) {
+	old := MakeSuTran
+	defer func() { MakeSuTran = old }()
+	MakeSuTran = func(QueryTran) *SuTran { return nil }
+	count := &SuObject{}
+	count.Set(SuStr("n"), Zero)
+	Global.TestDef("TiCount", count)
+	Global.TestDef("Rule_tishared", compile.Constant(
+		`function() { ++TiCount.n; return .b }`))
+	Global.TestDef("Rule_tix", compile.Constant(`function() { .tishared < 0 }`))
+	Global.TestDef("Rule_tiy", compile.Constant(`function() { .tishared + 1 }`))
+	th := &Thread{}
+	order := []string{"tix", "tiy"}
+	calls := func(fn func()) int {
+		count.Set(SuStr("n"), Zero)
+		fn()
+		return ToInt(count.Get(nil, SuStr("n")))
+	}
+	for _, single := range []bool{true, false} {
+		assert := assert.T(t).Msg("single", single)
+		src := newMockSource([]string{"a", "b"}, 2, sortedOrder, single)
+		hdr := src.HeaderResult
+		src.HeaderResult = NewHeader(hdr.Fields,
+			append(slices.Clone(hdr.Columns), "tishared", "tix", "tiy"))
+		ti := NewTempIndex(src, order, testTran{})
+		ti.th = th
+		ti.iter = ti.makeIndex()
+		src.Rewind()
+		x := src.Get(th, Next)
+		y := src.Get(th, Next)
+		key := func(row Row) []string {
+			return []string{row.GetRawVal(ti.header, "tix", th, nil),
+				row.GetRawVal(ti.header, "tiy", th, nil)}
+		}
+		k := key(y)
+		assert.This(calls(func() { assert.That(ti.less(th, x, y)) })).Is(2)
+		assert.This(calls(func() { assert.That(ti.less2(th, x, k)) })).Is(1)
+		assert.This(calls(func() { assert.That(ti.matches(y, k)) })).Is(1)
 	}
 }
 

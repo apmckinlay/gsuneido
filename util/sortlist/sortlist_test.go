@@ -162,6 +162,35 @@ func bldrInorder(b *Builder[int], nitems int) {
 	assert.This(n).Is(nitems)
 }
 
+func TestBuilderIterPastEnd(t *testing.T) {
+	test := func(nitems int) {
+		t.Helper()
+		b := NewSorting(
+			func(x int) bool { return x == 0 },
+			func(x, y int) bool { return x < y })
+		for i := nitems; i > 0; i-- { // reverse order to force merging
+			b.Add(i)
+		}
+		b.Finish()
+		iter := b.Iter()
+		for i := 1; i <= nitems; i++ {
+			assert.T(t).This(iter()).Is(i)
+		}
+		for range 3 {
+			assert.T(t).This(iter()).Is(0)
+		}
+	}
+	test(0)
+	test(1)
+	test(initialSize - 1)
+	test(initialSize)
+	test(blockSize - 1)
+	test(blockSize)
+	test(blockSize + 1)
+	test(2*blockSize + 1)
+	test(3*blockSize + 100)
+}
+
 //-------------------------------------------------------------------
 
 func TestIterEmpty(t *testing.T) {
@@ -326,6 +355,8 @@ func mkchunked() *chunked {
 	sort.Sort(list)
 	return list
 }
+
+type block[T any] [blockSize]T
 
 func ckblocks(blocks []*block[int]) {
 	prev := int(0)
@@ -745,6 +776,77 @@ func TestAbort(t *testing.T) {
 	b.Abort()
 }
 
+func TestBeforeWorker(t *testing.T) {
+	test := func(n int, expected int) {
+		t.Helper()
+		calls := 0
+		b := NewSorting(z, lt)
+		b.BeforeWorker = func() { calls++ }
+		for i := n; i > 0; i-- {
+			b.Add(i)
+		}
+		listInorder(b.Finish(), n, z, lt)
+		assert.T(t).This(calls).Is(expected)
+	}
+	test(0, 0)
+	test(1, 0)
+	test(blockSize-1, 0)
+	test(blockSize, 1)
+	test(3*blockSize+7, 1)
+}
+
+func TestBeforeSort(t *testing.T) {
+	type val struct{ n, neg int }
+	for _, n := range []int{0, 1, blockSize - 1, blockSize, blockSize + 1,
+		3*blockSize + 7} {
+		b := NewSorting(func(x val) bool { return x.n == 0 },
+			func(x, y val) bool { return x.neg < y.neg })
+		count := 0
+		b.BeforeSort = func(block []val) {
+			count += len(block)
+			for i := range block {
+				assert.T(t).This(block[i].neg).Is(0) // only called once
+				block[i].neg = -block[i].n
+			}
+		}
+		for i := 1; i <= n; i++ {
+			b.Add(val{n: i})
+		}
+		list := b.Finish()
+		assert.T(t).This(count).Is(n)
+		it := list.Iter(func(x val, key []string) bool { panic("unused") })
+		for i := n; i > 0; i-- {
+			it.Next()
+			assert.T(t).This(it.Cur()).Is(val{n: i, neg: -i})
+		}
+		it.Next()
+		assert.T(t).That(it.Eof())
+	}
+}
+
+func TestFirstBlock(t *testing.T) {
+	test := func(n int, expected int) {
+		t.Helper()
+		for _, b := range []*Builder[int]{NewSorting(z, lt), NewUnsorted(z)} {
+			for i := range n {
+				b.Add(1 + i)
+			}
+			list := b.Finish()
+			listInorder(list, n, z, lt)
+			assert.T(t).This(cap(list.blocks[0])).Is(expected)
+			b.Sort(func(x, y int) bool { return y < x })
+			b.Sort(lt)
+			bldrInorder(b, n)
+		}
+	}
+	test(1, initialSize)
+	test(initialSize-1, initialSize) // room for terminator
+	test(initialSize, 4*initialSize)
+	test(blockSize-1, blockSize)
+	test(blockSize, blockSize)
+	test(blockSize+1, blockSize)
+}
+
 func TestWorkerGoexit(t *testing.T) {
 	exitLess := func(x, y int) bool { runtime.Goexit(); return false }
 	var b *Builder[int]
@@ -773,7 +875,11 @@ func TestWorkerGoexit(t *testing.T) {
 // runtime.NumGoroutine, which other tests' workers make unreliable.
 // The worker closes done as its last action, and Abort drains done,
 // so after Abort done is closed and empty.
+// The worker is not started until the first block is full.
 func workerExited(b *Builder[int]) bool {
+	if b.done == nil {
+		return len(b.blocks) == 0
+	}
 	select {
 	case _, ok := <-b.done:
 		return !ok

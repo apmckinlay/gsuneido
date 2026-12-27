@@ -67,6 +67,25 @@ func Join[T any](x, y Ptrs[T]) Ptrs[T] {
 	return Ptrs[T]{p: unsafe.Pointer(unsafe.SliceData(z)), n: len(z)}
 }
 
+// Unsized is a Ptrs without its length.
+// It is half the size, for storing many Ptrs that all have the same length.
+// The zero value is the same as the Unsized of an empty Ptrs,
+// or of a single nil pointer.
+type Unsized[T any] struct {
+	p unsafe.Pointer
+}
+
+// Unsized returns ps without its length.
+func (ps Ptrs[T]) Unsized() Unsized[T] {
+	return Unsized[T]{p: ps.p}
+}
+
+// Sized returns the original Ptrs.
+// WARNING: n must be the length of the original.
+func (u Unsized[T]) Sized(n int) Ptrs[T] {
+	return Ptrs[T]{p: u.p, n: n}
+}
+
 func (ps Ptrs[T]) copyTo(dst []*T) {
 	if ps.n == 1 {
 		dst[0] = (*T)(ps.p)

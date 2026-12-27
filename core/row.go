@@ -140,6 +140,15 @@ func (row Row) GetRawVal(hdr *Header, fld string, th *Thread, tran *SuTran) stri
 	return getRawVal(row, hdr, fld, th, tran, &rec)
 }
 
+// GetRawValRec is like GetRawVal but it uses rec to evaluate rules,
+// creating it if it is nil and a rule is required.
+// Using the same rec for several fields of a row means that
+// rules that other rules depend on are only evaluated once, like RowRec.
+func (row Row) GetRawValRec(hdr *Header, fld string, th *Thread, tran *SuTran,
+	rec **SuRecord) string {
+	return getRawVal(row, hdr, fld, th, tran, rec)
+}
+
 // RowRec resolves raw values for multiple fields from a Row,
 // sharing a single lazily-built SuRecord for derived (rule) fields.
 type RowRec struct {
@@ -188,6 +197,39 @@ func getRawVal(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,
 		}
 		return ""
 	}
+}
+
+// FieldAt is the location of a stored field in a Row.
+// It is used to get the same field from many rows
+// without a Header lookup each time.
+// Unlike Header, it is safe to use concurrently.
+type FieldAt struct {
+	at rowAt
+}
+
+// FieldsAt returns the locations of cols, for use with Row.GetRawAt
+func (hdr *Header) FieldsAt(cols []string) []FieldAt {
+	result := make([]FieldAt, len(cols))
+	for i, col := range cols {
+		at, _ := hdr.find(col)
+		result[i] = FieldAt{at: at}
+	}
+	return result
+}
+
+// GetRawAt is a fast path for GetRawVal.
+// It returns false if GetRawVal is required
+// i.e. for rules, _lower!, PackForward, and nil records from Union.
+func (row Row) GetRawAt(fa FieldAt) (string, bool) {
+	if fa.at == missing {
+		return "", false
+	}
+	rec := row.Get(int(fa.at.Reci))
+	if rec == "" {
+		return "", false
+	}
+	raw := rec.GetRaw(int(fa.at.Fldi))
+	return raw, !PackedIsForward(raw)
 }
 
 func recGetRaw(row Row, hdr *Header, fld string, th *Thread, tran *SuTran,

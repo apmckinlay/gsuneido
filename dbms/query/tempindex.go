@@ -4,9 +4,9 @@
 package query
 
 import (
+	"encoding/binary"
 	"log"
 	"slices"
-	"strings"
 
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/db19/index/iface"
@@ -19,19 +19,20 @@ import (
 )
 
 // TempIndex is inserted by SetApproach as required.
-// It builds a sortlist of either record pointers or Row.
+// It builds a sortlist of either record pointers or multiRow.
 // Keys are not constructed for the index or Lookup/Select
 // so there are no size limits.
 type TempIndex struct {
 	Query1
-	tran   QueryTran
-	iter   rowIter
-	st     *SuTran
-	th     *Thread
-	order  []string
-	selOrg []string
-	selEnd []string
-	state  iface.State
+	tran    QueryTran
+	iter    rowIter
+	st      *SuTran
+	th      *Thread
+	order   []string
+	orderAt []FieldAt // the locations of order, set by makeIndex
+	selOrg  []string
+	selEnd  []string
+	state   iface.State
 }
 
 var selMin []string
@@ -139,12 +140,11 @@ func (ti *TempIndex) makeKey(sels Sels, full bool) []string {
 	return key
 }
 
+// matches returns whether the first order columns of row are equal to key
 func (ti *TempIndex) matches(row Row, key []string) bool {
-	rr := NewRowRec(row, ti.header, ti.th, ti.st)
-	for i, col := range ti.order {
-		x := rr.GetRawVal(col)
-		y := key[i]
-		if x != y {
+	var rec *SuRecord
+	for i, val := range key {
+		if ti.orderVal(ti.th, row, i, &rec) != val {
 			return false
 		}
 	}
@@ -196,6 +196,7 @@ func (ti *TempIndex) makeIndex() rowIter {
 	ti.st = MakeSuTran(ti.tran)
 	// need to copy header to avoid data race from concurrent sortlist
 	ti.header = ti.source.Header().Dup()
+	ti.orderAt = ti.header.FieldsAt(ti.order)
 	if len(ti.source.Header().Fields) == 1 {
 		return ti.single()
 	}
@@ -203,18 +204,7 @@ func (ti *TempIndex) makeIndex() rowIter {
 }
 
 func (ti *TempIndex) selected(row Row) bool {
-	if ti.satisfied() {
-		return true
-	}
-	rr := NewRowRec(row, ti.header, ti.th, ti.st)
-	for i, sel := range ti.selOrg {
-		col := ti.order[i]
-		x := rr.GetRawVal(col)
-		if x != sel {
-			return false
-		}
-	}
-	return true
+	return ti.satisfied() || ti.matches(row, ti.selOrg)
 }
 
 func (ti *TempIndex) satisfied() bool {
@@ -243,13 +233,18 @@ func singleRow(p *byte) Row {
 }
 
 func (ti *TempIndex) single() rowIter {
-	th2 := ti.th.NewChild() // sortlist runs in the background
-	defer th2.Close()
+	th2 := ti.th
+	defer func() {
+		if th2 != ti.th {
+			th2.Close()
+		}
+	}()
 	b := sortlist.NewSorting(
 		func(p *byte) bool { return p == nil },
 		func(x, y *byte) bool {
 			return ti.less(th2, singleRow(x), singleRow(y))
 		})
+	b.BeforeWorker = func() { th2 = ti.th.NewChild() }
 	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
 	nrows := 0
 	warned := false
@@ -275,14 +270,19 @@ func (ti *TempIndex) single() rowIter {
 	return singleIter{b.Finish().Iter(lt)}
 }
 
+// less is used for building.
+// It calls GetRawAt directly because that is faster than going through orderVal.
 func (ti *TempIndex) less(th *Thread, xrow, yrow Row) bool {
-	xrr := NewRowRec(xrow, ti.header, th, ti.st)
-	yrr := NewRowRec(yrow, ti.header, th, ti.st)
-	for _, col := range ti.order {
-		x := xrr.GetRawVal(col)
-		y := yrr.GetRawVal(col)
-		if cmp := strings.Compare(x, y); cmp != 0 {
-			return cmp < 0
+	var xrec, yrec *SuRecord
+	for i, at := range ti.orderAt {
+		x, xok := xrow.GetRawAt(at)
+		y, yok := yrow.GetRawAt(at)
+		if !xok || !yok {
+			x = ti.orderVal(th, xrow, i, &xrec)
+			y = ti.orderVal(th, yrow, i, &yrec)
+		}
+		if x != y {
+			return x < y
 		}
 	}
 	return false
@@ -290,22 +290,27 @@ func (ti *TempIndex) less(th *Thread, xrow, yrow Row) bool {
 
 // less2 is used for Seek
 func (ti *TempIndex) less2(th *Thread, row Row, key []string) bool {
-	n := max(len(ti.order), len(key))
-	rr := NewRowRec(row, ti.header, th, ti.st)
-	for i := range n {
-		if i >= len(key) {
-			return false
-		}
+	var rec *SuRecord
+	for i, y := range key {
 		if i >= len(ti.order) {
 			return true
 		}
-		x := rr.GetRawVal(ti.order[i])
-		y := key[i]
-		if cmp := strings.Compare(x, y); cmp != 0 {
-			return cmp < 0
+		if x := ti.orderVal(th, row, i, &rec); x != y {
+			return x < y
 		}
 	}
 	return false
+}
+
+// orderVal returns the raw value of the i'th order column.
+// Stored fields use the location from makeIndex.
+// rec is shared by the columns of a row so that if several of them are rules,
+// any rules they have in common are only evaluated once.
+func (ti *TempIndex) orderVal(th *Thread, row Row, i int, rec **SuRecord) string {
+	if x, ok := row.GetRawAt(ti.orderAt[i]); ok {
+		return x
+	}
+	return row.GetRawValRec(ti.header, ti.order[i], th, ti.st, rec)
 }
 
 func (it singleIter) Seek(key []string) Row {
@@ -335,21 +340,60 @@ func (it singleIter) get() Row {
 
 //-------------------------------------------------------------------
 // multi is when we have multiple records (ti.source.Header().Fields len > 1).
-// So we store the Row's in the sortlist.
+// All the rows have the same number of records so we don't store the length.
+// Instead, we store the key head, the start of the first order column.
+// This makes most comparisons (building and Seek) just an integer compare,
+// without accessing the records, which are often not in the cpu cache.
+
+// multiRow is what multi stores in the sortlist. It is the same size as Row.
+type multiRow struct {
+	head uint64
+	recs multi.Unsized[byte]
+}
 
 type multiIter struct {
-	iter *sortlist.Iter[Row]
+	iter *sortlist.Iter[multiRow]
+	nrec int
+}
+
+// keyHead returns the first 8 bytes of s, zero padded, as a big endian integer.
+// If keyHead(x) < keyHead(y) then x < y.
+// If they are equal, then the complete strings must be compared.
+func keyHead(s string) uint64 {
+	var buf [8]byte
+	copy(buf[:], s)
+	return binary.BigEndian.Uint64(buf[:])
 }
 
 func (ti *TempIndex) multi() rowIter {
-	th2 := ti.th.NewChild() // sortlist runs in the background
-	defer th2.Close()
+	th2 := ti.th
+	defer func() {
+		if th2 != ti.th {
+			th2.Close()
+		}
+	}()
+	nrec := len(ti.header.Fields)
+	toRow := func(x multiRow) Row {
+		return Row{Ptrs: x.recs.Sized(nrec)}
+	}
 	b := sortlist.NewSorting(
-		func(row Row) bool { return row.Eof() },
-		func(xrow, yrow Row) bool {
-			return ti.less(th2, xrow, yrow)
+		func(x multiRow) bool { return x.recs == multi.Unsized[byte]{} },
+		func(x, y multiRow) bool {
+			if x.head != y.head {
+				return x.head < y.head
+			}
+			return ti.less(th2, toRow(x), toRow(y))
 		})
+	b.BeforeWorker = func() { th2 = ti.th.NewChild() }
 	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
+	if len(ti.order) > 0 {
+		b.BeforeSort = func(block []multiRow) {
+			for i := range block {
+				var rec *SuRecord
+				block[i].head = keyHead(ti.orderVal(th2, toRow(block[i]), 0, &rec))
+			}
+		}
+	}
 	nrows := 0
 	warned := false
 	for {
@@ -357,21 +401,27 @@ func (ti *TempIndex) multi() rowIter {
 		if row.Eof() {
 			break
 		}
+		assert.That(row.Len() == nrec)
 		nrows++
 		if nrows > tempindexWarn && !warned {
 			Warning("temp index large >", tempindexWarn)
 			warned = true
 		}
-		b.Add(row)
+		b.Add(multiRow{recs: row.Unsized()}) // head is set by BeforeSort
 	}
 	if nrows > 2*tempindexWarn {
 		log.Println("temp index large =", nrows)
 	}
 	// NOTE: the closure captures ti not ti.th
-	lt := func(row Row, key []string) bool {
-		return ti.less2(ti.th, row, key)
+	lt := func(x multiRow, key []string) bool {
+		if len(ti.order) > 0 && len(key) > 0 {
+			if kh := keyHead(key[0]); x.head != kh {
+				return x.head < kh
+			}
+		}
+		return ti.less2(ti.th, toRow(x), key)
 	}
-	return multiIter{b.Finish().Iter(lt)}
+	return multiIter{iter: b.Finish().Iter(lt), nrec: nrec}
 }
 
 func (it multiIter) Seek(key []string) Row {
@@ -396,7 +446,7 @@ func (it multiIter) get() Row {
 	if it.iter.Eof() {
 		return Row{}
 	}
-	return it.iter.Cur()
+	return Row{Ptrs: it.iter.Cur().recs.Sized(it.nrec)}
 }
 
 func (ti *TempIndex) knowExactNrows() bool {

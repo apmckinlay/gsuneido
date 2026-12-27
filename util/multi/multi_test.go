@@ -68,3 +68,13 @@ func TestJoinEmpty(t *testing.T) {
 	assert(Join(one, empty).Get(0)).Is(&a)
 	assert(func() { Join(empty, empty).Get(0) }).Panics("Ptrs.Get: index out of range")
 }
+
+func TestUnsized(t *testing.T) {
+	assert := assert.T(t).This
+	a, b := 1, 2
+	for _, ps := range []Ptrs[int]{{}, New(&a), Join(New(&a), New(&b)), Nils[int](3)} {
+		assert(ps.Unsized().Sized(ps.Len())).Is(ps)
+	}
+	assert(Ptrs[int]{}.Unsized()).Is(Unsized[int]{})
+	assert(New(&a).Unsized() == Unsized[int]{}).Is(false)
+}
