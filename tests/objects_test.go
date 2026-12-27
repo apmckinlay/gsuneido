@@ -35,6 +35,23 @@ x.a = 123' throws "readonly"
 '#(1,2,3)[1::]', '#(2,3)'
 '#(1,2,3, a: 4, b: 5)[1::]', '#(2,3)'
 
+// @args with named members
+'f = function (a, b, c = 9) { Object(a, b, c) }
+f(@#(1, 2))', '#(1, 2, 9)'
+'f = function (a, b, c = 9) { Object(a, b, c) }
+f(@#(1, 2, c: 3, d: 4))', '#(1, 2, 3)'
+'f = function (a, b, c = 9) { Object(a, b, c) }
+f(@+1 #(0, b: 2, a: 1))', '#(1, 2, 9)'
+'f = function (a, b, c = 9) { Object(a, b, c) }
+f(@[a: 1, b: 2])', '#(1, 2, 9)'
+
+// more named args than fit in the small temporary
+'f = function (a1, a2, a3, a4, a5, a6, a7, a8, a9,
+	a10, a11, a12, a13, a14, a15, a16, a17, a18) { Object(a1, a16, a17, a18) }
+f(18, a18: 1, a17: 2, a16: 3, a15: 4, a14: 5, a13: 6, a12: 7, a11: 8,
+	a10: 9, a9: 10, a8: 11, a7: 12, a6: 13, a5: 14, a4: 15, a3: 16, a2: 17)',
+	'#(18, 3, 2, 1)'
+
 // recursive
 'x = Object(y: Object())
 x.Set_readonly()
