@@ -22,6 +22,20 @@ type Findable interface {
 	Finder(th *Thread, fn func(v Value, mb *MemBase) Value) Value
 }
 
+// Find is the same as x.(Findable).Finder(th, fn)
+// but it avoids fn escaping, so closures are not allocated.
+func Find(th *Thread, x Value, fn func(v Value, mb *MemBase) Value) Value {
+	switch x := x.(type) {
+	case *SuInstance:
+		return x.Finder(th, fn)
+	case *SuClass:
+		return x.Finder(th, fn)
+	case *SuClassChain:
+		return x.Finder(th, fn)
+	}
+	panic("can't find members of " + ErrType(x))
+}
+
 func (mb *MemBase) AddMembersTo(ob *SuObject) {
 	if mb.Lock() {
 		defer mb.lock.Unlock()

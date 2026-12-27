@@ -53,7 +53,7 @@ var _ = method(base_MemberQ, "(string :string) :boolean")
 
 func base_MemberQ(th *Thread, this Value, arg []Value) Value {
 	m := ToStr(arg[0])
-	result := this.(Findable).Finder(th, func(v Value, mb *MemBase) Value {
+	result := Find(th, this, func(v Value, mb *MemBase) Value {
 		if mb.Has(m) {
 			return True
 		}
@@ -69,7 +69,7 @@ func base_Members(th *Thread, this Value, args []Value) Value {
 		args[0] = nil
 	}
 	list := &SuObject{}
-	this.(Findable).Finder(th, func(v Value, mb *MemBase) Value {
+	Find(th, this, func(v Value, mb *MemBase) Value {
 		mb.AddMembersTo(list)
 		return args[0]
 	})
@@ -81,7 +81,7 @@ func base_Members(th *Thread, this Value, args []Value) Value {
 var _ = method(base_Size, "() :number")
 
 func base_Size(th *Thread, this Value, args []Value) Value {
-	return this.(Findable).Finder(th, func(_ Value, mb *MemBase) Value {
+	return Find(th, this, func(_ Value, mb *MemBase) Value {
 		return IntVal(mb.Size())
 	})
 }
@@ -110,7 +110,7 @@ var classMutexes sync.Map
 // base skips the first
 func base(th *Thread, x Value, fn func(Value, *MemBase) Value) Value {
 	first := true
-	return nilToFalse(x.(Findable).Finder(th, func(v Value, mb *MemBase) Value {
+	return nilToFalse(Find(th, x, func(v Value, mb *MemBase) Value {
 		if first {
 			first = false
 			return nil
