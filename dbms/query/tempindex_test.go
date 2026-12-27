@@ -192,8 +192,12 @@ func TestTempIndexMulti(t *testing.T) {
 	Global.TestDef("Rule_tim", compile.Constant(
 		`function() { return .b % 1000 $ "rule" }`))
 	th := &Thread{}
-	hdr := NewHeader([][]string{{"a", "k"}, {"b", "s"}, {"s", "k", "b"}},
-		[]string{"a", "b", "k", "s", "tim", "s_lower!"})
+	// tiu and tiv are stored on one side of the union and rules on the other
+	Global.TestDef("Rule_tiu", compile.Constant(`function() { return .b % 100 }`))
+	Global.TestDef("Rule_tiv", compile.Constant(`function() { return .b % 100 }`))
+	hdr := NewHeader([][]string{{"a", "k"}, {"b", "s", "tiv"},
+		{"s", "k", "b", "tiu"}},
+		[]string{"a", "b", "k", "s", "tim", "tiu", "tiv", "s_lower!"})
 	mkrows := func(nrows int) []Row {
 		rows := make([]Row, nrows)
 		for i := range rows {
@@ -207,11 +211,13 @@ func TestTempIndexMulti(t *testing.T) {
 				rb1.Add(k)
 				rb2.Add(IntVal(r))
 				rb2.Add(s)
+				rb2.Add(IntVal(r % 77))
 				rows[i] = JoinRows(NewRow(rb1.Build()).With(rb2.Build()), NilsRow(1))
 			} else {
 				rb2.Add(s)
 				rb2.Add(k)
 				rb2.Add(IntVal(r))
+				rb2.Add(IntVal(r % 77))
 				rows[i] = JoinRows(NilsRow(2), NewRow(rb2.Build()))
 			}
 		}
@@ -220,7 +226,8 @@ func TestTempIndexMulti(t *testing.T) {
 	for _, nrows := range []int{0, 1, 15, 16, 17, 1000, 4095, 4096, 4097, 10_000} {
 		rows := mkrows(nrows)
 		for _, order := range [][]string{{"b"}, {"k", "b"}, {"s", "b"},
-			{"s_lower!", "b"}, {"tim", "b"}, {"a", "b"}} {
+			{"s_lower!", "b"}, {"tim", "b"}, {"k", "tim", "b"},
+			{"tiu", "b"}, {"tiv", "b"}, {"a", "b"}} {
 			key := func(row Row) []string {
 				key := make([]string, len(order))
 				for i, col := range order {
@@ -286,8 +293,98 @@ func TestTempIndexMulti(t *testing.T) {
 	}
 }
 
+// TestTempIndexRules checks that rules in the order are only evaluated
+// once per row, including a rule shared by several order columns,
+// and not by reading, Lookup, or Select.
+func TestTempIndexRules(t *testing.T) {
+	old := MakeSuTran
+	defer func() { MakeSuTran = old }()
+	MakeSuTran = func(QueryTran) *SuTran { return nil }
+	count := &SuObject{}
+	Global.TestDef("TiCount", count)
+	Global.TestDef("Rule_tishared", compile.Constant(
+		`function() { ++TiCount.n; return .b }`))
+	Global.TestDef("Rule_tix", compile.Constant(`function() { .tishared % 7 }`))
+	Global.TestDef("Rule_tiy", compile.Constant(`function() { .tishared $ "" }`))
+	th := &Thread{}
+	fwd := Packed(PackForwardTo("tix"))
+	for _, single := range []bool{true, false} {
+		fields := [][]string{{"a", "b", "fwd"}}
+		if !single {
+			fields = [][]string{{"a"}, {"b", "fwd"}}
+		}
+		hdr := NewHeader(fields,
+			[]string{"a", "b", "fwd", "tishared", "tix", "tiy"})
+		for _, nrows := range []int{0, 1, 2, 1000, 4095, 4096, 4097, 10_000} {
+			rows := make([]Row, nrows)
+			for i := range rows {
+				a, b := IntVal(i%10), IntVal(int(bit.Shuffle32(uint32(i))))
+				var rb1, rb2 RecordBuilder
+				if single {
+					rows[i] = NewRow(rb1.Add(a).Add(b).Add(fwd).Build())
+				} else {
+					rows[i] = NewRow(rb1.Add(a).Build()).
+						With(rb2.Add(b).Add(fwd).Build())
+				}
+			}
+			for _, order := range [][]string{{"tiy"}, {"tix", "tiy"},
+				{"a", "tiy"}, {"fwd", "tiy"}, {"a", "tix", "b"}} {
+				key := func(row Row) []string {
+					rr := NewRowRec(row, hdr, th, nil)
+					key := make([]string, len(order))
+					for i, col := range order {
+						key[i] = rr.GetRawVal(col)
+					}
+					return key
+				}
+				assert := assert.T(t).Msg("single", single, nrows, order)
+				expected := make([][]string, nrows)
+				for i, row := range rows {
+					expected[i] = key(row)
+				}
+				slices.SortFunc(expected, slices.Compare)
+				ti := NewTempIndex(&rowsSource{rows: rows, QueryMock: &QueryMock{
+					ColumnsResult: hdr.Columns,
+					HeaderResult:  hdr,
+					KeysResult:    [][]string{{"b"}},
+					FixedResult:   Fixed{},
+					NrowsN:        nrows,
+					NrowsP:        nrows,
+					RowSizeResult: 16,
+				}}, order, testTran{})
+				result := make([]Row, 0, nrows)
+
+				count.Set(SuStr("n"), Zero)
+				for row := ti.Get(th, Next); !row.Eof(); row = ti.Get(th, Next) {
+					result = append(result, row)
+				}
+				for i := 0; i < nrows; i += 1 + nrows/10 {
+					sels := make(Sels, len(order))
+					for j, col := range order {
+						sels[j] = Sel{col: col, val: expected[i][j]}
+					}
+					assert.That(ti.Lookup(th, sels).EqualRecs(result[i]))
+					ti.Select(sels)
+					assert.That(ti.Get(th, Next).EqualRecs(result[i]))
+					assert.That(ti.Get(th, Next).Eof())
+					ti.Select(sels[:1])
+					assert.That(!ti.Get(th, Prev).Eof())
+				}
+				assert.This(ToInt(count.Get(nil, SuStr("n")))).Is(nrows)
+
+				assert.This(len(result)).Is(nrows)
+				for i, row := range result {
+					assert.This(key(row)).Is(expected[i])
+				}
+			}
+		}
+	}
+}
+
 // TestTempIndexSharedRule checks that a rule used by several order columns
 // is only evaluated once per row for each comparison.
+// This applies when the rows of a union require a rule but not the first one,
+// otherwise see TestTempIndexRules.
 func TestTempIndexSharedRule(t *testing.T) {
 	old := MakeSuTran
 	defer func() { MakeSuTran = old }()
@@ -314,7 +411,7 @@ func TestTempIndexSharedRule(t *testing.T) {
 			append(slices.Clone(hdr.Columns), "tishared", "tix", "tiy"))
 		ti := NewTempIndex(src, order, testTran{})
 		ti.th = th
-		ti.iter = ti.makeIndex()
+		ti.makeIndex() // not setting ti.iter so matches doesn't use ruleIter
 		src.Rewind()
 		x := src.Get(th, Next)
 		y := src.Get(th, Next)

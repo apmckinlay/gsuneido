@@ -73,8 +73,18 @@ func TestUnsized(t *testing.T) {
 	assert := assert.T(t).This
 	a, b := 1, 2
 	for _, ps := range []Ptrs[int]{{}, New(&a), Join(New(&a), New(&b)), Nils[int](3)} {
-		assert(ps.Unsized().Sized(ps.Len())).Is(ps)
+		sz := NewSizer[int](ps.Len())
+		assert(sz.Sized(sz.Unsize(ps))).Is(ps)
+		for _, n := range []int{ps.Len() - 1, ps.Len() + 1} {
+			assert(func() { NewSizer[int](n).Unsize(ps) }).Panics("wrong length")
+		}
 	}
-	assert(Ptrs[int]{}.Unsized()).Is(Unsized[int]{})
-	assert(New(&a).Unsized() == Unsized[int]{}).Is(false)
+	assert(Sizer[int]{}.Unsize(Ptrs[int]{})).Is(Unsized[int]{})
+	u := NewSizer[int](1).Unsize(New(&a))
+	assert(u == Unsized[int]{}).Is(false)
+	// zero values
+	assert(Sizer[int]{}.Sized(u).Len()).Is(0)
+	assert(NewSizer[int](1).Sized(Unsized[int]{})).Is(Nils[int](1))
+	assert(func() { NewSizer[int](2).Sized(Unsized[int]{}) }).
+		Panics("zero value")
 }

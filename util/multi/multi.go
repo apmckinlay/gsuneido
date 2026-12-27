@@ -69,21 +69,41 @@ func Join[T any](x, y Ptrs[T]) Ptrs[T] {
 
 // Unsized is a Ptrs without its length.
 // It is half the size, for storing many Ptrs that all have the same length.
+// It is created and accessed with a Sizer.
 // The zero value is the same as the Unsized of an empty Ptrs,
 // or of a single nil pointer.
 type Unsized[T any] struct {
 	p unsafe.Pointer
 }
 
-// Unsized returns ps without its length.
-func (ps Ptrs[T]) Unsized() Unsized[T] {
+// Sizer converts Ptrs of one fixed length to and from Unsized.
+// WARNING: An Unsized must only be used with the Sizer that created it,
+// or one with the same length. This cannot be checked.
+type Sizer[T any] struct {
+	n int
+}
+
+// NewSizer returns a Sizer for Ptrs of length n.
+func NewSizer[T any](n int) Sizer[T] {
+	return Sizer[T]{n: n}
+}
+
+// Unsize returns ps without its length.
+// It panics if ps is not the length of the Sizer.
+func (sz Sizer[T]) Unsize(ps Ptrs[T]) Unsized[T] {
+	if ps.n != sz.n {
+		panic("multi.Sizer.Unsize: wrong length")
+	}
 	return Unsized[T]{p: ps.p}
 }
 
 // Sized returns the original Ptrs.
-// WARNING: n must be the length of the original.
-func (u Unsized[T]) Sized(n int) Ptrs[T] {
-	return Ptrs[T]{p: u.p, n: n}
+// It panics if u is the zero value and the length is more than one.
+func (sz Sizer[T]) Sized(u Unsized[T]) Ptrs[T] {
+	if u.p == nil && sz.n > 1 {
+		panic("multi.Sizer.Sized: zero value")
+	}
+	return Ptrs[T]{p: u.p, n: sz.n}
 }
 
 func (ps Ptrs[T]) copyTo(dst []*T) {

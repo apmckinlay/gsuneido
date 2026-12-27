@@ -310,3 +310,46 @@ func RandIndexFunc[T any](rnd *rand.Rand, s []T, cond func(T) bool) int {
 	}
 	return -1
 }
+
+// Unsized is a slice without its length or capacity.
+// It is a third of the size, for storing many slices of the same length.
+// The zero value is the Unsized of a nil slice.
+// It is created and accessed with a Sizer.
+type Unsized[E any] struct {
+	p *E
+}
+
+// IsNil returns true for the zero value.
+func (u Unsized[E]) IsNil() bool {
+	return u.p == nil
+}
+
+// Sizer converts slices of one fixed length to and from Unsized.
+// WARNING: An Unsized must only be used with the Sizer that created it,
+// or one with the same length. This cannot be checked.
+type Sizer[E any] struct {
+	n int
+}
+
+// NewSizer returns a Sizer for slices of length n.
+func NewSizer[E any](n int) Sizer[E] {
+	return Sizer[E]{n: n}
+}
+
+// Unsize returns s without its length or capacity.
+// It panics if s is not the length of the Sizer.
+func (sz Sizer[E]) Unsize(s []E) Unsized[E] {
+	if len(s) != sz.n {
+		panic("slc.Sizer.Unsize: wrong length")
+	}
+	return Unsized[E]{p: unsafe.SliceData(s)}
+}
+
+// Sized returns the original slice, with its capacity limited to its length.
+// It panics if u is the zero value, unless the length is zero.
+func (sz Sizer[E]) Sized(u Unsized[E]) []E {
+	if u.p == nil && sz.n > 0 {
+		panic("slc.Sizer.Sized: zero value")
+	}
+	return unsafe.Slice(u.p, sz.n)
+}

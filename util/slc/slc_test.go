@@ -345,3 +345,23 @@ func TestRandIndexFuncCoverage(t *testing.T) {
 		clear(visited)
 	}
 }
+
+func TestUnsized(t *testing.T) {
+	assert := assert.T(t)
+	all := []string{"a", "b", "c", "d"}
+	sz := NewSizer[string](2)
+	u := sz.Unsize(all[1:3])
+	assert.That(!u.IsNil())
+	s := sz.Sized(u)
+	assert.This(s).Is([]string{"b", "c"})
+	assert.This(cap(s)).Is(2)
+	assert.That(Same(s, all[1:3]))
+	for _, n := range []int{0, 1, 3} {
+		assert.This(func() { sz.Unsize(all[:n]) }).Panics("wrong length")
+	}
+	// zero values
+	assert.That(Unsized[string]{}.IsNil())
+	assert.That(Sizer[string]{}.Unsize(nil).IsNil())
+	assert.This(len(Sizer[string]{}.Sized(u))).Is(0)
+	assert.This(func() { sz.Sized(Unsized[string]{}) }).Panics("zero value")
+}
