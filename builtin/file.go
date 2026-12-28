@@ -115,6 +115,9 @@ func (sf *suFile) size() int64 {
 }
 
 func (sf *suFile) close() {
+	if sf.f == nil {
+		return // e.g. Close inside the block form
+	}
 	nFile.Add(-1)
 	if sf.mode != "r" {
 		err := sf.w.Flush()
