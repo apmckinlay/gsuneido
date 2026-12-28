@@ -943,10 +943,18 @@ var RecordMethods Methods
 var gnRecords = Global.Num("Records")
 
 func (*SuRecord) Lookup(th *Thread, method string) Value {
-	if m := Lookup(th, RecordMethods, gnRecords, method); m != nil {
+	if m := RecordMethods[method]; m != nil {
 		return m
 	}
-	return (*SuObject)(nil).Lookup(th, method)
+	// check builtin object methods before Records
+	// because user defined methods should not override builtin methods
+	if m := ObjectMethods[method]; m != nil {
+		return m
+	}
+	if m := UserDef(th, gnRecords, method); m != nil {
+		return m
+	}
+	return UserDef(th, gnObjects, method)
 }
 
 // Packable ---------------------------------------------------------
