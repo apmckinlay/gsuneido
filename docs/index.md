@@ -34,6 +34,9 @@
 	- [COM](#com)
 	- [SuneidoAPP](#suneidoapp)
 - [Concurrency](#concurrency)
+- [AI Agent](#ai-agent)
+	- [Tools](#tools)
+	- [Sandbox](#sandbox)
 - [Database](#database)
 	- [Client-Server](#client-server)
 	- [Storage](#storage)
@@ -450,6 +453,55 @@ Mutable Value's have a concurrent flag. When the concurrent flag is false, no lo
 Deep equal and compare are structured to only lock one object at a time to avoid deadlock. This means the result is undefined if there are concurrent modifications. The locking is just to prevent data race errors or corruption.
 
 Since the Go mutex is **not** reentrant, to avoid deadlock a method that locks must **not** call another method that locks. The coding convention is that public exported (capitalized) methods lock, and private (uncapitalized) methods do not. However, this is not followed 100%. Locking public methods must not call other locking public methods. This means there is often a public method that locks, and a private method that does the work.
+
+# AI Agent
+
+See the llm package and builtin/aiagent.go
+
+The AI agent lets a language model work with Suneido code, documentation, and data. The user types a request, and the model answers, calling tools as required. There are three layers:
+
+- The **llm** package is the client for the model, the agent loop, and the tools. It does not depend on the user interface. cmd/llm is a small command line version.
+- The AiAgent builtin class makes the agent available to Suneido code.
+- The user interface is in stdlib, see AiAgentControl. It supplies the prompt, which is the AiPrompt record in suneidoc.
+
+The client uses the OpenAI compatible chat completions interface, with streaming. AiAgentControl uses OpenRouter, and a few of the request options are specific to it.
+
+The interface is stateless, so each request sends the prompt, the conversation so far, and the tool definitions. (Old reasoning is left out, and old attachments are dropped if they get too large.) If the response has tool calls, the agent runs them, adds the results to the conversation, and sends it again. This repeats until there is a response with no tool calls. Tool calls are run one at a time, in order.
+
+A request runs on its own goroutine so that the user interface isn't blocked. This means the output callback is **not** called on the thread that created the agent. AiAgentControl queues the output and uses Defer to get back to the GUI thread. Only one request can be in progress at a time. Interrupt stops the request, and anything waiting for approval, but it does not stop Suneido code that a tool is already running.
+
+Conversations are logged to markdown files in the .ai directory. The log is also the saved format. LoadConversation parses a log to continue the conversation.
+
+## Tools
+
+The tools are Go functions in the llm package, called directly in the same process. Each one is registered by a toolSpec with a name, a description and parameters for the model, a summary for the user, and a handler. There are tools to browse, search, and read library code and the documentation, to check, create, edit, and delete code, to run tests, to execute code, and to look at tables, schemas, and queries.
+
+Each tool call runs on its own new Thread. Exceptions are caught and returned to the model as the result, so it can correct its mistakes.
+
+Changes to library code require approval from the user. Creating, editing, and deleting code always ask, and show the before and after. The code is read again after the approval, inside the update transaction, and if it is no longer what the user approved then the change is refused.
+
+The execute tool can run any code. By default it runs with a read-only dbms (see dbms/readonly.go) and does not ask. If the model needs to make changes to the database it has to say so, and then it requires approval. The read-only dbms wraps the normal one and refuses update transactions, schema changes, dump and load, etc. This is not done with permissions because the client does not enforce those. On a client it also refuses ServerEval, other than a short list of functions, because the server does not know that the client is read-only.
+
+The run test tool does not ask and is not read-only. This is acceptable because it only takes the name of an existing test, not code, and creating or modifying a test requires approval.
+
+## Sandbox
+
+See builtin/sandbox.go
+
+Approval and the read-only dbms are to protect the database. The sandbox is for everything outside it e.g. files, other programs, and the network. It applies to all the tools, including code the user has approved.
+
+The purpose is to prevent innocent or inadvertent damage. It is not intended to stop a determined attack.
+
+The sandbox belongs to the Thread. It is just the path of the root directory, or an empty string for no sandbox. For AiAgent the root is the current directory when the agent is created. It can only be set when a thread is created (see ThreadContext in core/thread.go) and child threads inherit it. So code can't get out of the sandbox by starting another thread, it still applies to threads that are running after the request finishes or is interrupted, and it does not affect the user's own threads or the output callback. Originally, it was a global flag that was only on during a request, which had all of these problems.
+
+There is no central place where it is enforced. Each builtin that reaches outside Suneido must check for it. Remember this when adding a builtin. There are two ways:
+
+- guardSandbox refuses the operation. This is used for running programs, sockets and HTTP, COM, the registry, Exit, creating another AiAgent, etc.
+- sandboxPath limits a file or directory name to the root. It does not allow absolute paths, "..", or symbolic links that lead outside the root.
+
+Anything that would run code on a thread that isn't sandboxed must also be refused. For example, Defer is refused because it runs its code on the main GUI thread.
+
+When running as a client, the sandbox only applies to the client. It is not passed to the server. So code that runs on the server is **not** sandboxed e.g. ServerEval, triggers, and functions and rules used by queries. The execute tool refuses most ServerEval by default, as described above, but other tools do not. Running standalone, this code is on the agent's own thread so it is sandboxed.
 
 # Database
 
