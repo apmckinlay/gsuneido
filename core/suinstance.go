@@ -227,6 +227,11 @@ func (ob *SuInstance) Finder(_ *Thread, fn func(Value, *MemBase) Value) Value {
 
 var _ Findable = (*SuInstance)(nil)
 
+// instance is promoted to types that embed *SuInstance. It is used by Find.
+func (ob *SuInstance) instance() *SuInstance {
+	return ob
+}
+
 func (ob *SuInstance) Delete(key Value) {
 	if ob.Lock() {
 		defer ob.Unlock()

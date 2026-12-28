@@ -32,6 +32,9 @@ func Find(th *Thread, x Value, fn func(v Value, mb *MemBase) Value) Value {
 		return x.Finder(th, fn)
 	case *SuClassChain:
 		return x.Finder(th, fn)
+	case interface{ instance() *SuInstance }:
+		// types that embed *SuInstance e.g. SocketServer connections
+		return x.instance().Finder(th, fn)
 	}
 	panic("can't find members of " + ErrType(x))
 }
