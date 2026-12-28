@@ -24,7 +24,7 @@ var _ = builtin(HttpClient2, `(method :string, url :string,
 
 // HttpClient2 is a wrapper around Go net/http
 func HttpClient2(th *Thread, args []Value) Value {
-	guardSandbox("HttpClient2")
+	guardSandbox(th, "HttpClient2")
 	method := ToStr(args[0])
 	url := ToStr(args[1])
 	var rdr io.Reader
@@ -64,7 +64,7 @@ var _ = builtin(HttpsClient, `(method :string, url :string,
 
 // HttpsClient makes an HTTPS request using the embedded cert
 func HttpsClient(th *Thread, args []Value) Value {
-	guardSandbox("HttpsClient")
+	guardSandbox(th, "HttpsClient")
 	caCertPool := x509.NewCertPool()
 	ok := caCertPool.AppendCertsFromPEM(dbms.ServerCert)
 	if !ok {

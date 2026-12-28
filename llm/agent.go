@@ -15,27 +15,24 @@ import (
 )
 
 type Agent struct {
-	client         *OpenAIClient
-	toolClient     *ToolClient
-	model          string
-	responseModel  string
-	effort         string
-	prompt         string
-	history        []Message
-	outfn          OutFn
-	cancel         context.CancelFunc
-	logFile        *os.File
-	rawLogFile     *os.File
-	mu             sync.Mutex
-	inProgress     bool
-	thinkBuf       strings.Builder
-	thinkDirty     bool
-	loadedContent  string  // content from LoadConversation to copy when log is created
-	usage          *Usage  // token usage from last response
-	totalCost      float64 // cumulative cost across all requests
-	sandboxMode    bool
-	EnableSandbox  func()
-	DisableSandbox func()
+	client        *OpenAIClient
+	toolClient    *ToolClient
+	model         string
+	responseModel string
+	effort        string
+	prompt        string
+	history       []Message
+	outfn         OutFn
+	cancel        context.CancelFunc // for the current request, guarded by mu
+	logFile       *os.File
+	rawLogFile    *os.File
+	mu            sync.Mutex
+	inProgress    bool
+	thinkBuf      strings.Builder
+	thinkDirty    bool
+	loadedContent string  // content from LoadConversation to copy when log is created
+	usage         *Usage  // token usage from last response
+	totalCost     float64 // cumulative cost across all requests
 }
 
 // OutFn is the push callback for streaming output.
@@ -83,21 +80,19 @@ func (a *ToolApproval) Wait(ctx context.Context) (approvalDecision, error) {
 // NewAgent creates an agent.
 // The caller's execution context is captured before any asynchronous work.
 // prompt is optional.
-func NewAgent(parent *core.Thread, baseURL, apiKey, model, prompt string, outfn OutFn, enableSandbox, disableSandbox func()) *Agent {
-	toolClient, err := NewToolClient(parent)
+// sandbox is the root directory for tools, or "" for no sandbox.
+func NewAgent(parent *core.Thread, baseURL, apiKey, model, prompt string, outfn OutFn, sandbox string) *Agent {
+	toolClient, err := NewToolClient(parent, sandbox)
 	if err != nil {
 		panic("NewAgent: " + err.Error())
 	}
 
 	agent := &Agent{
-		client:         NewOpenAIClient(baseURL, apiKey),
-		toolClient:     toolClient,
-		model:          model,
-		prompt:         prompt,
-		outfn:          outfn,
-		sandboxMode:    false,
-		EnableSandbox:  enableSandbox,
-		DisableSandbox: disableSandbox,
+		client:     NewOpenAIClient(baseURL, apiKey),
+		toolClient: toolClient,
+		model:      model,
+		prompt:     prompt,
+		outfn:      outfn,
 	}
 	agent.resetHistory()
 	return agent
@@ -127,24 +122,30 @@ func (agent *Agent) Input(input string, attachments ...ContentPart) {
 	}
 	agent.inProgress = true
 	agent.responseModel = ""
+	// set cancel before starting the goroutine so Interrupt can't miss it
+	ctx, cancel := context.WithCancel(context.Background())
+	agent.cancel = cancel
 	agent.mu.Unlock()
-	go agent.request(msg)
+	go func() {
+		defer func() {
+			cancel()
+			agent.mu.Lock()
+			agent.cancel = nil
+			agent.inProgress = false
+			agent.mu.Unlock()
+		}()
+		agent.request(ctx, msg)
+	}()
 }
 
-// Interrupt stops the current request
+// Interrupt stops the current request.
+// It does not stop tool code that is already running.
 func (agent *Agent) Interrupt() {
-	if agent.cancel != nil {
-		agent.cancel()
-	}
 	agent.mu.Lock()
-	disableSandboxIfNeeded(agent)
+	cancel := agent.cancel
 	agent.mu.Unlock()
-}
-
-func disableSandboxIfNeeded(agent *Agent) {
-	if agent.sandboxMode {
-		agent.DisableSandbox()
-		agent.sandboxMode = false
+	if cancel != nil {
+		cancel()
 	}
 }
 
@@ -272,24 +273,7 @@ func (agent *Agent) ClearHistory() {
 }
 
 // request sends the request and streams the response to outfn
-func (agent *Agent) request(input Message) {
-	defer func() {
-		agent.mu.Lock()
-		agent.inProgress = false
-		disableSandboxIfNeeded(agent)
-		agent.mu.Unlock()
-	}()
-	ctx, cancel := context.WithCancel(context.Background())
-	agent.cancel = cancel
-	defer cancel()
-
-	if !agent.sandboxMode {
-		agent.EnableSandbox()
-		agent.mu.Lock()
-		agent.sandboxMode = true
-		agent.mu.Unlock()
-	}
-
+func (agent *Agent) request(ctx context.Context, input Message) {
 	agent.history = append(agent.history, input)
 	agent.logMessage("user", input.Content)
 	agent.logAttachments(input)

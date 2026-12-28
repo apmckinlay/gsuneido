@@ -55,7 +55,7 @@ func annotationAgent(t *testing.T, url string, out OutFn) *Agent {
 	if out == nil {
 		out = func(string, string, *ToolApproval) {}
 	}
-	agent := NewAgent(testToolThread(), url, "", "model", "", out, func() {}, func() {})
+	agent := NewAgent(testToolThread(), url, "", "model", "", out, "")
 	t.Cleanup(agent.closeLogFile)
 	return agent
 }
@@ -113,7 +113,7 @@ func TestAnnotationsOnlyStream(t *testing.T) {
 	}))
 	defer server.Close()
 	agent := annotationAgent(t, server.URL, nil)
-	agent.request(Message{Role: "user", Content: "read"})
+	agent.request(context.Background(), Message{Role: "user", Content: "read"})
 	assert.T(t).This(len(agent.history)).Is(2)
 	assert.T(t).This(agent.history[1].Content).Is("")
 	assertAnnotations(t, agent.history[1].Annotations, []json.RawMessage{annotation})
@@ -145,12 +145,12 @@ func TestAnnotationsRequestLogReload(t *testing.T) {
 	agent := annotationAgent(t, server.URL, nil)
 	pdf := ContentPart{Type: "file", Filename: "one.pdf", File: &FileData{
 		Filename: "one.pdf", Data: "data:application/pdf;base64,JVBERi0xLjcK"}}
-	agent.request(historyAttachmentMessage("read", pdf))
+	agent.request(context.Background(), historyAttachmentMessage("read", pdf))
 	req := <-requests
 	assert.T(t).This(req.Stream).Is(true)
 	assert.T(t).This(req.StreamOptions).Is(&StreamOptions{IncludeUsage: true})
 	assertAnnotations(t, agent.history[1].Annotations, []json.RawMessage{annotation})
-	agent.request(Message{Role: "user", Content: "follow up"})
+	agent.request(context.Background(), Message{Role: "user", Content: "follow up"})
 	req = <-requests
 	assert.T(t).This(req.Stream).Is(true)
 	assert.T(t).This(len(req.Messages)).Is(3)
@@ -175,7 +175,7 @@ func TestAnnotationsRequestLogReload(t *testing.T) {
 	assert.T(t).This(len(agent.history)).Is(4)
 	assertAnnotations(t, agent.history[1].Annotations, []json.RawMessage{annotation})
 	assertAnnotations(t, agent.history[3].Annotations, []json.RawMessage{annotation})
-	agent.request(Message{Role: "user", Content: "after reload"})
+	agent.request(context.Background(), Message{Role: "user", Content: "after reload"})
 	req = <-requests
 	assert.T(t).This(req.Stream).Is(true)
 	assertAnnotations(t, req.Messages[1].Annotations, []json.RawMessage{annotation})
@@ -272,7 +272,7 @@ func TestAnnotationsToolFollowup(t *testing.T) {
 	}))
 	defer server.Close()
 	agent := annotationAgent(t, server.URL, nil)
-	agent.request(Message{Role: "user", Content: "read"})
+	agent.request(context.Background(), Message{Role: "user", Content: "read"})
 	<-requests
 	req := <-requests
 	assert.T(t).This(len(req.Messages)).Is(3)
@@ -369,7 +369,7 @@ func testAnnotationsErrorCache(t *testing.T, status int, body string) {
 			output += data
 		}
 	})
-	agent.request(Message{Role: "user", Content: "read"})
+	agent.request(context.Background(), Message{Role: "user", Content: "read"})
 	<-requests
 	assert.T(t).That(strings.Contains(output, "ERROR:"))
 	assert.T(t).That(strings.Contains(output, "provider failed"))
@@ -392,7 +392,7 @@ func testAnnotationsErrorCache(t *testing.T, status int, body string) {
 	})).Is(nil)
 	assert.T(t).This(len(replay)).Is(0)
 	assert.T(t).This(agent.history).Is([]Message{{Role: "user", Content: "read"}})
-	agent.request(Message{Role: "user", Content: "retry"})
+	agent.request(context.Background(), Message{Role: "user", Content: "retry"})
 	req := <-requests
 	assert.T(t).This(req.Messages).Is([]Message{
 		{Role: "user", Content: "read"}, {Role: "user", Content: "retry"},
@@ -454,9 +454,9 @@ func TestAnnotationsFailedFollowupPreservesCache(t *testing.T) {
 	}))
 	defer server.Close()
 	agent := annotationAgent(t, server.URL, nil)
-	agent.request(Message{Role: "user", Content: "read"})
+	agent.request(context.Background(), Message{Role: "user", Content: "read"})
 	<-requests
-	agent.request(Message{Role: "user", Content: "follow up"})
+	agent.request(context.Background(), Message{Role: "user", Content: "follow up"})
 	req := <-requests
 	assertAnnotations(t, req.Messages[1].Annotations, []json.RawMessage{annotation})
 	assert.T(t).This(len(agent.history)).Is(3)
@@ -478,7 +478,7 @@ func TestAnnotationsFailedFollowupPreservesCache(t *testing.T) {
 	assert.T(t).This(replay).Is([]string{"answer"})
 	assert.T(t).This(len(agent.history)).Is(3)
 	assertAnnotations(t, agent.history[1].Annotations, []json.RawMessage{annotation})
-	agent.request(Message{Role: "user", Content: "retry"})
+	agent.request(context.Background(), Message{Role: "user", Content: "retry"})
 	req = <-requests
 	assert.T(t).This(len(req.Messages)).Is(4)
 	assertAnnotations(t, req.Messages[1].Annotations, []json.RawMessage{annotation})

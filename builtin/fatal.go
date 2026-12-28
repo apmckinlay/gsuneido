@@ -9,7 +9,8 @@ import (
 
 var _ = builtin(fatal, "(msg) :void")
 
-func fatal(a Value) Value {
-	Fatal(ToStrOrString(a))
+func fatal(th *Thread, args []Value) Value {
+	guardSandbox(th, "Fatal")
+	Fatal(ToStrOrString(args[0]))
 	return nil
 }

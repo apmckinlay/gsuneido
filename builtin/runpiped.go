@@ -28,7 +28,7 @@ var _ = AddInfo("builtin.nRunPiped", &nRunPiped)
 var _ = builtin(RunPiped, "(@args) :unknown")
 
 func RunPiped(th *Thread, as *ArgSpec, args []Value) Value {
-	guardSandbox("RunPiped")
+	guardSandbox(th, "RunPiped")
 	iter := NewArgsIter(as, args)
 	var cmdargs []string
 	var block Value

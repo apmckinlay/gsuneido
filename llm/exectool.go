@@ -22,7 +22,9 @@ var _ = addTool(toolSpec{
 	description: "Executes Suneido code for its result or side effects.\n" +
 		"Use this for calculations, data manipulation, or system commands.\n" +
 		"By default the database is read-only: update transactions,\n" +
-		"schema changes, and ServerEval are refused.\n" +
+		"schema changes, and Database.Dump and Load are refused.\n" +
+		"On a client, ServerEval is also refused, except for common functions\n" +
+		"that only read e.g. Database.Schema, QueryAll, QueryHistory.Collect.\n" +
 		"Set update to true only if the code needs these;\n" +
 		"the user must approve the code before it runs.\n" +
 		"Use the code tools to change libraries.\n" +
@@ -81,6 +83,9 @@ func execTool(ctx context.Context, code string, update bool) (result execOutput,
 		if r := recover(); r != nil {
 			msg := convertPositions(fmt.Sprintf("%v", r), savedCode)
 			if !update && strings.Contains(msg, "not allowed (read-only)") {
+				if strings.Contains(msg, "ServerEval(") {
+					msg += "\nIf it only reads data, look for another way to get it."
+				}
 				msg += "\nIf this is required, use update: true (requires user approval)"
 			}
 			if th != nil {

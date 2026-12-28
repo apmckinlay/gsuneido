@@ -17,7 +17,7 @@ var InheritHandles = false
 var _ = builtin(Spawn, "(@args) :number")
 
 func Spawn(th *Thread, as *ArgSpec, rawargs []Value) Value {
-	guardSandbox("Spawn")
+	guardSandbox(th, "Spawn")
 	const wait = 0
 	const nowait = 1
 	iter := NewArgsIter(as, rawargs)

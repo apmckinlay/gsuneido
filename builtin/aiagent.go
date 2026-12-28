@@ -24,6 +24,7 @@ type suAgent struct {
 var _ = builtin(AiAgent, "(baseURL :string, apiKey :string, model :string, callback, prompt :string = '') :unknown")
 
 func AiAgent(th *Thread, args []Value) Value {
+	guardSandbox(th, "AiAgent")
 	baseURL := ToStr(args[0])
 	apiKey := ToStr(args[1])
 	model := ToStr(args[2])
@@ -37,7 +38,7 @@ func AiAgent(th *Thread, args []Value) Value {
 		th:       t2,
 		callback: callback,
 		agent: llm.NewAgent(th, baseURL, apiKey, model, prompt,
-			outputCallback(t2, callback), EnableSandbox, DisableSandbox),
+			outputCallback(t2, callback), newSandbox()),
 	}
 	return a
 }
@@ -141,7 +142,7 @@ func agent_Input(th *Thread, this Value, args []Value) Value {
 		if file == "" {
 			continue
 		}
-		path, err := sandboxPath("AiAgent.Input", file)
+		path, err := sandboxPath(th, "AiAgent.Input", file)
 		if err != nil {
 			th.ReturnThrow = true
 			return SuStr(err.Error())
@@ -219,6 +220,7 @@ func agent_ClearHistory(this Value) Value {
 var _ = method(agent_LoadConversation, "(filename :string) :true")
 
 func agent_LoadConversation(th *Thread, this Value, args []Value) Value {
+	guardSandbox(th, "AiAgent.LoadConversation")
 	a := this.(*suAgent)
 	err := a.agent.LoadConversation(ToStr(args[0]),
 		outputCallback(a.th, a.callback))

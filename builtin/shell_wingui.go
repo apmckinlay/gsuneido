@@ -124,23 +124,24 @@ const nNotifyIconData = unsafe.Sizeof(stNotifyIconData{})
 var shellExecuteEx = shell32.MustFindProc("ShellExecuteExA").Addr()
 var _ = builtin(ShellExecuteEx, "(lpExecInfo) :boolean")
 
-func ShellExecuteEx(a Value) Value {
+func ShellExecuteEx(th *Thread, args []Value) Value {
+	guardSandbox(th, "ShellExecuteEx")
 	sei := stShellExecuteInfo{
 		cbSize:       int32(nShellExecuteInfo),
-		fMask:        getInt32(a, "fMask"),
-		hwnd:         getUintptr(a, "hwnd"),
-		lpVerb:       getZstr(a, "lpVerb"),
-		lpFile:       getZstr(a, "lpFile"),
-		lpDirectory:  getZstr(a, "lpDirectory"),
-		lpParameters: getZstr(a, "lpParameters"),
-		nShow:        getInt32(a, "nShow"),
-		hInstApp:     getUintptr(a, "hInstApp"),
-		lpIDList:     getUintptr(a, "lpIDList"),
-		lpClass:      getZstr(a, "lpClass"),
-		hkeyClass:    getUintptr(a, "hkeyClass"),
-		dwHotKey:     getInt32(a, "dwHotKey"),
-		hIcon:        getUintptr(a, "hIcon"),
-		hProcess:     getUintptr(a, "hProcess"),
+		fMask:        getInt32(args[0], "fMask"),
+		hwnd:         getUintptr(args[0], "hwnd"),
+		lpVerb:       getZstr(args[0], "lpVerb"),
+		lpFile:       getZstr(args[0], "lpFile"),
+		lpDirectory:  getZstr(args[0], "lpDirectory"),
+		lpParameters: getZstr(args[0], "lpParameters"),
+		nShow:        getInt32(args[0], "nShow"),
+		hInstApp:     getUintptr(args[0], "hInstApp"),
+		lpIDList:     getUintptr(args[0], "lpIDList"),
+		lpClass:      getZstr(args[0], "lpClass"),
+		hkeyClass:    getUintptr(args[0], "hkeyClass"),
+		dwHotKey:     getInt32(args[0], "dwHotKey"),
+		hIcon:        getUintptr(args[0], "hIcon"),
+		hProcess:     getUintptr(args[0], "hProcess"),
 	}
 	rtn, _, _ := syscall.SyscallN(shellExecuteEx,
 		uintptr(unsafe.Pointer(&sei)))

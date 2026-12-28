@@ -20,7 +20,7 @@ import (
 var _ = builtin(HttpsServer, `(port, app, stop = false) :void`)
 
 func HttpsServer(th *Thread, args []Value) Value {
-	guardSandbox("HttpsServer")
+	guardSandbox(th, "HttpsServer")
 	cert, err := tls.X509KeyPair(dbms.ServerCert, dbms.ServerKey)
 	if err != nil {
 		log.Fatalf("ERROR: Failed to load embedded key pair: %v", err)

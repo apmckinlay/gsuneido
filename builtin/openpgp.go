@@ -43,42 +43,46 @@ var openpgpMethods = methods("opgp")
 var _ = staticMethod(opgp_SymmetricEncrypt,
 	"(passphrase :string, source :string, toFile = false) :string|void")
 
-func opgp_SymmetricEncrypt(passphrase, source, toFile Value) Value {
+func opgp_SymmetricEncrypt(th *Thread, args []Value) Value {
+	passphrase, source, toFile := args[0], args[1], args[2]
 	if toFile == False {
 		return opgpStr(passphrase, source, symEncrypt)
 	}
-	return opgpFile(passphrase, source, toFile, symEncrypt)
+	return opgpFile(th, passphrase, source, toFile, symEncrypt)
 }
 
 var _ = staticMethod(opgp_SymmetricDecrypt,
 	"(passphrase :string, source :string, toFile = false) :string|void")
 
-func opgp_SymmetricDecrypt(passphrase, source, toFile Value) Value {
+func opgp_SymmetricDecrypt(th *Thread, args []Value) Value {
+	passphrase, source, toFile := args[0], args[1], args[2]
 	if toFile == False {
 		return opgpStr(passphrase, source, symDecrypt)
 	}
-	return opgpFile(passphrase, source, toFile, symDecrypt)
+	return opgpFile(th, passphrase, source, toFile, symDecrypt)
 }
 
 var _ = staticMethod(opgp_PublicEncrypt,
 	"(publicKey :string, source :string, toFile = false) :string|void")
 
-func opgp_PublicEncrypt(publicKey, source, toFile Value) Value {
+func opgp_PublicEncrypt(th *Thread, args []Value) Value {
+	publicKey, source, toFile := args[0], args[1], args[2]
 	if toFile == False {
 		return opgpStr(ToStr(publicKey), source, asymEncrypt)
 	}
-	return opgpFile(ToStr(publicKey), source, toFile, asymEncrypt)
+	return opgpFile(th, ToStr(publicKey), source, toFile, asymEncrypt)
 }
 
 var _ = staticMethod(opgp_PrivateDecrypt,
 	"(privateKey :string, passphrase :string, source :string, toFile = false) :string|void")
 
-func opgp_PrivateDecrypt(privateKey, passphrase, source, toFile Value) Value {
-	kp := keyPair{privateKey: ToStr(privateKey), passphrase: ToStr(passphrase)}
+func opgp_PrivateDecrypt(th *Thread, args []Value) Value {
+	kp := keyPair{privateKey: ToStr(args[0]), passphrase: ToStr(args[1])}
+	source, toFile := args[2], args[3]
 	if toFile == False {
 		return opgpStr(kp, source, asymDecrypt)
 	}
-	return opgpFile(kp, source, toFile, asymDecrypt)
+	return opgpFile(th, kp, source, toFile, asymDecrypt)
 }
 
 type keyPair struct {
@@ -136,15 +140,16 @@ func opgpStr[T any](key T, source Value, f encdec[T]) Value {
 	return StrVal(dst.String())
 }
 
-func opgpFile[T any](key T, fromFile, toFile Value, f encdec[T]) Value {
+func opgpFile[T any](th *Thread, key T, fromFile, toFile Value,
+	f encdec[T]) Value {
 	from := ToStr(fromFile)
 	to := ToStr(toFile)
-	if sandboxed() {
-		fromPath, err := sandboxPath("OpenPGP", from)
+	if sandboxed(th) {
+		fromPath, err := sandboxPath(th, "OpenPGP", from)
 		if err != nil {
 			panic(err.Error())
 		}
-		toPath, err := sandboxPath("OpenPGP", to)
+		toPath, err := sandboxPath(th, "OpenPGP", to)
 		if err != nil {
 			panic(err.Error())
 		}

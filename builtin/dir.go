@@ -22,31 +22,29 @@ var _ = builtin(dir, "(path :string ='*', files :boolean =false, details :boolea
 
 func dir(th *Thread, args []Value) Value {
 	path := ToStr(args[0])
-	if sandboxed() {
-		if strings.ContainsAny(path, `\\/`) {
-			dirPath, pat := filepath.Split(path)
-			if dirPath == "" {
-				dirPath = "."
-			}
-			cleaned, err := sandboxPath("Dir", dirPath)
-			if err != nil {
-				panic(err.Error())
-			}
-			path = filepath.Join(cleaned, pat)
-		} else if path != "" && path != "*" {
-			cleaned, err := sandboxPath("Dir", path)
-			if err != nil {
-				panic(err.Error())
-			}
-			path = cleaned
+	// Keep dir and pat separate once dir has been validated.
+	// Rejoining and splitting again could open the parent of dir
+	// because Join drops an empty or "." pattern and resolves "..".
+	dir, pat := filepath.Split(path)
+	if dir == "" {
+		dir = "."
+	}
+	if sandboxed(th) {
+		if pat == ".." {
+			panic("Dir: parent paths disabled in sandbox")
 		}
+		cleaned, err := sandboxPath(th, "Dir", dir)
+		if err != nil {
+			panic(err.Error())
+		}
+		dir = cleaned
 	}
 	justfiles := ToBool(args[1])
 	details := ToBool(args[2])
 	block := args[3]
 	if block == False {
 		ob := &SuObject{}
-		for entry := range dirEntries(path, justfiles, details) {
+		for entry := range dirEntries(dir, pat, justfiles, details) {
 			if ob.Size() >= maxDir {
 				panic("Dir: too many files")
 			}
@@ -55,7 +53,7 @@ func dir(th *Thread, args []Value) Value {
 		return ob
 	}
 	// block form
-	dirEntries(path, justfiles, details)(
+	dirEntries(dir, pat, justfiles, details)(
 		func(entry Value) (ret bool) {
 			defer func() {
 				if e := recover(); e != nil && e != BlockContinue {
@@ -69,12 +67,8 @@ func dir(th *Thread, args []Value) Value {
 	return nil
 }
 
-func dirEntries(path string, justfiles, details bool) iter.Seq[Value] {
+func dirEntries(dir, pat string, justfiles, details bool) iter.Seq[Value] {
 	return func(yield func(Value) bool) {
-		dir, pat := filepath.Split(path)
-		if dir == "" {
-			dir = "."
-		}
 		if strings.HasSuffix(pat, "*.*") {
 			pat = pat[:len(pat)-2] // switch *.* to *
 		}

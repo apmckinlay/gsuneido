@@ -87,7 +87,8 @@ func suneido_GoMetric(th *Thread, args []Value) Value {
 
 var _ = staticMethod(suneido_CrashX, "() :void")
 
-func suneido_CrashX() Value {
+func suneido_CrashX(th *Thread, _ []Value) Value {
+	guardSandbox(th, "Suneido.CrashX")
 	go func() { panic("Crash!") }()
 	return nil
 }

@@ -48,16 +48,16 @@ func GetCurrentDirectory() Value {
 // (same as cSuneido, but different from jSuneido)
 var _ = builtin(GetTempFileName, "(path :string, prefix :string) :string")
 
-func GetTempFileName(path, prefix Value) Value {
-	tmpDir := ToStr(path)
-	if sandboxed() {
-		p, err := sandboxPath("GetTempFileName", tmpDir)
+func GetTempFileName(th *Thread, args []Value) Value {
+	tmpDir := ToStr(args[0])
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "GetTempFileName", tmpDir)
 		if err != nil {
 			panic(err.Error())
 		}
 		tmpDir = p
 	}
-	f, err := os.CreateTemp(tmpDir, ToStr(prefix)+"*.tmp")
+	f, err := os.CreateTemp(tmpDir, ToStr(args[1])+"*.tmp")
 	if err != nil {
 		panic("GetTempFileName: " + err.Error())
 	}
@@ -71,8 +71,8 @@ var _ = builtin(CreateDir, "(dirname :string) :string|true")
 
 func CreateDir(th *Thread, args []Value) Value {
 	path := ToStr(args[0])
-	if sandboxed() {
-		p, err := sandboxPath("CreateDir", path)
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "CreateDir", path)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("CreateDir: ", err.Error())
@@ -98,8 +98,8 @@ var _ = builtin(EnsureDir, "(dirname :string) :string|true")
 
 func EnsureDir(th *Thread, args []Value) Value {
 	path := ToStr(args[0])
-	if sandboxed() {
-		p, err := sandboxPath("EnsureDir", path)
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "EnsureDir", path)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("EnsureDir: ", err.Error())
@@ -124,8 +124,8 @@ var _ = builtin(DeleteFileApi, "(filename :string) :string|true")
 
 func DeleteFileApi(th *Thread, args []Value) Value {
 	path := ToStr(args[0])
-	if sandboxed() {
-		p, err := sandboxPath("DeleteFileApi", path)
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "DeleteFileApi", path)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("DeleteFileApi: ", err.Error())
@@ -147,10 +147,10 @@ func DeleteFileApi(th *Thread, args []Value) Value {
 
 var _ = builtin(FileExistsQ, "(filename :string) :boolean")
 
-func FileExistsQ(arg Value) Value {
-	path := ToStr(arg)
-	if sandboxed() {
-		p, err := sandboxPath("FileExists?", path)
+func FileExistsQ(th *Thread, args []Value) Value {
+	path := ToStr(args[0])
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "FileExists?", path)
 		if err != nil {
 			return False
 		}
@@ -165,10 +165,10 @@ func FileExistsQ(arg Value) Value {
 
 var _ = builtin(DirExistsQ, "(filename :string) :boolean")
 
-func DirExistsQ(arg Value) Value {
-	path := ToStr(arg)
-	if sandboxed() {
-		p, err := sandboxPath("DirExists?", path)
+func DirExistsQ(th *Thread, args []Value) Value {
+	path := ToStr(args[0])
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "DirExists?", path)
 		if err != nil {
 			return False
 		}
@@ -186,13 +186,13 @@ var _ = builtin(MoveFile, "(from :string, to :string) :string|true")
 func MoveFile(th *Thread, args []Value) Value {
 	from := ToStr(args[0])
 	to := ToStr(args[1])
-	if sandboxed() {
-		fromPath, err := sandboxPath("MoveFile", from)
+	if sandboxed(th) {
+		fromPath, err := sandboxPath(th, "MoveFile", from)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("MoveFile: ", err.Error())
 		}
-		toPath, err := sandboxPath("MoveFile", to)
+		toPath, err := sandboxPath(th, "MoveFile", to)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("MoveFile: ", err.Error())
@@ -212,14 +212,14 @@ var _ = builtin(DeleteDir, "(dir :string) :string|true")
 
 func DeleteDir(th *Thread, args []Value) Value {
 	path := ToStr(args[0])
-	if sandboxed() {
-		p, err := sandboxPath("DeleteDir", path)
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "DeleteDir", path)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("DeleteDir: ", err.Error())
 		}
 		path = p
-		if path == sandboxRoot {
+		if path == th.Sandbox() {
 			th.ReturnThrow = true
 			return StrVal("DeleteDir: sandbox root not allowed")
 		}
@@ -280,8 +280,8 @@ var _ = builtin(FileSize, "(file :string) :number")
 
 func FileSize(th *Thread, args []Value) Value {
 	path := ToStr(args[0])
-	if sandboxed() {
-		p, err := sandboxPath("FileSize", path)
+	if sandboxed(th) {
+		p, err := sandboxPath(th, "FileSize", path)
 		if err != nil {
 			panic(err.Error())
 		}

@@ -9,7 +9,7 @@ import (
 
 // DbmsReadOnly wraps another IDbms and refuses anything that could change
 // the database or the session: update transactions, schema changes,
-// ServerEval (which runs with all permissions, see Exec), Dump and Load (via Exec),
+// ServerEval on a client (except for readOnlyExec), Dump and Load (via Exec),
 // Kill, trigger enable/disable, library Use/Unuse, and Auth.
 // Reads are passed through.
 //
@@ -58,22 +58,47 @@ func (*DbmsReadOnly) Auth(*Thread, Value) bool {
 	return false
 }
 
+// readOnlyExec is the functions that a read-only client can run on the server.
+// The server does not know that the client is read-only
+// so these must not make changes.
+var readOnlyExec = map[string]bool{
+	// builtin
+	"Database.Schema":     true,
+	"ExePath":             true,
+	"GetCurrentDirectory": true,
+	"MemoryArena":         true,
+	"OSName":              true,
+	// stdlib
+	"ExeDir":               true,
+	"QueryAll":             true,
+	"QueryHistory.Collect": true,
+}
+
 // Exec is used by ServerEval and by Database.Dump and Load when client-server
 // (and standalone, since DbmsReadOnly is not a *DbmsLocal).
 // FormatQuery and Database.Corrupted? also come here, for the same reason,
 // but they only inspect so they are allowed.
+//
+// Standalone, other functions are allowed because they run on this thread,
+// which has the read-only dbms, so they still can't make changes.
 func (ro *DbmsReadOnly) Exec(th *Thread, v Value) Value {
-	op := "ServerEval"
-	if c, ok := v.ToContainer(); ok && c.ListSize() > 0 {
-		if s, ok := c.ListGet(0).AsStr(); ok {
-			if s == "FormatQuery" || s == "Database.Corrupted?" {
-				return ro.inspect(th, s, c)
-			}
-			op += "(" + s + ")"
-		}
+	name := ""
+	c, ok := v.ToContainer()
+	if ok && c.ListSize() > 0 {
+		name, _ = c.ListGet(0).AsStr()
 	}
-	readOnlyPanic(op)
-	return nil
+	switch name {
+	case "FormatQuery", "Database.Corrupted?":
+		return ro.inspect(th, name, c)
+	case "Database.Dump", "Database.Load":
+		// must not get to local.Exec, it would recurse infinitely, see inspect
+		readOnlyPanic(name)
+	}
+	if _, ok := ro.IDbms.(*DbmsLocal); ok || readOnlyExec[name] {
+		return ro.IDbms.Exec(th, v)
+	}
+	panic("ServerEval(" + name + ") not allowed (read-only)" +
+		" because it runs on the server, where it could make changes")
 }
 
 func (ro *DbmsReadOnly) inspect(th *Thread, name string, args Container) Value {

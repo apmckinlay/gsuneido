@@ -11,6 +11,7 @@ import (
 
 var _ = builtin(Getenv, "(string :string) :string")
 
-func Getenv(arg Value) Value {
-	return StrVal(os.Getenv(ToStr(arg)))
+func Getenv(th *Thread, args []Value) Value {
+	guardSandbox(th, "Getenv")
+	return StrVal(os.Getenv(ToStr(args[0])))
 }

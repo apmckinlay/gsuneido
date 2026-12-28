@@ -18,12 +18,13 @@ var shlwapi = MustLoadDLL("shlwapi.dll")
 var shCreateStreamOnFile = shlwapi.MustFindProc("SHCreateStreamOnFileA").Addr()
 var _ = builtin(SHCreateStreamOnFile, "(pszFile, grfMode, ppstm) :number")
 
-func SHCreateStreamOnFile(a, b, c Value) Value {
+func SHCreateStreamOnFile(th *Thread, args []Value) Value {
+	guardSandbox(th, "SHCreateStreamOnFile")
 	var p uintptr
 	rtn, _, _ := syscall.SyscallN(shCreateStreamOnFile,
-		uintptr(unsafe.Pointer(zstrArg(a))),
-		intArg(b),
+		uintptr(unsafe.Pointer(zstrArg(args[0]))),
+		intArg(args[1]),
 		uintptr(unsafe.Pointer(&p)))
-	c.Put(nil, StrVal("x"), IntVal(p))
+	args[2].Put(nil, StrVal("x"), IntVal(p))
 	return intRet(rtn)
 }

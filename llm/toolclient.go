@@ -64,9 +64,15 @@ type ToolClient struct {
 }
 
 // NewToolClient creates a direct local tool client.
-func NewToolClient(parent *core.Thread) (*ToolClient, error) {
+// If sandbox is not "", tools (and any threads they start)
+// are sandboxed with it as the root directory.
+func NewToolClient(parent *core.Thread, sandbox string) (*ToolClient, error) {
 	// Capture before asynchronous work; never read the executing caller again.
-	thread := parent.NewChild()
+	tc := parent.Context()
+	if tc.Sandbox == "" { // else keep the parent's
+		tc.Sandbox = sandbox
+	}
+	thread := tc.NewThread()
 	tools := make([]localTool, 0, len(toolSpecs))
 	openAITools := make([]Tool, 0, len(toolSpecs))
 	for _, spec := range toolSpecs {

@@ -27,8 +27,9 @@ var _ Value = (*suCOMObject)(nil)
 
 var _ = builtin(COMobject, "(progid) :false|unknown")
 
-func COMobject(arg Value) Value {
-	if n, ok := arg.ToInt(); ok {
+func COMobject(th *Thread, args []Value) Value {
+	guardSandbox(th, "COMobject")
+	if n, ok := args[0].ToInt(); ok {
 		ptr := uintptr(n)
 		if idisp := goc.QueryIDispatch(ptr); idisp != 0 {
 			goc.Release(ptr)
@@ -36,7 +37,7 @@ func COMobject(arg Value) Value {
 		}
 		return &suCOMObject{ptr: ptr}
 	}
-	if s, ok := arg.ToStr(); ok {
+	if s, ok := args[0].ToStr(); ok {
 		idisp := goc.CreateInstance(s)
 		if idisp == 0 {
 			return False

@@ -69,15 +69,15 @@ var copyFile = kernel32.MustFindProc("CopyFileA").Addr()
 var _ = builtin(CopyFile, "(from :string, to :string, failIfExists :boolean) :string|true")
 
 func CopyFile(th *Thread, args []Value) Value {
-	if sandboxed() {
+	if sandboxed(th) {
 		from := ToStr(args[0])
 		to := ToStr(args[1])
-		fromPath, err := sandboxPath("CopyFile", from)
+		fromPath, err := sandboxPath(th, "CopyFile", from)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("CopyFile: ", err.Error())
 		}
-		toPath, err := sandboxPath("CopyFile", to)
+		toPath, err := sandboxPath(th, "CopyFile", to)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("CopyFile: ", err.Error())

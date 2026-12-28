@@ -86,6 +86,7 @@ var _ = AddInfo("windows.nDefer", deferQueue.Size)
 var _ = builtin(Defer, "(block) :unknown")
 
 func Defer(th *Thread, args []Value) Value {
+	guardSandbox(th, "Defer") // the main thread is not sandboxed
 	trace.Defer.Println("Defer", args[0])
 	if th != MainThread {
 		// because it will be executed on the main thread

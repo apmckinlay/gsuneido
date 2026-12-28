@@ -31,13 +31,45 @@ func TestToolClientGetTools(t *testing.T) {
 		},
 	})
 
-	client, err := NewToolClient(testToolThread())
+	client, err := NewToolClient(testToolThread(), "")
 	assert.T(t).This(err, nil)
 	defer client.Close()
 
 	tools := client.GetTools()
 	assert.T(t).True(len(tools) == 1)
 	assert.T(t).This(tools[0].Function.Name, "test_tool")
+}
+
+func TestToolClientSandbox(t *testing.T) {
+	assert := assert.T(t)
+	resetToolSpecsForTests(t)
+	var got []string
+	_ = addTool(toolSpec{
+		name:        "test_tool",
+		description: "A test tool",
+		summarize:   func(map[string]any) string { return "" },
+		handler: func(ctx context.Context, _ map[string]any) (any, error) {
+			got = []string{toolThread(ctx).Sandbox(), readOnlyToolThread(ctx).Sandbox()}
+			return "", nil
+		},
+	})
+	test := func(parent *core.Thread, sandbox, want string) {
+		t.Helper()
+		before := parent.Sandbox()
+		client, err := NewToolClient(parent, sandbox)
+		assert.This(err).Is(nil)
+		defer client.Close()
+		_, err = client.CallTool(context.Background(), "test_tool", nil)
+		assert.This(err).Is(nil)
+		assert.This(got).Is([]string{want, want})
+		assert.This(parent.Sandbox()).Is(before)
+	}
+	test(testToolThread(), "", "")
+	test(testToolThread(), "root", "root")
+	// an agent created by sandboxed code can't change the root
+	sandboxed := core.ThreadContext{Sandbox: "root"}.NewThread()
+	test(sandboxed, "", "root")
+	test(sandboxed, "other", "root")
 }
 
 func TestToolClientCallTool(t *testing.T) {
@@ -57,7 +89,7 @@ func TestToolClientCallTool(t *testing.T) {
 		},
 	})
 
-	client, err := NewToolClient(testToolThread())
+	client, err := NewToolClient(testToolThread(), "")
 	assert.T(t).This(err, nil)
 	defer client.Close()
 
@@ -81,7 +113,7 @@ func TestToolClientCallToolFromLLM(t *testing.T) {
 		},
 	})
 
-	client, err := NewToolClient(testToolThread())
+	client, err := NewToolClient(testToolThread(), "")
 	assert.T(t).This(err, nil)
 	defer client.Close()
 
@@ -110,7 +142,7 @@ func TestToolClientCallToolStructuredResult(t *testing.T) {
 			return map[string]any{"ok": true}, nil
 		},
 	})
-	client, err := NewToolClient(testToolThread())
+	client, err := NewToolClient(testToolThread(), "")
 	assert.T(t).This(err, nil)
 	defer client.Close()
 
@@ -135,7 +167,7 @@ func TestToolClientFormatToolCallForDisplay(t *testing.T) {
 		},
 	})
 
-	client, err := NewToolClient(testToolThread())
+	client, err := NewToolClient(testToolThread(), "")
 	assert.T(t).This(err, nil)
 	defer client.Close()
 
@@ -168,7 +200,7 @@ func TestToolClientFormatToolCallForDisplayDefault(t *testing.T) {
 		},
 	})
 
-	client, err := NewToolClient(testToolThread())
+	client, err := NewToolClient(testToolThread(), "")
 	assert.T(t).This(err, nil)
 	defer client.Close()
 
@@ -200,7 +232,7 @@ func TestToolClientPermissions(t *testing.T) {
 	perms.AddTable("public", "read")
 	parent := core.NewThread(dbmsLocal, perms)
 	parent.SetNewPerms(core.AllPerms)
-	client, err := NewToolClient(parent)
+	client, err := NewToolClient(parent, "")
 	assert.This(err).Is(nil)
 	defer client.Close()
 	assert.That(client.thread != parent)
@@ -241,7 +273,7 @@ func TestToolClientDefaultPermissions(t *testing.T) {
 	dbmsLocal := dbms.NewDbmsLocal(db)
 	query.DoAdminTest(db, "create private (a) key(a)")
 	parent := core.NewThread(dbmsLocal, nil)
-	client, err := NewToolClient(parent)
+	client, err := NewToolClient(parent, "")
 	assert.This(err).Is(nil)
 	defer client.Close()
 	ctx := context.Background()
@@ -250,7 +282,7 @@ func TestToolClientDefaultPermissions(t *testing.T) {
 	assert.That(strings.Contains(err.Error(), "not authorized: private"))
 
 	missingParent := core.NewThread(dbmsLocal, nil)
-	missing, err := NewToolClient(missingParent)
+	missing, err := NewToolClient(missingParent, "")
 	assert.This(err).Is(nil)
 	defer missing.Close()
 	_, err = missing.CallTool(ctx, "suneido_query", map[string]any{"query": "private"})
@@ -300,7 +332,7 @@ func TestExecToolReadOnlyDbms(t *testing.T) {
 	db19.StartConcur(db, 50*time.Millisecond)
 	query.DoAdminTest(db, "create tbl (a) key(a)")
 	parent := core.NewThread(dbms.NewDbmsLocal(db), core.AllPerms)
-	client, err := NewToolClient(parent)
+	client, err := NewToolClient(parent, "")
 	assert.This(err).Is(nil)
 	defer client.Close()
 
@@ -338,7 +370,7 @@ func TestExecToolReadOnlyDbms(t *testing.T) {
 		th.Dbms().Admin("destroy tbl", th.Sviews(), th.Perms())
 	})
 	def("LlmTestExec", func(th *core.Thread) {
-		th.Dbms().Exec(th, core.SuObjectOf(core.StrVal("Date")))
+		th.Dbms().Exec(th, core.SuObjectOf(core.StrVal("LlmTestAdmin")))
 	})
 	def("LlmTestChild", func(th *core.Thread) {
 		child := th.NewChild()

@@ -125,6 +125,11 @@ type thread2 struct {
 	// dbms is the database (client or local) for this Thread
 	dbms IDbms
 
+	// sandbox is the root directory if the thread is sandboxed, otherwise "".
+	// It can only be set when the thread is created, see ThreadContext,
+	// so code running on the thread can't get out of the sandbox.
+	sandbox string
+
 	// Num is a unique number assigned to the thread
 	Num int32
 
@@ -143,7 +148,7 @@ func NewThread(dbms IDbms, perms *Perms) *Thread {
 }
 
 // NewChild creates a new child thread
-// with the parent's suneido, sviews, perms, and dbms
+// with the parent's suneido, sviews, perms, dbms, and sandbox
 func (th *Thread) NewChild() *Thread {
 	return th.Context().NewThread()
 }
@@ -155,6 +160,8 @@ type ThreadContext struct {
 	Perms   *Perms
 	Dbms    IDbms
 	Sviews  *Sviews
+	// Sandbox is the root directory for sandboxed threads, otherwise ""
+	Sandbox string
 }
 
 // Context returns the thread's session context.
@@ -165,6 +172,7 @@ func (th *Thread) Context() ThreadContext {
 		Perms:   th.perms,
 		Dbms:    th.dbms,
 		Sviews:  th.sv,
+		Sandbox: th.sandbox,
 	}
 }
 
@@ -178,6 +186,7 @@ func (ctx ThreadContext) NewThread() *Thread {
 	}
 	th.perms = ctx.Perms
 	th.sv = ctx.Sviews
+	th.sandbox = ctx.Sandbox
 	if ctx.Dbms != nil {
 		th.dbms = ctx.Dbms.New()
 	}
@@ -190,6 +199,11 @@ func (ctx ThreadContext) SetConcurrent() {
 	if ctx.Suneido != nil {
 		ctx.Suneido.SetConcurrent()
 	}
+}
+
+// Sandbox returns the root directory if the thread is sandboxed, otherwise ""
+func (th *Thread) Sandbox() string {
+	return th.sandbox
 }
 
 func setup(th *Thread) *Thread {

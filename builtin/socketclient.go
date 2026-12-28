@@ -29,7 +29,7 @@ var _ = builtin(SocketClient,
 	"(ipaddress :string, port, timeout=60, timeoutConnect=0, block=false) :unknown")
 
 func SocketClient(th *Thread, args []Value) Value {
-	guardSandbox("SocketClient")
+	guardSandbox(th, "SocketClient")
 	ipaddr := ToStr(args[0])
 	port := ToInt(args[1])
 	ipaddr += ":" + strconv.Itoa(port)

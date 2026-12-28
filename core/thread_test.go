@@ -28,6 +28,20 @@ func TestThreadPerms(t *testing.T) {
 	assert.That(child.Perms() == p)
 }
 
+func TestThreadSandbox(t *testing.T) {
+	assert := assert.T(t)
+	parent := &Thread{}
+	ctx := parent.Context()
+	ctx.Sandbox = "root"
+	th := ctx.NewThread()
+	assert.This(th.Sandbox()).Is("root")
+	assert.This(th.NewChild().Sandbox()).Is("root")
+	th.Reset()
+	assert.This(th.Sandbox()).Is("root")
+	assert.This(parent.Sandbox()).Is("")
+	assert.This(parent.NewChild().Sandbox()).Is("")
+}
+
 func TestThreadReset(t *testing.T) {
 	assert := assert.T(t)
 	th := NewThread(nil, nil)

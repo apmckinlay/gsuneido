@@ -15,7 +15,7 @@ import (
 var _ = builtin(System, "(command :string) :number")
 
 func System(th *Thread, args []Value) Value {
-	guardSandbox("System")
+	guardSandbox(th, "System")
 	shell, flag := getShell()
 	command := ToStr(args[0])
 	cmd := exec.Command(shell)

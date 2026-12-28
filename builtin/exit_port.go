@@ -11,10 +11,11 @@ import (
 
 var _ = builtin(exit, "(code = 0) :void")
 
-func exit(arg Value) Value {
+func exit(th *Thread, args []Value) Value {
+	guardSandbox(th, "Exit")
 	code := 0
-	if arg != True {
-		code = IfInt(arg)
+	if args[0] != True {
+		code = IfInt(args[0])
 	}
 	Exit(code)
 	return nil

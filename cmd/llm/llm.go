@@ -21,7 +21,7 @@ var done chan struct{}
 func main() {
 	th := &core.Thread{}
 	agent := llm.NewAgent(th, "https://openrouter.ai/api/v1",
-		os.Getenv("OPENROUTER_API_KEY"), model, "", outfn, func() {}, func() {})
+		os.Getenv("OPENROUTER_API_KEY"), model, "", outfn, "")
 	reader := bufio.NewReader(os.Stdin)
 	fmt.Println("Chat with", model, "('q' to quit)")
 	fmt.Println()

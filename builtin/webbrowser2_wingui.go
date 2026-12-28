@@ -32,6 +32,7 @@ func (*suWebBrowser2) SetConcurrent() {
 var _ = builtin(WebBrowser2, "(hwnd, dllPath, userDataFolder, cb) :number|unknown")
 
 func WebBrowser2(th *Thread, args []Value) Value {
+	guardSandbox(th, "WebBrowser2")
 	var iunk uintptr
 	rtn := goc.WebView2_Create(
 		intArg(args[0]),

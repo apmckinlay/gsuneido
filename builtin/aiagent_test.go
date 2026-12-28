@@ -15,10 +15,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apmckinlay/gsuneido/compile"
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/llm"
 	"github.com/apmckinlay/gsuneido/util/assert"
 )
+
+// finishAgent waits for the current request to end and closes the log.
+// "complete" is output slightly before the request ends.
+func finishAgent(t *testing.T, agent *llm.Agent) {
+	t.Helper()
+	clear := func() (e any) {
+		defer func() { e = recover() }()
+		agent.ClearHistory()
+		return nil
+	}
+	for range 500 {
+		if clear() == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("request did not complete")
+}
 
 func TestAgentInputAttachmentErrors(t *testing.T) {
 	assert := assert.T(t)
@@ -27,8 +46,9 @@ func TestAgentInputAttachmentErrors(t *testing.T) {
 	assert.This(os.WriteFile(file, []byte("not an image"), 0600)).Is(nil)
 	valid := filepath.Join(dir, "valid.pdf")
 	assert.This(os.WriteFile(valid, []byte("%PDF-1.7\n"), 0600)).Is(nil)
+	th := &Thread{}
 	test := func(files Value, want string) {
-		th := &Thread{}
+		th.ReturnThrow = false
 		// A nil agent ensures validation fails before starting any request.
 		result := agent_Input(th, &suAgent{}, []Value{SuStr("draft"), files})
 		assert.That(th.ReturnThrow)
@@ -39,8 +59,7 @@ func TestAgentInputAttachmentErrors(t *testing.T) {
 	test(SuObjectOf(SuStr(valid), SuStr(file)), "unsupported attachment")
 	test(SuObjectOf(SuStr(valid), SuStr(filepath.Join(dir, "missing.pdf"))), "AiAgent.Input:")
 
-	enableSandbox(dir)
-	defer DisableSandbox()
+	th = sandboxThread(dir)
 	test(SuStr(file), "absolute paths disabled in sandbox")
 	test(SuStr("../outside.pdf"), "parent paths disabled in sandbox")
 	test(SuStr("not-an-image.png"), "unsupported attachment")
@@ -95,22 +114,16 @@ func TestAgentInputAttachmentLimits(t *testing.T) {
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer server.Close()
-	done := make(chan struct{}, 1)
 	th := &Thread{}
 	agent := llm.NewAgent(th, server.URL, "", "model", "",
 		func(_ string, data string, _ *llm.ToolApproval) {
 			if strings.HasPrefix(data, "ERROR:") {
 				t.Error(data)
 			}
-		}, func() {}, func() { done <- struct{}{} })
+		}, "")
 	defer func() {
 		close(release)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("request did not complete")
-		}
-		agent.ClearHistory()
+		finishAgent(t, agent)
 	}()
 	agent.Input("hold request open")
 	select {
@@ -155,25 +168,24 @@ func TestAgentInputMultipleFiles(t *testing.T) {
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"reply\"}}]}\n\ndata: [DONE]\n\n")
 	}))
 	defer server.Close()
-	done := make(chan struct{}, 1)
 	th := &Thread{}
 	agent := llm.NewAgent(th, server.URL, "", "model", "",
 		func(_ string, data string, _ *llm.ToolApproval) {
 			if strings.HasPrefix(data, "ERROR:") {
 				t.Error(data)
 			}
-		}, func() {}, func() { done <- struct{}{} })
-	defer agent.ClearHistory()
+		}, "")
+	defer finishAgent(t, agent)
 	su := &suAgent{agent: agent}
 	test := func(input string, files Value, want string, attachments ...llm.ContentPart) {
 		assert.This(agent_Input(th, su, []Value{SuStr(input), files})).Is(nil)
 		assert.That(!th.ReturnThrow)
+		var req llm.ChatRequest
 		select {
-		case <-done:
+		case req = <-requests:
 		case <-time.After(5 * time.Second):
-			t.Fatal("request did not complete")
+			t.Fatal("no request")
 		}
-		req := <-requests
 		assert.This(len(req.Messages)).Is(1)
 		assert.This(req.Messages[0].Role).Is("user")
 		assert.This(req.Messages[0].Content).Is(want)
@@ -183,7 +195,7 @@ func TestAgentInputMultipleFiles(t *testing.T) {
 			parts := append([]llm.ContentPart{{Type: "text", Text: want}}, attachments...)
 			assert.This(req.Messages[0].Parts).Is(parts)
 		}
-		agent.ClearHistory()
+		finishAgent(t, agent)
 	}
 	pdfPart := llm.ContentPart{Type: "file", File: &llm.FileData{
 		Filename: "document.pdf", Data: "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte(pdfData))}}
@@ -219,4 +231,100 @@ func TestAgentInputMultipleFiles(t *testing.T) {
 	test("Compare files", SuObjectOf(csv, SuStr(pdf), txt, SuStr(first), log, md),
 		"Compare files\n\nAttached files (in attachment order):\n1. report.csv\n2. document.pdf\n3. notes.txt\n4. first.png\n5. application.log\n6. README.md",
 		csvPart, pdfPart, txtPart, firstPart, logPart, mdPart)
+}
+
+// TestAgentSandbox checks that code run by an agent is sandboxed
+// for as long as it runs, and that nothing else is.
+func TestAgentSandbox(t *testing.T) {
+	assert := assert.T(t)
+	t.Chdir(t.TempDir()) // the sandbox root, and for conversation logs
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	write := "File('" + filepath.ToSlash(outside) + "', 'w') { it.Write('x') }"
+	wait := func(ch chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timeout waiting for " + what)
+		}
+	}
+
+	// AgentTestWait lets the test control when the agent's code continues
+	running := make(chan struct{}, 1)
+	resume := make(chan struct{}, 1)
+	defer Global.TestDef("AgentTestWait", nil)
+	Global.TestDef("AgentTestWait", &SuBuiltin0{Fn: func() Value {
+		running <- struct{}{}
+		<-resume
+		return nil
+	}})
+	// AgentTestResult gets the outcome of the agent's code
+	results := make(chan string, 1)
+	defer Global.TestDef("AgentTestResult", nil)
+	Global.TestDef("AgentTestResult", &SuBuiltin1{Fn: func(x Value) Value {
+		results <- ToStr(x)
+		return nil
+	}, BuiltinParams: BuiltinParams{ParamSpec: ParamSpec1}})
+	body := "AgentTestWait(); result = 'wrote'; " +
+		"try " + write + " catch (e) { result = e }; AgentTestResult(result)"
+
+	run := func(code string, stop func(agent *suAgent, complete chan struct{})) {
+		t.Helper()
+		args, err := json.Marshal(map[string]string{"code": code})
+		assert.This(err).Is(nil)
+		chunk, err := json.Marshal(map[string]any{"choices": []any{
+			map[string]any{"delta": map[string]any{"tool_calls": []any{
+				map[string]any{"id": "c1", "type": "function", "function": map[string]any{
+					"name": "suneido_execute", "arguments": string(args)}}}}}}})
+		assert.This(err).Is(nil)
+		first := true
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			if first {
+				first = false
+				fmt.Fprintf(w, "data: %s\n\n", chunk)
+			}
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		}))
+		defer server.Close()
+		complete := make(chan struct{}, 1)
+		callback := &SuBuiltinRaw{
+			Fn: func(_ *Thread, _ *ArgSpec, args []Value) Value {
+				if args[0].Equal(SuStr("complete")) {
+					complete <- struct{}{}
+				}
+				return nil
+			},
+			BuiltinParams: BuiltinParams{ParamSpec: ParamSpecAt}}
+		th := NewThread(nil, AllPerms)
+		agent := AiAgent(th, []Value{SuStr(server.URL), EmptyStr, SuStr("model"),
+			callback, EmptyStr}).(*suAgent)
+		agent.agent.Input("go")
+		wait(running, "the agent's code to start")
+
+		// other threads are not sandboxed, even during a request
+		assert.That(!sandboxed(th))
+		compile.EvalString(th, write)
+		assert.This(os.Remove(outside)).Is(nil)
+
+		stop(agent, complete)
+		resume <- struct{}{}
+		select {
+		case result := <-results:
+			assert.That(strings.Contains(result, "absolute paths disabled in sandbox"))
+		case <-time.After(5 * time.Second):
+			t.Fatal("timeout waiting for the agent's code")
+		}
+		_, err = os.Stat(outside)
+		assert.That(os.IsNotExist(err))
+		finishAgent(t, agent.agent)
+	}
+	run(body, func(*suAgent, chan struct{}) {})
+	run(body, func(agent *suAgent, _ chan struct{}) { agent_Interrupt(agent) })
+	run(body, func(agent *suAgent, _ chan struct{}) { agent_Close(agent) })
+	// a thread that is still running after the request is finished
+	run("Thread({ "+body+" })", func(agent *suAgent, complete chan struct{}) {
+		wait(complete, "the request to complete")
+		finishAgent(t, agent.agent)
+	})
 }

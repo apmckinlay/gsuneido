@@ -42,8 +42,8 @@ var _ = builtin(File, "(filename :string, mode :string ='r', block=false) :unkno
 
 func File(th *Thread, args []Value) Value {
 	name := ToStr(args[0])
-	if sandboxed() {
-		path, err := sandboxPath("File", name)
+	if sandboxed(th) {
+		path, err := sandboxPath(th, "File", name)
 		if err != nil {
 			panic(err.Error())
 		}

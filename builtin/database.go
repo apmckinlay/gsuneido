@@ -92,6 +92,7 @@ func db_Cursors(th *Thread, args []Value) Value {
 var _ = staticMethod(db_Dump, "(table :string = '', to :string = '', publicKey :string = '') :string")
 
 func db_Dump(th *Thread, args []Value) Value {
+	guardSandbox(th, "Database.Dump")
 	if dbms, ok := th.Dbms().(*dbms.DbmsLocal); ok {
 		err := dbms.Dump(ToStr(args[0]), ToStr(args[1]), ToStr(args[2]))
 		if err != "" {
@@ -125,6 +126,7 @@ func db_Kill(th *Thread, args []Value) Value {
 var _ = staticMethod(db_Load, "(table :string, from :string = '', privateKey :string = '', passphrase :string = '') :number")
 
 func db_Load(th *Thread, args []Value) Value {
+	guardSandbox(th, "Database.Load")
 	if dbms, ok := th.Dbms().(*dbms.DbmsLocal); ok {
 		return IntVal(dbms.Load(ToStr(args[0]), ToStr(args[1]), ToStr(args[2]), ToStr(args[3])))
 	}

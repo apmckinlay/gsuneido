@@ -32,13 +32,13 @@ var _ = builtin(CopyFile, "(from :string, to :string, failIfExists :boolean) :st
 func CopyFile(th *Thread, args []Value) Value {
 	from := ToStr(args[0])
 	to := ToStr(args[1])
-	if sandboxed() {
-		fromPath, err := sandboxPath("CopyFile", from)
+	if sandboxed(th) {
+		fromPath, err := sandboxPath(th, "CopyFile", from)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("CopyFile: ", err.Error())
 		}
-		toPath, err := sandboxPath("CopyFile", to)
+		toPath, err := sandboxPath(th, "CopyFile", to)
 		if err != nil {
 			th.ReturnThrow = true
 			return StrCat("CopyFile: ", err.Error())

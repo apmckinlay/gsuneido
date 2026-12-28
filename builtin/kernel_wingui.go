@@ -229,9 +229,10 @@ func GetTickCount() Value {
 var loadLibrary = kernel32.MustFindProc("LoadLibraryA").Addr()
 var _ = builtin(LoadLibrary, "(library) :number")
 
-func LoadLibrary(a Value) Value {
+func LoadLibrary(th *Thread, args []Value) Value {
+	guardSandbox(th, "LoadLibrary")
 	rtn, _, _ := syscall.SyscallN(loadLibrary,
-		uintptr(unsafe.Pointer(zstrArg(a))))
+		uintptr(unsafe.Pointer(zstrArg(args[0]))))
 	return intRet(rtn)
 }
 
@@ -250,9 +251,10 @@ func LoadResource(a, b Value) Value {
 var setCurrentDirectory = kernel32.MustFindProc("SetCurrentDirectoryA").Addr()
 var _ = builtin(SetCurrentDirectory, "(lpPathName) :boolean")
 
-func SetCurrentDirectory(a Value) Value {
+func SetCurrentDirectory(th *Thread, args []Value) Value {
+	guardSandbox(th, "SetCurrentDirectory")
 	rtn, _, _ := syscall.SyscallN(setCurrentDirectory,
-		uintptr(unsafe.Pointer(zstrArg(a))))
+		uintptr(unsafe.Pointer(zstrArg(args[0]))))
 	return boolRet(rtn)
 }
 
@@ -265,15 +267,16 @@ var _ = builtin(CreateFile, "(lpFileName, dwDesiredAccess, dwShareMode, "+
 	"lpSecurityAttributes, dwCreationDistribution, dwFlagsAndAttributes, "+
 	"hTemplateFile) :number")
 
-func CreateFile(a, b, c, d, e, f, g Value) Value {
+func CreateFile(th *Thread, args []Value) Value {
+	guardSandbox(th, "CreateFile")
 	rtn, _, _ := syscall.SyscallN(createFile,
-		uintptr(unsafe.Pointer(zstrArg(a))),
-		intArg(b),
-		intArg(c),
-		intArg(d),
-		intArg(e),
-		intArg(f),
-		intArg(g))
+		uintptr(unsafe.Pointer(zstrArg(args[0]))),
+		intArg(args[1]),
+		intArg(args[2]),
+		intArg(args[3]),
+		intArg(args[4]),
+		intArg(args[5]),
+		intArg(args[6]))
 	return intRet(rtn)
 }
 

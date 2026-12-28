@@ -38,7 +38,8 @@ func TestReadOnly(t *testing.T) {
 	}
 	refused(func() { ro.Transaction(true, AllPerms) })
 	refused(func() { ro.Admin("destroy tmp", nil, AllPerms) })
-	refused(func() { ro.Exec(th, SuObjectOf(SuStr("Date"))) })
+	refused(func() { ro.Exec(th, SuObjectOf(SuStr("Database.Dump"))) })
+	refused(func() { ro.Exec(th, SuObjectOf(SuStr("Database.Load"))) })
 	refused(func() { ro.Auth(th, &SuObject{}) })
 	refused(func() { ro.Kill("x") })
 	refused(func() { ro.DisableTrigger("tmp") })
@@ -65,10 +66,14 @@ func TestReadOnlyExec(t *testing.T) {
 	ro := ReadOnly(er)
 	assert.This(ro.Exec(nil, SuObjectOf(SuStr("FormatQuery"), SuStr("tmp")))).Is(True)
 	assert.This(ro.Exec(nil, SuObjectOf(SuStr("Database.Corrupted?")))).Is(True)
-	assert.This(er.calls).Is(2)
+	assert.This(ro.Exec(nil, SuObjectOf(SuStr("Database.Schema"), SuStr("tmp")))).Is(True)
+	assert.This(ro.Exec(nil, SuObjectOf(SuStr("QueryAll"), SuStr("tmp")))).Is(True)
+	assert.This(er.calls).Is(4)
 	for _, name := range []string{"Date", "Database.Dump", "Database.Load", "Database"} {
 		assert.This(func() { ro.Exec(nil, SuObjectOf(SuStr(name))) }).
 			Panics("not allowed (read-only)")
 	}
-	assert.This(er.calls).Is(2)
+	assert.This(func() { ro.Exec(nil, SuObjectOf(SuStr("Foo"))) }).
+		Panics("ServerEval(Foo) not allowed (read-only) because it runs on the server")
+	assert.This(er.calls).Is(4)
 }

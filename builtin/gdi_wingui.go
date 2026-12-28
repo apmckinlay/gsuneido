@@ -711,12 +711,13 @@ func Arc(_ *Thread, a []Value) Value {
 var createEnhMetaFile = gdi32.MustFindProc("CreateEnhMetaFileA").Addr()
 var _ = builtin(CreateEnhMetaFile, "(hdcRef, filename, rect, desc) :number")
 
-func CreateEnhMetaFile(a, b, c, d Value) Value {
+func CreateEnhMetaFile(th *Thread, args []Value) Value {
+	guardSandbox(th, "CreateEnhMetaFile")
 	rtn, _, _ := syscall.SyscallN(createEnhMetaFile,
-		intArg(a),
-		uintptr(unsafe.Pointer(zstrArg(b))),
-		uintptr(unsafe.Pointer(toRect(c))),
-		uintptr(unsafe.Pointer(zstrArg(d))))
+		intArg(args[0]),
+		uintptr(unsafe.Pointer(zstrArg(args[1]))),
+		uintptr(unsafe.Pointer(toRect(args[2]))),
+		uintptr(unsafe.Pointer(zstrArg(args[3]))))
 	return intRet(rtn)
 }
 

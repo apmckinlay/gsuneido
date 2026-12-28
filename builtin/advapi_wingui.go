@@ -18,15 +18,16 @@ var advapi32 = MustLoadDLL("advapi32.dll")
 var regOpenKeyEx = advapi32.MustFindProc("RegOpenKeyExA").Addr()
 var _ = builtin(RegOpenKeyEx, "(hKey, lpSubKey, ulOptions, samDesired, phkResult) :number")
 
-func RegOpenKeyEx(a, b, c, d, e Value) Value {
+func RegOpenKeyEx(th *Thread, args []Value) Value {
+	guardSandbox(th, "RegOpenKeyEx")
 	var result uintptr
 	rtn, _, _ := syscall.SyscallN(regOpenKeyEx,
-		intArg(a),
-		uintptr(unsafe.Pointer(zstrArg(b))),
-		intArg(c),
-		intArg(d),
+		intArg(args[0]),
+		uintptr(unsafe.Pointer(zstrArg(args[1]))),
+		intArg(args[2]),
+		intArg(args[3]),
 		uintptr(unsafe.Pointer(&result)))
-	e.Put(nil, StrVal("x"), IntVal(result))
+	args[4].Put(nil, StrVal("x"), IntVal(result))
 	return intRet(rtn)
 }
 
@@ -45,7 +46,8 @@ var regCreateKeyEx = advapi32.MustFindProc("RegCreateKeyExA").Addr()
 var _ = builtin(RegCreateKeyEx, "(hKey, lpSubKey, reserved/*unused*/, lpClass, "+
 	"dwOptions, samDesired, lpSecurityAttributes, phkResult, lpdwDisposition) :number")
 
-func RegCreateKeyEx(_ *Thread, a []Value) Value {
+func RegCreateKeyEx(th *Thread, a []Value) Value {
+	guardSandbox(th, "RegCreateKeyEx")
 	var result uintptr
 	rtn, _, _ := syscall.SyscallN(regCreateKeyEx,
 		intArg(a[0]),
@@ -87,11 +89,12 @@ var regSetValueEx = advapi32.MustFindProc("RegSetValueExA").Addr()
 var _ = builtin(RegSetValueEx, "(hKey, lpValueName, reserved/*unused*/, "+
 	"dwType/*unused*/, lpData, cbData/*unused*/) :number")
 
-func RegSetValueEx(a, b, c, d, e, f Value) Value {
-	data := getInt32(e, "x")
+func RegSetValueEx(th *Thread, args []Value) Value {
+	guardSandbox(th, "RegSetValueEx")
+	data := getInt32(args[4], "x")
 	rtn, _, _ := syscall.SyscallN(regSetValueEx,
-		intArg(a),
-		uintptr(unsafe.Pointer(zstrArg(b))),
+		intArg(args[0]),
+		uintptr(unsafe.Pointer(zstrArg(args[1]))),
 		0,         // reserved - must be 0
 		REG_DWORD, // dwType
 		uintptr(unsafe.Pointer(&data)),

@@ -47,18 +47,23 @@ func TestAgentAttachment(t *testing.T) {
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"response\"}}]}\n\ndata: [DONE]\n\n")
 	}))
 	defer server.Close()
-	done := make(chan struct{}, 2)
 	agent := NewAgent(testToolThread(), server.URL, "", "model", "", func(what, data string, _ *ToolApproval) {
 		if strings.HasPrefix(data, "ERROR:") {
 			t.Error(data)
 		}
-	}, func() {}, func() { done <- struct{}{} })
+	}, "")
 	defer agent.closeLogFile()
 	wait := func() {
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("attachment request did not complete")
+		inProgress := func() bool {
+			agent.mu.Lock()
+			defer agent.mu.Unlock()
+			return agent.inProgress
+		}
+		for i := 0; inProgress(); i++ {
+			if i > 500 {
+				t.Fatal("attachment request did not complete")
+			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 	text := "Explain ## {{ User }} markers\n\nAttached file: document.pdf"
@@ -100,6 +105,54 @@ func TestAgentAttachment(t *testing.T) {
 	assert.This(req.Messages[0].Parts[2]).Is(wireTextAttachment)
 	assert.This(req.Messages[2].Content).Is("Follow up")
 	assert.This(len(req.Messages[2].Parts)).Is(0)
+}
+
+// TestAgentInterruptImmediately interrupts before the request goroutine
+// has had a chance to run. The server never responds,
+// so if the interrupt is missed the request does not end.
+func TestAgentInterruptImmediately(t *testing.T) {
+	oldDir := aiDir
+	aiDir = t.TempDir()
+	defer func() { aiDir = oldDir }()
+	stop := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-stop:
+		}
+	}))
+	defer server.Close()
+	defer close(stop) // before server.Close, which waits for requests
+	output := make(chan string, 10)
+	agent := NewAgent(testToolThread(), server.URL, "", "model", "", func(what, data string, _ *ToolApproval) {
+		if what == "output" {
+			output <- data
+		}
+	}, "")
+	defer agent.closeLogFile()
+	inProgress := func() bool {
+		agent.mu.Lock()
+		defer agent.mu.Unlock()
+		return agent.inProgress
+	}
+	agent.Interrupt() // no request, should do nothing
+	// more than once to check that it's not using the previous request's cancel
+	for range 3 {
+		agent.Input("hello")
+		agent.Interrupt()
+		select {
+		case s := <-output:
+			assert.T(t).That(strings.Contains(s, context.Canceled.Error()))
+		case <-time.After(5 * time.Second):
+			t.Fatal("interrupt was missed")
+		}
+		for i := 0; inProgress(); i++ {
+			if i > 500 {
+				t.Fatal("request did not end")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 }
 
 func TestAgentStreamedPDFOutput(t *testing.T) {
@@ -200,7 +253,7 @@ func TestAgentLogging(t *testing.T) {
 	defer func() { aiDir = oldDir }()
 
 	prompt := "You are a helpful assistant."
-	agent := NewAgent(testToolThread(), "", "", "test-model", prompt, func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "test-model", prompt, func(what, data string, _ *ToolApproval) {}, "")
 
 	// Verify prompt is stored
 	assert.T(t).This(agent.prompt).Is(prompt)
@@ -265,7 +318,7 @@ func TestAgentLogThink(t *testing.T) {
 	aiDir = tmpDir
 	defer func() { aiDir = oldDir }()
 
-	agent := NewAgent(testToolThread(), "", "", "test-model", "", func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "test-model", "", func(what, data string, _ *ToolApproval) {}, "")
 
 	agent.emit("think", "effort line")
 	agent.emit("output", "done")
@@ -285,7 +338,7 @@ func TestAgentLogThink(t *testing.T) {
 }
 
 func TestAgentClearHistory(t *testing.T) {
-	agent := NewAgent(testToolThread(), "", "", "test-model", "test prompt", func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "test-model", "test prompt", func(what, data string, _ *ToolApproval) {}, "")
 
 	// Add some history
 	agent.history = append(agent.history, Message{Role: "user", Content: "Hello"})
@@ -309,7 +362,7 @@ func TestAgentSetModel(t *testing.T) {
 	aiDir = tmpDir
 	defer func() { aiDir = oldDir }()
 
-	agent := NewAgent(testToolThread(), "", "", "initial-model", "test prompt", func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "initial-model", "test prompt", func(what, data string, _ *ToolApproval) {}, "")
 
 	// Trigger log file creation
 	agent.logMessage("user", "Hello")
@@ -346,7 +399,7 @@ func TestAgentEmitEffort(t *testing.T) {
 			if what == "effort" {
 				emitted = append(emitted, data)
 			}
-		}, func() {}, func() {})
+		}, "")
 
 	agent.emitEffort() // default
 	agent.SetEffort(EffortHigh)
@@ -372,7 +425,7 @@ func TestAgentEmitEffort(t *testing.T) {
 }
 
 func TestAgentSetEffort(t *testing.T) {
-	agent := NewAgent(testToolThread(), "", "", "test-model", "", func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "test-model", "", func(what, data string, _ *ToolApproval) {}, "")
 
 	// default: provider decides
 	assert.T(t).This(agent.GetEffort()).Is("")
@@ -445,7 +498,7 @@ What is 2+2?
 
 	// Agent has its own prompt - this should be used, not the file's
 	currentPrompt := "Current prompt"
-	agent := NewAgent(testToolThread(), "", "", "test-model", currentPrompt, func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "test-model", currentPrompt, func(what, data string, _ *ToolApproval) {}, "")
 	err = agent.LoadConversation(tmpFile, nil)
 	assert.T(t).This(err).Is(nil)
 	assert.T(t).This(agent.GetModel()).Is("test-router")
@@ -495,7 +548,7 @@ hello
 			efforts = append(efforts, data)
 		}
 	}
-	agent := NewAgent(testToolThread(), "", "", "", "", outfn, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "", "", outfn, "")
 	err = agent.LoadConversation(tmpFile, outfn)
 	assert.T(t).This(err).Is(nil)
 	assert.T(t).This(agent.GetEffort()).Is("high")
@@ -531,7 +584,7 @@ Answer.
 
 	// Agent has its own prompt - this should be used, not the file's
 	currentPrompt := "Current prompt"
-	agent := NewAgent(testToolThread(), "", "", "test-model", currentPrompt, func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "test-model", currentPrompt, func(what, data string, _ *ToolApproval) {}, "")
 	err = agent.LoadConversation(originalFile, nil)
 	assert.T(t).This(err).Is(nil)
 
@@ -590,7 +643,7 @@ func TestAgentLoadConversationWithTools(t *testing.T) {
 	err := os.WriteFile(tmpFile, []byte(logContent), 0644)
 	assert.T(t).This(err).Is(nil)
 
-	agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, _ *ToolApproval) {}, func() {}, func() {})
+	agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, _ *ToolApproval) {}, "")
 	err = agent.LoadConversation(tmpFile, nil)
 	assert.T(t).This(err).Is(nil)
 
@@ -616,7 +669,7 @@ func TestProcessContentTextThinkTags(t *testing.T) {
 		var emitted []emission
 		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, _ *ToolApproval) {
 			emitted = append(emitted, emission{what, data})
-		}, func() {}, func() {})
+		}, "")
 		var content, reasoning strings.Builder
 		inThink := false
 		for _, chunk := range chunks {
@@ -658,7 +711,7 @@ func TestAgentEmitExecToolResult(t *testing.T) {
 		outs := []out{}
 		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, _ *ToolApproval) {
 			outs = append(outs, out{what: what, data: data})
-		}, func() {}, func() {})
+		}, "")
 		agent.emitToolResults(formatExecToolOutput(result))
 		return outs
 	}
@@ -699,7 +752,7 @@ func TestToolApprovalAllowAndDeny(t *testing.T) {
 
 func TestAgentWaitForApproval(t *testing.T) {
 	t.Run("allow proceeds", func(t *testing.T) {
-		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, approval *ToolApproval) {}, func() {}, func() {})
+		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, approval *ToolApproval) {}, "")
 		approval := newToolApproval()
 		go approval.Allow("approved")
 		allowed, text, err := agent.waitForApproval(context.Background(), approval)
@@ -709,7 +762,7 @@ func TestAgentWaitForApproval(t *testing.T) {
 	})
 
 	t.Run("deny returns error", func(t *testing.T) {
-		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, approval *ToolApproval) {}, func() {}, func() {})
+		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, approval *ToolApproval) {}, "")
 		approval := newToolApproval()
 		go approval.Deny("not now")
 		allowed, text, err := agent.waitForApproval(context.Background(), approval)
@@ -719,7 +772,7 @@ func TestAgentWaitForApproval(t *testing.T) {
 	})
 
 	t.Run("blocks until decision", func(t *testing.T) {
-		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, approval *ToolApproval) {}, func() {}, func() {})
+		agent := NewAgent(testToolThread(), "", "", "", "", func(what, data string, approval *ToolApproval) {}, "")
 		approval := newToolApproval()
 		type result struct {
 			allowed bool
@@ -761,7 +814,7 @@ func TestAgentExecuteApproval(t *testing.T) {
 					approval.Deny("not now")
 				}
 			}
-		}, func() {}, func() {})
+		}, "")
 	run := func(args string) string {
 		agent.executeSingleToolCall(context.Background(), ToolCall{
 			Function: ToolCallFunction{Name: "suneido_execute", Arguments: args}})

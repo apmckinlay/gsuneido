@@ -167,15 +167,25 @@ func TestReadOnlyInspection(t *testing.T) {
 	// explicit ServerEval should not recurse
 	assert.This(run("ServerEval('FormatQuery', query)")).Is(formatted)
 	assert.This(run("ServerEval('Database.Corrupted?')")).Is(False)
+	// standalone, ServerEval runs with the read-only dbms
+	assert.This(run("ServerEval('Database.Schema', 'tmp')")).Is(SuStr("tmp (k) key(k)"))
+	assert.This(run("ServerEval('Max', 1, 2)")).Is(IntVal(2))
 
 	refused := func(src, expected string) {
 		t.Helper()
 		assert.Msg(src).This(func() { run(src) }).Panics(expected)
 		th.Reset()
+		th.SetPerms(AllPerms) // cleared by Reset
 	}
 	refused("Database.Dump('tmp')", "not allowed (read-only)")
 	refused("Database.Load('tmp')", "not allowed (read-only)")
 	refused("Database('destroy tmp')", "not allowed (read-only)")
+	refused("ServerEval('Database.Dump', 'tmp')", "not allowed (read-only)")
+	refused("ServerEval('Database.Load', 'tmp')", "not allowed (read-only)")
+	refused("ServerEval('Database', 'destroy tmp')", "not allowed (read-only)")
+	refused("ServerEval('ServerEval', 'Database', 'destroy tmp')", "not allowed (read-only)")
+	refused("ServerEval('Transaction', update:)", "not allowed (read-only)")
+	assert.This(local.Schema("tmp")).Is("tmp (k) key(k)")
 	refused("Database.ClearStats()", "only supported for local")
 	refused("Database.RegenStats()", "only supported for local")
 }

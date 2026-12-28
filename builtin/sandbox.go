@@ -8,45 +8,35 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 
 	"github.com/apmckinlay/gsuneido/core"
 )
 
-var sandboxEnabled atomic.Int32
-var sandboxRoot string
+// The sandbox belongs to the thread, see core.ThreadContext.
+// Child threads inherit it and it lasts as long as the thread.
 
-func EnableSandbox() {
+// newSandbox returns the root directory for a new sandbox
+func newSandbox() string {
 	root, err := os.Getwd()
 	if err != nil {
-		core.Fatal(err)
+		panic("sandbox: " + err.Error())
 	}
-	enableSandbox(root)
+	return filepath.Clean(root)
 }
 
-func enableSandbox(root string) {
-	sandboxRoot = filepath.Clean(root)
-	sandboxEnabled.Add(1)
+func sandboxed(th *core.Thread) bool {
+	return th.Sandbox() != ""
 }
 
-func DisableSandbox() {
-	if sandboxEnabled.Add(-1) < 0 {
-		sandboxEnabled.Store(0)
-	}
-}
-
-func sandboxed() bool {
-	return sandboxEnabled.Load() > 0
-}
-
-func guardSandbox(op string) {
-	if sandboxed() {
+func guardSandbox(th *core.Thread, op string) {
+	if sandboxed(th) {
 		panic("sandbox: " + op + " disabled")
 	}
 }
 
-func sandboxPath(op, name string) (string, error) {
-	if !sandboxed() {
+func sandboxPath(th *core.Thread, op, name string) (string, error) {
+	root := th.Sandbox()
+	if root == "" {
 		return name, nil
 	}
 	if filepath.IsAbs(name) {
@@ -60,10 +50,6 @@ func sandboxPath(op, name string) (string, error) {
 	}
 	if hasDotDot(name) {
 		return "", fmt.Errorf("%s: parent paths disabled in sandbox", op)
-	}
-	root := sandboxRoot
-	if root == "" {
-		return "", fmt.Errorf("%s: sandbox root not set", op)
 	}
 	cleaned := filepath.Clean(name)
 	full := filepath.Join(root, cleaned)

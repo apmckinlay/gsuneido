@@ -14,14 +14,15 @@ import (
 
 var _ = builtin(exit, "(code = 0) :void")
 
-func exit(arg Value) Value {
-	if arg == True {
+func exit(th *Thread, args []Value) Value {
+	guardSandbox(th, "Exit")
+	if args[0] == True {
 		Exit(0) // immediate exit
 	}
 	go func() {
 		time.Sleep(15 * time.Second) // longer than exit.Exit timeout
 		log.Fatalln("FATAL: wingui Exit() timeout")
 	}()
-	postQuit(uintptr(IfInt(arg)))
+	postQuit(uintptr(IfInt(args[0])))
 	return nil
 }
