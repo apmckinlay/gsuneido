@@ -171,9 +171,17 @@ var gnSequences = Global.Num("Sequences")
 
 func (seq *SuSequence) Lookup(th *Thread, method string) Value {
 	if seq.asSeq(method) {
-		// stdlib Sequences inherits from Objects so this will search both
-		if m := Lookup(th, SequenceMethods, gnSequences, method); m != nil {
+		if m := SequenceMethods[method]; m != nil {
 			return m
+		}
+		// Library code can't override builtins, including object builtins.
+		// So a sequence version of an object builtin must also be builtin,
+		// otherwise the sequence will be instantiated.
+		if ObjectMethods[method] == nil {
+			// stdlib Sequences inherits from Objects so this will search both
+			if m := UserDef(th, gnSequences, method); m != nil {
+				return m
+			}
 		}
 	}
 	return seq.instantiate().Lookup(th, method)

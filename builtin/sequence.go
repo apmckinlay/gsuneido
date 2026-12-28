@@ -84,6 +84,19 @@ func seq_Copy(this Value) Value {
 	return this.(*SuSequence).Copy()
 }
 
+var _ = method(seq_HasQ, "(value) :boolean")
+
+// seq_HasQ does not instantiate the sequence
+func seq_HasQ(this, val Value) Value {
+	iter := this.(*SuSequence).Iter()
+	for x := iter.Next(); x != nil; x = iter.Next() {
+		if x.Equal(val) {
+			return True
+		}
+	}
+	return False
+}
+
 var _ = method(seq_InfiniteQ, "() :boolean")
 
 func seq_InfiniteQ(this Value) Value {
