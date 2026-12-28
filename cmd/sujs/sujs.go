@@ -19,6 +19,10 @@ import (
 
 const addr = "127.0.0.1:3248"
 
+// monitorPort is for the gsuneido monitor, http://localhost:3249
+// It is not the default 3148 so it does not conflict with a local server.
+const monitorPort = "3249"
+
 func main() {
 	logFile, err := os.OpenFile("error.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
@@ -30,7 +34,7 @@ func main() {
 	if runtime.GOOS == "windows" {
 		exe += ".exe"
 	}
-	server := exec.Command(exe,
+	server := exec.Command(exe, "-web="+monitorPort,
 		"Use('stdlib'); Suneido.RunAsStandalone = true; RunSuJSHttpServer(3248)")
 	setSysProcAttr(server)
 	server.Stdout = logFile
