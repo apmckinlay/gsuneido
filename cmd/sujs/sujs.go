@@ -164,16 +164,15 @@ type prefixWriter struct {
 	w      io.Writer
 }
 
+// Write returns len(p), not the number of bytes including the prefixes,
+// because io.Copy stops if the count is larger than what it passed.
 func (pw *prefixWriter) Write(p []byte) (int, error) {
 	scanner := bufio.NewScanner(strings.NewReader(string(p)))
-	n := 0
 	for scanner.Scan() {
 		line := pw.prefix + scanner.Text() + "\n"
-		wn, err := io.WriteString(pw.w, line)
-		n += wn
-		if err != nil {
-			return n, err
+		if _, err := io.WriteString(pw.w, line); err != nil {
+			return 0, err
 		}
 	}
-	return n, nil
+	return len(p), nil
 }
