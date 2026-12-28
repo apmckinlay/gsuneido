@@ -151,9 +151,6 @@ func (su *Summarize) checkSummarize() {
 			panic("summarize: duplicate by column: " + col)
 		}
 	}
-	if conflict := set.Intersect(su.by, su.ons); len(conflict) > 0 {
-		panic("summarize: by and on columns conflict: " + str.Join(", ", conflict))
-	}
 	seen := make(map[string]struct{}, len(su.cols))
 	for i := range len(su.cols) {
 		if su.cols[i] == "" {

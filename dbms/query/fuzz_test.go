@@ -515,8 +515,6 @@ func randomSummarize(rnd *rand.Rand, srcCols []string, indexes [][]string) (by, 
 		ons[0] = ""
 		cols[0] = "" // use default name
 	} else {
-		// avoid 'on' columns that conflict with 'by' (now disallowed)
-		nonByCols := set.Difference(srcCols, by)
 		// build a pool of distinct (op, on) pairs whose default output
 		// column names do not conflict with 'by' columns
 		type pair struct{ op, on string }
@@ -542,7 +540,7 @@ func randomSummarize(rnd *rand.Rand, srcCols []string, indexes [][]string) (by, 
 			if op == "count" {
 				continue
 			}
-			for _, on := range nonByCols {
+			for _, on := range srcCols {
 				add(op, on)
 			}
 		}
@@ -580,6 +578,9 @@ func randomSummarize(rnd *rand.Rand, srcCols []string, indexes [][]string) (by, 
 				continue
 			}
 			if _, dup := outputNames[on]; dup {
+				continue
+			}
+			if _, conflict := bySet[on]; conflict {
 				continue
 			}
 			delete(outputNames, defaultColName(ops[i], on))

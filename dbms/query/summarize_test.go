@@ -107,18 +107,41 @@ func TestSummarize_NonexistentOn(t *testing.T) {
 	ParseQuery("t summarize group, count, total b", tran, nil)
 }
 
-func TestSummarize_ByOnConflict(t *testing.T) {
+func TestSummarize_ByAndOn(t *testing.T) {
 	db := heapDb()
 	defer db.Close()
-	db.adm("create t (a, b, c) key(a)")
-
+	db.adm("create t (a, b, c) key(a) index(b)")
+	db.act("insert { a: 1, b: 5, c: 7 } into t")
+	db.act("insert { a: 2, b: 5, c: 8 } into t")
+	db.act("insert { a: 3, b: 6, c: 8 } into t")
 	tran := db.NewReadTran(AllPerms)
+	test := func(query, strategy, expected string) {
+		t.Helper()
+		q := ParseQuery(query, tran, nil)
+		q, _, _ = Setup(q, ReadMode, tran)
+		assert.T(t).This(String(q)).Like(strategy)
+		assert.T(t).This(queryAll2(q)).Is(expected)
+	}
+	// by is a key
+	test("t summarize a, max a",
+		"t^(a) summarize-seq a, max a",
+		"a=1 max_a=1 | a=2 max_a=2 | a=3 max_a=3")
+	test("t summarize/*small*/ c, max c, total c, count",
+		"t^(a) summarize-map c, count, max c, total c",
+		"c=7 count=1 max_c=7 total_c=7 | c=8 count=2 max_c=8 total_c=16")
+	test("t summarize/*large*/ c, max c, total c",
+		"t^(a) tempindex(c) summarize-seq c, max c, total c",
+		"c=7 max_c=7 total_c=7 | c=8 max_c=8 total_c=16")
+	test("t summarize b, c, total b, min c where b is 5 and min_c is 8",
+		"t^(a) where b is 5 summarize-map b, c, total b, min c where min_c is 8",
+		"b=5 c=8 min_c=8 total_b=5")
+	test("t summarize a, b, max b project a, max_b",
+		"t^(a) summarize-seq a, max b",
+		"a=1 max_b=5 | a=2 max_b=5 | a=3 max_b=6")
+	// the output column still cannot be the same as a by column
 	assert.T(t).This(func() {
-		ParseQuery("t summarize a, average a", tran, nil)
-	}).Panics("summarize: by and on columns conflict: a")
-	assert.T(t).This(func() {
-		ParseQuery("t summarize a, b, total a", tran, nil)
-	}).Panics("summarize: by and on columns conflict: a")
+		ParseQuery("t summarize a, a = max a", tran, nil)
+	}).Panics("summarize: output columns conflict with by: a")
 }
 
 func TestSummarize_OutputColConflicts(t *testing.T) {
