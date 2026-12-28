@@ -375,11 +375,11 @@ The gSuneido byte code does not pack any options or arguments into the op codes 
 
 There are also combined op codes for common sequences, e.g. LoadValue to load a variable and then a literal value. This reduces the number of instructions that are executed.
 
-## Interpreter
+# Interpreter
 
 A standard loop containing a giant switch with one case per op code.
 
-Because Go can only recover from (catch) a panic on the way out of a function, we need another wrapper function that reenters the interpreter if the exception is caught.
+Because Go can only recover from (catch) a panic (exception) on the way out of a function, we need another wrapper function that reenters the interpreter if the exception is caught.
 
 In March 2025 I tried restructuring the interpreter as separate functions instead of the giant switch. But this turned out to be slower. The experiment was saved as a branch in git. 
 
