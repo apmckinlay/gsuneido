@@ -48,18 +48,13 @@ func (fr *Frame) moveLocalsToShared() {
 	}
 	localNames := fr.fn.Names[:fr.fn.Nstack]
 	sharedNames := fr.fn.Names[fr.fn.Nstack:]
-	wrote := false
 	for j, sname := range sharedNames {
 		for i, lname := range localNames {
 			if lname == sname {
-				fr.shared.values[j] = fr.locals[i]
-				wrote = true
+				fr.setSharedSlot(SharedSlotStart+j, fr.locals[i])
 				break
 			}
 		}
-	}
-	if wrote && fr.shared.concurrent {
-		fr.shared.modified.Store(true)
 	}
 }
 
@@ -168,6 +163,9 @@ func (fr *Frame) getSetSharedSlot(idx int, val Value,
 		panic("uninitialized variable: " + fr.fn.VarName(idx))
 	}
 	val = op(orig, val)
+	if fr.shared.concurrent {
+		val.SetConcurrent()
+	}
 	fr.shared.values[i] = val
 	if retOrig {
 		return orig
@@ -177,11 +175,14 @@ func (fr *Frame) getSetSharedSlot(idx int, val Value,
 
 // setSharedSlot is split off so setSlot is inlined
 func (fr *Frame) setSharedSlot(idx int, val Value) {
+	if fr.shared.concurrent {
+		if val != nil {
+			val.SetConcurrent() // before it's visible to other threads
+		}
+		fr.shared.modified.Store(true)
+	}
 	if fr.shared.Lock() {
 		defer fr.shared.Unlock()
-	}
-	if fr.shared.concurrent {
-		fr.shared.modified.Store(true)
 	}
 	fr.shared.values[idx-SharedSlotStart] = val
 }

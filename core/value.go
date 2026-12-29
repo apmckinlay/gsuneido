@@ -345,8 +345,10 @@ type MayLock struct {
 	concurrent bool
 }
 
+// SetConcurrent must not write if concurrent is already set
+// because then other threads may be reading it without locking.
 func (x *MayLock) SetConcurrent() {
-	x.concurrent = true
+	x.SetConc()
 }
 
 // SetConc returns true if it sets concurrent

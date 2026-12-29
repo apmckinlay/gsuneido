@@ -4,6 +4,7 @@
 package core_test
 
 import (
+	"sync"
 	"testing"
 
 	. "github.com/apmckinlay/gsuneido/core"
@@ -349,4 +350,61 @@ func TestCompileNamesOverwriteRepro(t *testing.T) {
 			})
 		}`
 	compile.Constant(src)
+}
+
+// callConcurrent calls a closure from several threads
+func callConcurrent(src string) {
+	c := new(Thread).Call(compile.Constant(src))
+	c.SetConcurrent()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			th := NewThread(nil, nil)
+			for i := range 1000 {
+				th.Call(c, IntVal(i))
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// TestClosure_ConcurrentParam should be run with -race.
+// x is shared with the nested block so it is moved to shared.
+func TestClosure_ConcurrentParam(t *testing.T) {
+	callConcurrent(`function () { return {|x| f = { x }; f() } }`)
+}
+
+// TestClosure_ConcurrentAssign should be run with -race.
+// It assigns new values after the closure is concurrent.
+func TestClosure_ConcurrentAssign(t *testing.T) {
+	callConcurrent(`function () {
+		ob = Object()
+		s = "x".Repeat(300)
+		return {|x|
+			if x % 100 is 0 { ob = Object() }
+			ob.Add(x)
+			s $= "x"
+			s.Size()
+			}
+		}`)
+}
+
+func TestClosure_SetConcurrentOnAssign(t *testing.T) {
+	test := func(src string) {
+		t.Helper()
+		var th Thread
+		c := th.Call(compile.Constant(src))
+
+		ob := &SuObject{}
+		th.Call(c, ob)
+		assert.T(t).This(ob.IsConcurrent()).Is(False)
+
+		c.SetConcurrent()
+		assert.T(t).This(ob.IsConcurrent()).Is(True)
+		ob = &SuObject{}
+		th.Call(c, ob)
+		assert.T(t).This(ob.IsConcurrent()).Is(True)
+	}
+	test(`function () { y = 0; return {|x| y = x } }`)
+	test(`function () { return {|x| f = { x }; f() } }`) // parameter
 }

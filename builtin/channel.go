@@ -120,5 +120,7 @@ func (*suChannel) Lookup(_ *Thread, method string) Value {
 }
 
 func (sc *suChannel) SetConcurrent() {
-	sc.concurrent = true
+	if !sc.concurrent { // don't write if already shared
+		sc.concurrent = true
+	}
 }

@@ -118,13 +118,18 @@ func (sc *suScanner) next() Value {
 	if sc.item.Token == tokens.Eof {
 		return sc
 	}
-	return sc.text()
+	return sc.text2()
 }
 
 func (sc *suScanner) text() Value {
 	if sc.Lock() {
 		defer sc.Unlock()
 	}
+	return sc.text2()
+}
+
+// text2 caller must lock
+func (sc *suScanner) text2() Value {
 	src := sc.lxr.Source()
 	from := sc.item.Pos
 	to := sc.lxr.Position()
