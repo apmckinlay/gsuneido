@@ -35,6 +35,9 @@ func NewDbmsClient(conn net.Conn) *dbmsClient {
 
 type muxSession struct {
 	*mux.ClientSession
+	// sandboxed and readOnly are the limits set on the server, see limit
+	sandboxed bool
+	readOnly  bool
 }
 
 func (dc *dbmsClient) NewSession() *muxSession {
@@ -46,9 +49,33 @@ func (dc *dbmsClient) NewSession() *muxSession {
 
 var _ IDbms = (*muxSession)(nil)
 
+// New inherits the limits, which costs a request if there are any
 func (ms *muxSession) New() IDbms {
-	cs := ms.NewClientSession()
-	return &muxSession{ClientSession: cs}
+	s := &muxSession{ClientSession: ms.NewClientSession()}
+	if ms.sandboxed || ms.readOnly {
+		s.limit(ms.sandboxed, ms.readOnly)
+	}
+	return s
+}
+
+// limit restricts the code that the server runs for this session,
+// and for sessions created from it. Limits can only be added, not removed.
+func (ms *muxSession) limit(sandboxed, readOnly bool) {
+	ms.PutCmd(commands.Limit).PutBool(sandboxed).PutBool(readOnly)
+	ms.Request()
+	ms.sandboxed = ms.sandboxed || sandboxed
+	ms.readOnly = ms.readOnly || readOnly
+}
+
+// SandboxServer makes the code that the server runs for a client session
+// sandboxed. It does nothing standalone, where the thread's sandbox applies.
+func SandboxServer(dbms IDbms) {
+	if ro, ok := dbms.(*DbmsReadOnly); ok {
+		dbms = ro.IDbms
+	}
+	if ms, ok := dbms.(*muxSession); ok {
+		ms.limit(true, false)
+	}
 }
 
 func (ms *muxSession) Admin(admin string, _ *Sviews, _ *Perms) {

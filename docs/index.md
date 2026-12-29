@@ -480,7 +480,7 @@ Each tool call runs on its own new Thread. Exceptions are caught and returned to
 
 Changes to library code require approval from the user. Creating, editing, and deleting code always ask, and show the before and after. The code is read again after the approval, inside the update transaction, and if it is no longer what the user approved then the change is refused.
 
-The execute tool can run any code. By default it runs with a read-only dbms (see dbms/readonly.go) and does not ask. If the model needs to make changes to the database it has to say so, and then it requires approval. The read-only dbms wraps the normal one and refuses update transactions, schema changes, dump and load, etc. This is not done with permissions because the client does not enforce those. On a client it also refuses ServerEval, other than a short list of functions, because the server does not know that the client is read-only.
+The execute tool can run any code. By default it runs with a read-only dbms (see dbms/readonly.go) and does not ask. If the model needs to make changes to the database it has to say so, and then it requires approval. The read-only dbms wraps the normal one and refuses update transactions, schema changes, dump and load, etc. This is not done with permissions because the client does not enforce those. On a client it also refuses ServerEval, other than a short list of functions, because the code would run on the server where it could make other kinds of changes. The session is also read-only on the server, for code that runs there e.g. functions and rules used by queries.
 
 The run test tool does not ask and is not read-only. This is acceptable because it only takes the name of an existing test, not code, and creating or modifying a test requires approval.
 
@@ -501,7 +501,7 @@ There is no central place where it is enforced. Each builtin that reaches outsid
 
 Anything that would run code on a thread that isn't sandboxed must also be refused. For example, Defer is refused because it runs its code on the main GUI thread.
 
-When running as a client, the sandbox only applies to the client. It is not passed to the server. So code that runs on the server is **not** sandboxed e.g. ServerEval, triggers, and functions and rules used by queries. The execute tool refuses most ServerEval by default, as described above, but other tools do not. Running standalone, this code is on the agent's own thread so it is sandboxed.
+When running as a client, some code runs on the server e.g. ServerEval, triggers, and functions and rules used by queries. The client tells the server (with the Limit command) that the tool's session is sandboxed, and sessions for threads that it starts inherit this. The root is a directory on the client, so on the server sandboxed code has no file access at all. Running standalone, this code is on the agent's own thread so the normal sandbox applies.
 
 # Database
 

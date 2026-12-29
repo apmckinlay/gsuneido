@@ -46,16 +46,17 @@ func _() {
 	_ = x[EndSession-35]
 	_ = x[Asof-36]
 	_ = x[GetBatch-37]
+	_ = x[Limit-38]
 }
 
-const _Command_name = "AbortAdminAuthCheckCloseCommitConnectionsCursorCursorsEraseExecStrategyFinalGetGetOneHeaderInfoKeysKillLibGetLibrariesLogOrderOutputQueryReadCountActionRewindSessionIdSizeTimestampTransactionTransactionsUpdateWriteCountEndSessionAsofGetBatch"
+const _Command_name = "AbortAdminAuthCheckCloseCommitConnectionsCursorCursorsEraseExecStrategyFinalGetGetOneHeaderInfoKeysKillLibGetLibrariesLogOrderOutputQueryReadCountActionRewindSessionIdSizeTimestampTransactionTransactionsUpdateWriteCountEndSessionAsofGetBatchLimit"
 
-var _Command_index = [...]uint8{0, 5, 10, 14, 19, 24, 30, 41, 47, 54, 59, 63, 71, 76, 79, 85, 91, 95, 99, 103, 109, 118, 121, 126, 132, 137, 146, 152, 158, 167, 171, 180, 191, 203, 209, 219, 229, 233, 241}
+var _Command_index = [...]uint8{0, 5, 10, 14, 19, 24, 30, 41, 47, 54, 59, 63, 71, 76, 79, 85, 91, 95, 99, 103, 109, 118, 121, 126, 132, 137, 146, 152, 158, 167, 171, 180, 191, 203, 209, 219, 229, 233, 241, 246}
 
 func (i Command) String() string {
-	idx := int(i) - 0
-	if i < 0 || idx >= len(_Command_index)-1 {
+	if i < 0 || i > 38 {
 		return "Command(" + strconv.FormatInt(int64(i), 10) + ")"
 	}
+	idx := uint64(i) - 0
 	return _Command_name[_Command_index[idx]:_Command_index[idx+1]]
 }

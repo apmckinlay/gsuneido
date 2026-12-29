@@ -39,6 +39,9 @@ func sandboxPath(th *core.Thread, op, name string) (string, error) {
 	if root == "" {
 		return name, nil
 	}
+	if root == core.NoFiles {
+		panic("sandbox: " + op + " disabled on the server")
+	}
 	if filepath.IsAbs(name) {
 		return "", fmt.Errorf("%s: absolute paths disabled in sandbox (%s)", op, name)
 	}

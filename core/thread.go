@@ -126,7 +126,8 @@ type thread2 struct {
 	dbms IDbms
 
 	// sandbox is the root directory if the thread is sandboxed, otherwise "".
-	// It can only be set when the thread is created, see ThreadContext,
+	// Other than for server workers (see SetSandbox)
+	// it can only be set when the thread is created, see ThreadContext,
 	// so code running on the thread can't get out of the sandbox.
 	sandbox string
 
@@ -204,6 +205,15 @@ func (ctx ThreadContext) SetConcurrent() {
 // Sandbox returns the root directory if the thread is sandboxed, otherwise ""
 func (th *Thread) Sandbox() string {
 	return th.sandbox
+}
+
+// NoFiles is the sandbox on a server for sandboxed client threads.
+// It allows no file access at all, see builtin/sandbox.go
+const NoFiles = "no files"
+
+// SetSandbox is for dbms server workers, which are reused
+func (th *Thread) SetSandbox(root string) {
+	th.sandbox = root
 }
 
 func setup(th *Thread) *Thread {

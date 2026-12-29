@@ -16,19 +16,27 @@ import (
 // It works the same standalone or client, unlike Perms which the client
 // does not enforce. It is meant to stop accidental damage, for example
 // from code run by the AI agent's execute tool, not a determined attack.
+//
+// A client session is also made read-only on the server,
+// for code that runs there e.g. functions, rules, and triggers.
 type DbmsReadOnly struct {
 	IDbms
 }
 
 var _ IDbms = (*DbmsReadOnly)(nil)
 
-// ReadOnly returns a read-only wrapper around dbms (nil stays nil)
+// ReadOnly returns a read-only wrapper around dbms (nil stays nil).
+// For a client, it permanently makes the session read-only on the server
+// so it should be a new session, not one that is shared.
 func ReadOnly(dbms IDbms) IDbms {
 	if dbms == nil {
 		return nil
 	}
 	if ro, ok := dbms.(*DbmsReadOnly); ok {
 		return ro
+	}
+	if ms, ok := dbms.(*muxSession); ok {
+		ms.limit(false, true)
 	}
 	return &DbmsReadOnly{IDbms: dbms}
 }
@@ -59,8 +67,8 @@ func (*DbmsReadOnly) Auth(*Thread, Value) bool {
 }
 
 // readOnlyExec is the functions that a read-only client can run on the server.
-// The server does not know that the client is read-only
-// so these must not make changes.
+// The session is also read-only on the server (see cmdLimit)
+// but other changes are not prevented so these must not make any.
 var readOnlyExec = map[string]bool{
 	// builtin
 	"Database.Schema":     true,

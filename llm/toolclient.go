@@ -58,6 +58,8 @@ type localTool struct {
 
 // ToolClient provides a direct local interface to tool handlers.
 type ToolClient struct {
+	// thread is just the parent for tool threads. It must not make requests
+	// because it is never closed, so it would leak a server session.
 	thread      *core.Thread
 	tools       []localTool
 	openAITools []Tool
@@ -101,18 +103,24 @@ func NewToolClient(parent *core.Thread, sandbox string) (*ToolClient, error) {
 
 type toolThreadKey struct{}
 
+// toolThread returns a new thread for a tool call. The caller must Close it.
+// If it is sandboxed, that also applies to the code it runs on the server.
 func toolThread(ctx context.Context) *core.Thread {
 	parent, _ := ctx.Value(toolThreadKey{}).(*core.Thread)
-	return parent.NewChild()
+	th := parent.NewChild()
+	if th.Sandbox() != "" && parent.Context().Dbms != nil {
+		dbms.SandboxServer(th.Dbms())
+	}
+	return th
 }
 
 // readOnlyToolThread is like toolThread but the new thread's dbms is
 // read-only, so code it runs (and threads it starts) can't change the database.
 func readOnlyToolThread(ctx context.Context) *core.Thread {
-	parent, _ := ctx.Value(toolThreadKey{}).(*core.Thread)
-	tc := parent.Context()
-	tc.Dbms = dbms.ReadOnly(tc.Dbms)
-	return tc.NewThread()
+	th := toolThread(ctx)
+	// the thread has its own session so this doesn't affect the parent
+	th.SetDbms(dbms.ReadOnly(th.SetDbms(nil))) // may be nil
+	return th
 }
 
 func (c *ToolClient) getTool(name string) (localTool, bool) {

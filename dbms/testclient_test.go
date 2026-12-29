@@ -206,3 +206,69 @@ func TestClientAbortAfterEnd(t *testing.T) {
 	assert.T(t).This(count()).Is(1)
 	assert.T(t).This(dbmsLocal.Transactions().Size()).Is(0)
 }
+
+func TestLimitSession(t *testing.T) {
+	assert := assert.T(t)
+	prevDate := options.BuiltDate
+	options.BuiltDate = "Dec 29 2020 12:34"
+	defer func() { options.BuiltDate = prevDate }()
+	defer Global.UnloadAll()
+	Global.TestDef("Auth", &SuBuiltinRaw{
+		Fn: func(th *Thread, _ *ArgSpec, _ []Value) Value {
+			p := th.NewPerms()
+			p.AddTable("*", "write")
+			p.AddServerEval("*")
+			return True
+		},
+		ParamSpec: ParamSpecAt})
+	Global.TestDef("SrvSandbox", &SuBuiltinRaw{
+		Fn: func(th *Thread, _ *ArgSpec, _ []Value) Value {
+			return SuStr(th.Sandbox())
+		},
+		ParamSpec: ParamSpecAt})
+	Global.TestDef("SrvUpdate", &SuBuiltinRaw{
+		Fn: func(th *Thread, _ *ArgSpec, _ []Value) Value {
+			th.Dbms().Transaction(true, th.Perms()).Abort()
+			return True
+		},
+		ParamSpec: ParamSpecAt})
+	db := db19.CreateDb(stor.HeapStor(8192))
+	db19.StartConcur(db, 50*time.Millisecond)
+	defer db.Close()
+	client, cleanup := TestClient(NewDbmsLocal(db))
+	defer cleanup()
+
+	sandbox := func(ms IDbms) string {
+		return ToStr(ms.Exec(nil, SuObjectOf(SuStr("SrvSandbox"))))
+	}
+	update := func(ms IDbms) {
+		ms.Exec(nil, SuObjectOf(SuStr("SrvUpdate")))
+	}
+
+	ms := client.New().(*muxSession)
+	assert.This(sandbox(ms)).Is("")
+	update(ms)
+	SandboxServer(ms)
+	assert.This(sandbox(ms)).Is(NoFiles)
+	update(ms)
+	ReadOnly(ms)
+	ms.limit(false, false) // can't be turned off
+	assert.This(sandbox(ms)).Is(NoFiles)
+	assert.This(func() { update(ms) }).Panics("not allowed (read-only)")
+
+	// new sessions inherit the limits
+	ms = client.New().(*muxSession)
+	SandboxServer(ms)
+	assert.This(sandbox(ms.New())).Is(NoFiles)
+	update(ms.New())
+	ro := ReadOnly(client.New())
+	child := ro.New().(*DbmsReadOnly).IDbms // without the client check
+	assert.This(sandbox(child)).Is("")
+	assert.This(func() { update(child) }).Panics("not allowed (read-only)")
+	SandboxServer(ro)
+	assert.This(sandbox(ro.New().(*DbmsReadOnly).IDbms)).Is(NoFiles)
+
+	// other sessions on the same connection are not affected
+	assert.This(sandbox(client)).Is("")
+	update(client)
+}

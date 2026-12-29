@@ -46,4 +46,5 @@ const (
 	EndSession
 	Asof
 	GetBatch
+	Limit
 )

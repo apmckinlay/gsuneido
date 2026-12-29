@@ -69,6 +69,12 @@ type serverSession struct {
 	mux.ReadBuf
 	// id is primarily used as a key to store the set of sessions in a map
 	id uint32
+	// sandboxed and readOnly are set by cmdLimit and never cleared.
+	// They apply to code that runs on the server for this session
+	// e.g. ServerEval, triggers, and functions and rules used by queries.
+	// The client is responsible for what it does directly, see DbmsReadOnly.
+	sandboxed bool
+	readOnly  bool
 }
 
 type intSet map[int]struct{}
@@ -231,7 +237,16 @@ func doRequest(wb *mux.WriteBuf, th *Thread, id uint64, req []byte) {
 	th.SetSession(ss.sessionId.Load())
 	th.SetSviews(&sc.Sviews)
 	th.SetPerms(sc.perms.Load())
-	th.SetDbms(sc.dbms)
+	if ss.readOnly {
+		th.SetDbms(ReadOnly(sc.dbms))
+	} else {
+		th.SetDbms(sc.dbms)
+	}
+	if ss.sandboxed {
+		th.SetSandbox(NoFiles)
+	} else {
+		th.SetSandbox("") // workers are reused
+	}
 	ss.thread = th
 	ss.request()
 }
@@ -1017,6 +1032,15 @@ func cmdWriteCount(ss *serverSession) {
 	ss.PutBool(true).PutInt(0) //TODO
 }
 
+// cmdLimit can only add limits, not remove them
+func cmdLimit(ss *serverSession) {
+	sandboxed := ss.GetBool()
+	readOnly := ss.GetBool()
+	ss.sandboxed = ss.sandboxed || sandboxed
+	ss.readOnly = ss.readOnly || readOnly
+	ss.PutBool(true)
+}
+
 type command func(ss *serverSession)
 
 var cmds = []command{ // order must match commmands.go
@@ -1058,9 +1082,10 @@ var cmds = []command{ // order must match commmands.go
 	cmdEndSession,
 	cmdAsof,
 	cmdGetBatch,
+	cmdLimit,
 	nil,
 }
 
 func init() {
-	assert.That(cmds[commands.GetBatch] != nil && cmds[commands.GetBatch+1] == nil)
+	assert.That(cmds[commands.Limit] != nil && cmds[commands.Limit+1] == nil)
 }
