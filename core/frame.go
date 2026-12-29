@@ -189,6 +189,23 @@ func (fr *Frame) setSharedSlot(idx int, val Value) {
 
 // Shared holds the shared variable storage for closures.
 // It supports concurrent access when the concurrent flag is set.
+//
+// LIMITATION: There is one Shared per call of the outer function,
+// NOT one per call of a block. So if a block parameter (or a variable local
+// to a block) is used by a nested block, then all calls of the block
+// use the same variable. Recursive or concurrent calls will overwrite
+// each other's value, and nested blocks kept from earlier calls
+// will see the value from the latest call. For example:
+//
+//	f = {|n| g = { n }; if n > 0 { f(n - 1) }; g() }
+//	f(3) // returns 0, not 3
+//
+// Parameters and variables that are not used by a nested block are ok
+// because they are on the stack, separate for each call.
+//
+// This is accepted because it is very rare in practice. If it becomes a problem,
+// it would be better to detect it and make it illegal
+// than to add the complexity and overhead to support it.
 type Shared struct {
 	values []Value
 	MayLock

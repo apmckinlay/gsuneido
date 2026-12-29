@@ -23,6 +23,8 @@
 		- [Passing Arguments to Parameters](#passing-arguments-to-parameters)
 		- [Multiple Return Values](#multiple-return-values)
 		- [Closures](#closures)
+			- [Closure Implementation](#closure-implementation)
+			- [Closure Limitations](#closure-limitations)
 	- [Iterators and Sequences](#iterators-and-sequences)
 - [Compiler](#compiler)
 	- [Byte Code](#byte-code)
@@ -321,7 +323,51 @@ Functions can return multiple values e.g. `return a, b`. The values are passed b
 
 ### Closures
 
-A block that shares variables with its containing function is compiled as a closure. The shared variables are stored separately from the local variables, on the heap. See [Closures](Closures.md) and [Closure Changes](Closure_Changes.md).
+A block that shares variables with its containing function is compiled as a closure. So is a block that uses `this` or `super`, or contains a `return`, and any block that contains a closure. Other blocks are compiled as regular functions.
+
+#### Closure Implementation
+
+See compile/ast/blocks.go, core/frame.go, and core/suclosure.go
+
+Originally, closures captured all the locals of the containing function, and concurrent closures each got their own copy, so changes made by one were not seen by the others. This was replaced in February 2026. Now, only the variables that are actually shared are captured, and they are captured by reference.
+
+- Local variables, including parameters, are on the thread's stack. Each call of a function or block has its own.
+- Shared variables are in a Shared struct on the heap. One is allocated for each call of a function that contains blocks with shared variables. It is used by the function and all the blocks within it, including nested blocks. So a change made by one is seen by all of them, and the variables can outlive the call that created them.
+
+There are no separate op codes for shared variables. Instead, the variable's slot number says where it is. Slots 0 to 191 are locals and slots 192 to 255 (SharedSlotStart and up) are shared. Op codes access variables with the Frame getSlot, setSlot, and getSetSlot methods, which check the slot number. getSlot and setSlot are small enough that this check is inlined. The slot numbers also mean a function is limited to 192 local and 64 shared variables. (The disassembler marks shared variables with ^)
+
+The compiler assigns the slots in ast.Blocks, an extra pass over the AST that is only done for functions containing blocks:
+
+1. Collect the variables for the outer function and each block. Parameters get the first slots.
+2. For each block, look for its variables in the enclosing blocks and function. The ones that are found are given shared slots, the same slot in each. Block parameters are not looked up since they are new variables that hide outer ones. Dynamic (\_name) variables are never shared.
+3. The remaining variables get local slots, following the parameters.
+
+Variables are only shared between a block and the scopes that contain it. If sibling blocks use the same variable name, but the containing function does not, then they are separate variables. To share a variable between siblings, reference it in the containing function.
+
+At runtime:
+
+- Thread.invoke allocates the Shared when a function is called. The Closure op code creates an SuClosure with a reference to the Shared of the current frame. Thread.invokeClosure runs the closure with that same Shared.
+- Arguments are always passed on the stack, so parameters that are shared are copied to the Shared at the start of the call (moveLocalsToShared).
+- An SuClosure also has the `this` of the function that created it, and a reference to the outer function's frame, which is used to implement `return` from a block.
+
+If a closure is made concurrent, then its Shared is concurrent. As with other values, accesses are then locked, and values assigned to the shared variables are set to concurrent. Compound assignments like `n += 1` are done under a single lock, so they are atomic.
+
+For more background see [Closure Changes](Closure_Changes.md). [Closures](Closures.md) describes the original implementation.
+
+#### Closure Limitations
+
+There is one Shared per call of the outer function, not one per call of a block. So if a block parameter (or a variable local to a block) is used by a nested block, all the calls of the block use the same variable. For example, this returns 0, not 3:
+
+```
+f = {|n| g = { n }; if n > 0 { f(n - 1) }; g() }
+f(3)
+```
+
+The same thing happens if the block is called by several threads at once, or if nested blocks are kept and used after the block is called again. Parameters and variables that are not used by a nested block do not have this problem. Neither do functions, because each call of a function gets its own Shared.
+
+This is a known limitation. It is very rare in practice. If it becomes a problem, it would be better to detect it and make it illegal than to add the complexity and overhead to support it.
+
+Similarly, a block created in a loop does not get its own copy of the variables each time around the loop. All the instances see the current values. This is mostly a problem with threads, so Thread and WaitGroup give a warning if they are passed more than one instance of the same block and its shared variables have been modified since they became concurrent. This does not detect recursion, or passing the same instance more than once.
 
 ## Iterators and Sequences
 
