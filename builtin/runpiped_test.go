@@ -4,8 +4,16 @@
 package builtin
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/apmckinlay/gsuneido/compile"
+	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/util/assert"
 )
 
@@ -35,4 +43,68 @@ func TestSplitCommand(t *testing.T) {
 	test(`"quoted cmd" arg`, []string{"quoted cmd", "arg"})
 	test(`cmd "last arg"`, []string{"cmd", "last arg"})
 	test(`"only quoted"`, []string{"only quoted"})
+}
+
+// TestRunPipedClose checks that closing without ExitValue
+// does not leave a zombie process, and does not wait for or kill the process
+func TestRunPipedClose(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sh, and Windows does not have zombie processes")
+	}
+	assert := assert.T(t)
+	file := filepath.Join(t.TempDir(), "test.txt")
+	n := nRunPiped.Load()
+	// call runs src, which must return the process id
+	call := func(src string) int {
+		t.Helper()
+		result := (&Thread{}).Call(compile.Constant("function (file) {"+src+"}"),
+			StrVal(file))
+		assert.This(nRunPiped.Load()).Is(n)
+		pid, err := strconv.Atoi(AsStr(result))
+		assert.This(err).Is(nil)
+		return pid
+	}
+	// reaped waits for the process to be completely gone.
+	// Signal succeeds for a zombie.
+	reaped := func(pid int) {
+		t.Helper()
+		for range 500 {
+			p, err := os.FindProcess(pid)
+			if err != nil || p.Signal(syscall.Signal(0)) != nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("process was not reaped")
+	}
+
+	reaped(call(`p = RunPiped("sh", "-c", "echo $$")
+		pid = p.Readline()
+		p.Close()
+		return pid`))
+	reaped(call(`RunPiped("sh", "-c", "echo $$", block: {|p| pid = p.Readline() })
+		return pid`))
+	reaped(call(`try
+			RunPiped("sh", "-c", "echo $$",
+				block: {|p| pid = p.Readline(); throw "oops" })
+		catch (e)
+			if e is "oops"
+				return pid`))
+	reaped(call(`RunPiped("sh", "-c", "echo $$; exit 3",
+			block: {|p| pid = p.Readline(); x = p.ExitValue() })
+		return x is 3 ? pid : false`))
+
+	// Close while the process is still running
+	pid := call(`p = RunPiped("sh", "-c",
+			"echo $$; read x; sleep .5; echo $x >'" $ file $ "'")
+		pid = p.Readline()
+		p.Writeline("hello")
+		p.Close()
+		return pid`)
+	_, err := os.Stat(file)
+	assert.Msg("Close should not wait").That(os.IsNotExist(err))
+	reaped(pid)
+	s, err := os.ReadFile(file)
+	assert.This(err).Is(nil)
+	assert.This(string(s)).Is("hello\n")
 }

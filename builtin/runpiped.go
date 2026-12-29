@@ -100,6 +100,8 @@ func SplitCommand(s string) []string {
 	}
 }
 
+// close does not wait for the process (it may run indefinitely) 
+// or kill it (it may still be handling its input).
 func (rp *suRunPiped) close() {
 	if rp.r == nil {
 		return
@@ -111,7 +113,9 @@ func (rp *suRunPiped) close() {
 		rp.w.Close()
 		rp.w = nil
 	}
-	rp.cmd.Process.Release()
+	if rp.cmd.ProcessState == nil { // ExitValue not called
+		go rp.cmd.Wait() // when it exits, else it stays a zombie on Unix
+	}
 }
 
 // Value ------------------------------------------------------------
