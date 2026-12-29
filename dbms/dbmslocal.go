@@ -167,8 +167,7 @@ func (*DbmsLocal) Exec(th *Thread, v Value) Value {
 	if p := th.Perms(); !p.ServerEvalAllowed(fname) {
 		panic("ServerEval: not permitted: " + fname)
 	}
-	perms := th.SetPerms(AllPerms)
-	defer th.SetPerms(perms)
+	defer th.RaisePerms()()
 	if before, after, ok := strings.Cut(fname, "."); ok {
 		ob := Global.GetName(th, before)
 		m := after

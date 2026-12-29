@@ -109,6 +109,10 @@ type thread1 struct {
 
 	// permissions for this thread
 	perms *Perms
+
+	// callerPerms is the permissions of the code that called ServerEval
+	// or invoked a trigger, while perms is raised to AllPerms, see RaisePerms and GrantedPerms
+	callerPerms *Perms
 }
 
 // thread2 is the non-reset-able part of Thread
@@ -159,8 +163,10 @@ func (th *Thread) NewChild() *Thread {
 type ThreadContext struct {
 	Suneido *SuneidoObject
 	Perms   *Perms
-	Dbms    IDbms
-	Sviews  *Sviews
+	// CallerPerms is only used while Perms is raised, see GrantedPerms
+	CallerPerms *Perms
+	Dbms        IDbms
+	Sviews      *Sviews
 	// Sandbox is the root directory for sandboxed threads, otherwise ""
 	Sandbox string
 }
@@ -169,11 +175,12 @@ type ThreadContext struct {
 // It has no side effects so it can be called more than once.
 func (th *Thread) Context() ThreadContext {
 	return ThreadContext{
-		Suneido: th.Suneido.Load(),
-		Perms:   th.perms,
-		Dbms:    th.dbms,
-		Sviews:  th.sv,
-		Sandbox: th.sandbox,
+		Suneido:     th.Suneido.Load(),
+		Perms:       th.perms,
+		CallerPerms: th.callerPerms,
+		Dbms:        th.dbms,
+		Sviews:      th.sv,
+		Sandbox:     th.sandbox,
 	}
 }
 
@@ -186,6 +193,7 @@ func (ctx ThreadContext) NewThread() *Thread {
 		th.Suneido.Store(ctx.Suneido)
 	}
 	th.perms = ctx.Perms
+	th.callerPerms = ctx.CallerPerms
 	th.sv = ctx.Sviews
 	th.sandbox = ctx.Sandbox
 	if ctx.Dbms != nil {
@@ -293,6 +301,29 @@ func (th *Thread) SetPerms(p *Perms) *Perms {
 }
 
 func (th *Thread) Perms() *Perms {
+	return th.perms
+}
+
+// RaisePerms gives the thread AllPerms and returns a function to undo it.
+// It is used by ServerEval and triggers (rather than SetPerms)
+// so that GrantedPerms still returns the original permissions.
+func (th *Thread) RaisePerms() (restore func()) {
+	perms, callerPerms := th.perms, th.callerPerms
+	th.callerPerms = th.GrantedPerms() // handles nested ServerEval
+	th.perms = AllPerms
+	return func() {
+		th.perms, th.callerPerms = perms, callerPerms
+	}
+}
+
+// GrantedPerms returns the permissions the session was granted by Auth.
+// This is the same as Perms except inside ServerEval and triggers,
+// where Perms is AllPerms.
+// It must be used when permissions are saved to give to another session.
+func (th *Thread) GrantedPerms() *Perms {
+	if th.perms == AllPerms && th.callerPerms != nil {
+		return th.callerPerms
+	}
 	return th.perms
 }
 

@@ -121,3 +121,41 @@ func TestThreadClearUnused(t *testing.T) {
 		assert.That(fr.fn == nil && fr.this == nil && fr.locals == nil)
 	}
 }
+
+func TestThreadRaisePerms(t *testing.T) {
+	assert := assert.T(t)
+	th := &Thread{}
+	p := &Perms{}
+	th.SetPerms(p)
+	assert.That(th.GrantedPerms() == p)
+
+	restore := th.RaisePerms()
+	assert.That(th.Perms() == AllPerms)
+	assert.That(th.GrantedPerms() == p)
+
+	restore2 := th.RaisePerms() // nested
+	assert.That(th.Perms() == AllPerms)
+	assert.That(th.GrantedPerms() == p)
+	restore2()
+	assert.That(th.Perms() == AllPerms)
+	assert.That(th.GrantedPerms() == p)
+
+	// child threads are the same
+	child := th.NewChild()
+	assert.That(child.Perms() == AllPerms)
+	assert.That(child.GrantedPerms() == p)
+
+	// Auth inside ServerEval
+	p2 := &Perms{}
+	th.SetPerms(p2)
+	assert.That(th.GrantedPerms() == p2)
+	th.SetPerms(AllPerms)
+
+	restore()
+	assert.That(th.Perms() == p)
+	assert.That(th.GrantedPerms() == p)
+
+	// without RaisePerms
+	th.SetPerms(AllPerms)
+	assert.That(th.GrantedPerms() == AllPerms)
+}

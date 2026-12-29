@@ -4,6 +4,7 @@
 package core
 
 import (
+	"maps"
 	"sync"
 
 	"github.com/apmckinlay/gsuneido/core/trace"
@@ -17,7 +18,7 @@ import (
 type Perms struct {
 	serverEval map[string]struct{}
 	table      map[string]TablePerm
-	lock       sync.Mutex // guards table
+	lock       sync.Mutex // guards table, and Clone while Auth is building
 	schema     SchemaPerm
 }
 
@@ -71,7 +72,24 @@ func (p *Perms) SetSchema(rights string) {
 	default:
 		panic("invalid schema rights")
 	}
+	p.lock.Lock()
+	defer p.lock.Unlock()
 	p.schema = sp
+}
+
+// Clone returns an independent, modifiable copy, even of AllPerms.
+// The copy of nil has no permissions.
+func (p *Perms) Clone() *Perms {
+	if p == nil {
+		return &Perms{}
+	}
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	return &Perms{
+		serverEval: maps.Clone(p.serverEval),
+		table:      maps.Clone(p.table),
+		schema:     p.schema,
+	}
 }
 
 // AddTable adds a table and its associated rights to the permissions.
@@ -105,6 +123,8 @@ func (p *Perms) AddServerEval(name string) {
 	if p == AllPerms {
 		return
 	}
+	p.lock.Lock()
+	defer p.lock.Unlock()
 	if p.serverEval == nil {
 		p.serverEval = make(map[string]struct{})
 	}

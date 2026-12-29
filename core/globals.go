@@ -128,10 +128,9 @@ var _ = AddInfo("core.lastGlobals", func() string {
 	return sb.String()
 })
 
-// TestDef sets a global for tests.
-// WARNING: no locking
+// TestDef sets a global for tests. It can be undone with UnloadAll.
 func (typeGlobal) TestDef(name string, val Value) {
-	g.values[Global.Num(name)] = val
+	Global.SetName(name, val)
 }
 
 // Num returns the global number for a name

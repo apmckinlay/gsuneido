@@ -68,12 +68,12 @@ func suRec(rec Record, hdr *Header, tran *SuTran) Value {
 func callTrigger(th *Thread, fn Value, name string, tran *SuTran,
 	oldrec, newrec Value) {
 	// run trigger with all permissions
-	perms := th.SetPerms(AllPerms)
+	restorePerms := th.RaisePerms()
 	newPerms := th.SetNewPerms(nil)
 	trPerms := tran.SetPerms(AllPerms)
 	defer func() {
 		tran.SetPerms(trPerms)
-		th.SetPerms(perms)
+		restorePerms()
 		th.SetNewPerms(newPerms)
 		if e := recover(); e != nil {
 			WrapPanic(th, e, name)

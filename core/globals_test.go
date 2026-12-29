@@ -20,3 +20,12 @@ func TestGlobals(t *testing.T) {
 	assert(Global.Name(foo)).Is("foo")
 	assert(Global.Name(foo + 1)).Is("bar")
 }
+
+func TestGlobalTestDefUnloadAll(t *testing.T) {
+	assert := assert.T(t)
+	Global.UnloadAll() // so it is already marked as cleared
+	Global.TestDef("TestDefUnloadAll", True)
+	assert.This(Global.GetIfPresent("TestDefUnloadAll")).Is(True)
+	Global.UnloadAll()
+	assert.That(Global.GetIfPresent("TestDefUnloadAll") == nil)
+}

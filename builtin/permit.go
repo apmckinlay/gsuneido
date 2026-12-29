@@ -90,19 +90,25 @@ func perm_None(th *Thread, _ []Value) Value {
 	return nil
 }
 
+// Permit.Get returns the permissions granted to the session.
+// Inside ServerEval and triggers this is the caller's permissions, not AllPerms.
+// Otherwise, a token from e.g. ServerEval("Auth.Token") would allow everything.
 var _ = staticMethod(perm_Get, "()")
 
 func perm_Get(th *Thread, _ []Value) Value {
-	return suPerms{perms: th.Perms()}
+	return suPerms{perms: th.GrantedPerms()}
 }
 
+// Permit.Set replaces the permissions with a copy of ones from Permit.Get.
+// It must be a copy because the original may be in use by another session
+// and Auth can modify the permissions after Set.
 var _ = staticMethod(perm_Set, "(perms) :void")
 
 func perm_Set(th *Thread, args []Value) Value {
 	if th.NewPerms() == nil {
 		panic("Permit.Set can only be called from Auth")
 	}
-	perms := args[0].(suPerms).perms
+	perms := args[0].(suPerms).perms.Clone()
 	th.SetPerms(perms)
 	th.SetNewPerms(perms)
 	return nil

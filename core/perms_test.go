@@ -92,3 +92,33 @@ func BenchmarkTableActAllowed(b *testing.B) {
 		})
 	})
 }
+
+func TestPermsClone(t *testing.T) {
+	assert := assert.T(t)
+	p := &Perms{}
+	p.AddServerEval("Foo")
+	p.AddTable("foo", "read")
+	p.SetSchema("create")
+	c := p.Clone()
+	assert.True(c.ServerEvalAllowed("Foo"))
+	assert.True(c.TableActAllowed("foo", PermRead))
+	assert.False(c.TableActAllowed("foo", PermWrite))
+	assert.True(c.SchemaActAllowed(PermCreate))
+	c.None()
+	assert.True(p.ServerEvalAllowed("Foo"))
+	assert.True(p.TableActAllowed("foo", PermRead))
+	assert.True(p.SchemaActAllowed(PermCreate))
+
+	// a copy of AllPerms allows everything, but can be restricted
+	c = AllPerms.Clone()
+	assert.True(c.ServerEvalAllowed("Foo"))
+	assert.True(c.TableActAllowed("foo", PermWrite))
+	assert.True(c.SchemaActAllowed(PermUpdate))
+	c.AddTable("foo", "")
+	assert.False(c.TableActAllowed("foo", PermRead))
+	assert.True(AllPerms.TableActAllowed("foo", PermWrite))
+
+	c = (*Perms)(nil).Clone()
+	assert.False(c.ServerEvalAllowed("Foo"))
+	assert.False(c.TableActAllowed("foo", PermRead))
+}
