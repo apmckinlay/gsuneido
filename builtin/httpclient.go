@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/apmckinlay/gsuneido/core"
@@ -34,6 +35,17 @@ var _ = builtin(HttpsClient, `(method :string, url :string,
 // HttpsClient makes an HTTPS request using the embedded cert
 func HttpsClient(th *Thread, args []Value) Value {
 	guardSandbox(th, "HttpsClient")
+	url := ToStr(args[1])
+	if len(url) < 8 || !strings.EqualFold(url[:8], "https://") {
+		panic("HttpsClient: URL must start with 'https://', got " + url)
+	}
+	return httpRequest(th, httpsClient(), args)
+}
+
+// httpsClient returns the client shared by all HttpsClient calls.
+// It must be shared for connections to be reused,
+// because each http.Transport has its own pool of idle connections.
+var httpsClient = sync.OnceValue(func() *http.Client {
 	caCertPool := x509.NewCertPool()
 	ok := caCertPool.AppendCertsFromPEM(dbms.ServerCert)
 	if !ok {
@@ -43,22 +55,18 @@ func HttpsClient(th *Thread, args []Value) Value {
 	if err != nil {
 		panic("Failed to load embedded client key pair: " + err.Error())
 	}
-	config := &tls.Config{
-		RootCAs:      caCertPool,
-		ServerName:   "localhost", // Must match CN or SAN
-		Certificates: []tls.Certificate{cert},
-	}
-	client := &http.Client{
+	return &http.Client{
 		Transport: &http.Transport{
-			TLSClientConfig: config,
+			TLSClientConfig: &tls.Config{
+				RootCAs:      caCertPool,
+				ServerName:   "localhost", // Must match CN or SAN
+				Certificates: []tls.Certificate{cert},
+			},
+			// the default is no limit
+			IdleConnTimeout: 90 * time.Second, // same as http.DefaultTransport
 		},
 	}
-	url := ToStr(args[1])
-	if len(url) < 8 || !strings.EqualFold(url[:8], "https://") {
-		panic("HttpsClient: URL must start with 'https://', got " + url)
-	}
-	return httpRequest(th, client, args)
-}
+})
 
 func httpRequest(th *Thread, client *http.Client, args []Value) Value {
 	method := ToStr(args[0])
