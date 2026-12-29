@@ -265,10 +265,69 @@ func TestLimitSession(t *testing.T) {
 	child := ro.New().(*DbmsReadOnly).IDbms // without the client check
 	assert.This(sandbox(child)).Is("")
 	assert.This(func() { update(child) }).Panics("not allowed (read-only)")
+
+	// a closed session can't be used to get around the limits
+	// but new sessions from it still inherit them
+	ms.CloseConn()
+	assert.This(func() { sandbox(ms) }).Panics("session has ended")
+	assert.This(sandbox(ms.New())).Is(NoFiles)
+
 	SandboxServer(ro)
 	assert.This(sandbox(ro.New().(*DbmsReadOnly).IDbms)).Is(NoFiles)
 
 	// other sessions on the same connection are not affected
 	assert.This(sandbox(client)).Is("")
 	update(client)
+}
+
+type panicTran struct {
+	ITran
+}
+
+func (panicTran) Abort() string {
+	panic("test abort panic")
+}
+
+// TestEndSessionPanic checks that the server does not respond to EndSession,
+// even if it fails, because that would close the client's connection
+func TestEndSessionPanic(t *testing.T) {
+	prevDate := options.BuiltDate
+	options.BuiltDate = "Dec 29 2020 12:34"
+	defer func() { options.BuiltDate = prevDate }()
+	defer Global.UnloadAll()
+	Global.TestDef("Auth", &SuBuiltinRaw{
+		Fn: func(*Thread, *ArgSpec, []Value) Value {
+			return True
+		},
+		ParamSpec: ParamSpecAt})
+	db := db19.CreateDb(stor.HeapStor(8192))
+	db19.StartConcur(db, 50*time.Millisecond)
+	defer db.Close()
+	client, cleanup := TestClient(NewDbmsLocal(db))
+	defer cleanup()
+
+	ms := client.New().(*muxSession)
+	ms.Libraries()
+	id := ms.Id()
+	find := func() *serverSession {
+		serverConnsLock.Lock()
+		defer serverConnsLock.Unlock()
+		for _, sc := range serverConns {
+			sc.sessionsLock.Lock()
+			ss := sc.sessions[id]
+			sc.sessionsLock.Unlock()
+			if ss != nil {
+				return ss
+			}
+		}
+		return nil
+	}
+	find().trans[999] = panicTran{}
+	ms.CloseConn()
+	for i := 0; i < 100 && find() != nil; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.T(t).That(find() == nil)
+	time.Sleep(50 * time.Millisecond) // time for an incorrect response
+	client.Libraries()                // the connection still works
 }

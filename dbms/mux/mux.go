@@ -95,6 +95,8 @@ type ClientSession struct {
 	// used is only accessed by the goroutine using this session,
 	// which is the same assumption as WriteBuf.
 	used bool
+	// ended is set by EndSession, also only accessed by that goroutine
+	ended bool
 	ReadWrite
 }
 
@@ -115,6 +117,9 @@ func (cs *ClientSession) PutCmd(cmd commands.Command) *WriteBuf {
 // initSession allocates the session id and registers the response channel.
 // The lock guards the shared rchs map, not cs.used.
 func (cs *ClientSession) initSession() {
+	if cs.ended {
+		panic("dbms client: session has ended")
+	}
 	if cs.used {
 		return
 	}
@@ -131,12 +136,20 @@ func (cs *ClientSession) initSession() {
 // EndSession ends the session. If the session was never used
 // (no command was written) nothing is sent, since the server has
 // no session state to clean up.
+// The response channel is removed so any late response will be ignored.
+// Using the session after this is an error. It must not start a new one
+// because that would not have the same state on the server e.g. sandboxed.
 func (cs *ClientSession) EndSession() {
-	if !cs.used {
+	if !cs.used || cs.ended {
+		cs.ended = true
 		return
 	}
 	cs.PutCmd(commands.EndSession)
 	cs.WriteBuf.EndMsg()
+	cs.ended = true
+	cs.cc.lock.Lock()
+	defer cs.cc.lock.Unlock()
+	delete(cs.cc.rchs, cs.WriteBuf.id)
 }
 
 // NewClientSession creates a new ClientSession on the same connection
@@ -254,16 +267,18 @@ func (cc *ClientConn) client(id uint32, data []byte) {
 		}
 		core.Fatal("lost connection:", cc.err.Load())
 	}
-	cc.getrch(id) <- data
+	if ch := cc.getrch(id); ch != nil {
+		ch <- data
+	} else if id == 0 || id > cc.nextSession.Load() {
+		cc.Close()
+		core.Fatal("lost connection: response for invalid session", id)
+	}
+	// else ignore a late response for a session that has ended
 }
 
+// getrch returns nil if there is no such session, or it has ended
 func (cc *ClientConn) getrch(id uint32) respch {
 	cc.lock.Lock()
 	defer cc.lock.Unlock()
-	ch, ok := cc.rchs[id]
-	if !ok {
-		cc.err.Store("no chan for id")
-		cc.Close()
-	}
-	return ch
+	return cc.rchs[id]
 }

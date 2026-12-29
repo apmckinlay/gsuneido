@@ -183,10 +183,12 @@ func TestLazySession(t *testing.T) {
 
 	// ending an unused session sends nothing and allocates nothing
 	session.EndSession()
+	assert.T(t).This(func() { session.PutCmd(0) }).Panics("session has ended")
 	assert.T(t).That(client.nextSession.Load() == 0)
 	assert.T(t).That(len(client.rchs) == 0)
 
 	// the first command allocates the session id, buffer, and channel
+	session = client.NewClientSession()
 	session.PutCmd(0)
 	assert.T(t).That(session.used)
 	assert.T(t).That(session.id == 1)
@@ -196,4 +198,76 @@ func TestLazySession(t *testing.T) {
 	// a later command does not allocate again
 	session.PutCmd(0)
 	assert.T(t).That(client.nextSession.Load() == 1)
+}
+
+func TestEndSession(t *testing.T) {
+	p1, p2 := net.Pipe()
+	go io.Copy(io.Discard, p2)
+	client := NewClientConn(p1)
+	defer client.Shutdown()
+	other := client.NewClientSession()
+	other.PutCmd(0)
+	session := client.NewClientSession()
+	session.PutCmd(0)
+	assert.T(t).This(len(client.rchs)).Is(2)
+	session.EndSession()
+	assert.T(t).This(len(client.rchs)).Is(1)
+	assert.T(t).That(client.rchs[other.id] != nil)
+	session.EndSession() // does nothing
+	assert.T(t).This(func() { session.PutCmd(0) }).Panics("session has ended")
+	assert.T(t).This(len(client.rchs)).Is(1)
+	assert.T(t).This(client.nextSession.Load()).Is(uint32(2))
+}
+
+// TestLateResponse checks that a response for an ended session is ignored,
+// and does not block the reader, which is shared by all the sessions
+func TestLateResponse(t *testing.T) {
+	p1, p2 := net.Pipe()
+	go io.Copy(io.Discard, p2)
+	client := NewClientConn(p1)
+	defer client.Shutdown()
+	ended := client.NewClientSession()
+	ended.PutCmd(0)
+	ended.EndSession()
+	other := client.NewClientSession()
+	other.PutCmd(0)
+
+	server := &conn{rw: p2}
+	for range 3 {
+		server.write(ended.id, []byte("late"), false, true)
+	}
+	go server.write(other.id, []byte("hello"), false, true)
+	select {
+	case data := <-other.rch:
+		assert.T(t).This(string(data)).Is("hello")
+	case <-time.After(5 * time.Second):
+		t.Fatal("reader blocked")
+	}
+}
+
+// TestInvalidSession checks that a response for a session that never existed
+// is fatal, rather than blocking the reader
+func TestInvalidSession(t *testing.T) {
+	prevExit := core.Exit
+	defer func() { core.Exit = prevExit }()
+	test := func(id uint32) {
+		t.Helper()
+		exited := make(chan int, 1)
+		core.Exit = func(code int) {
+			exited <- code
+			runtime.Goexit() // end the reader
+		}
+		p1, p2 := net.Pipe()
+		client := NewClientConn(p1)
+		client.NewClientSession().initSession()
+		go (&conn{rw: p2}).write(id, []byte("x"), false, true)
+		select {
+		case code := <-exited:
+			assert.T(t).This(code).Is(1)
+		case <-time.After(5 * time.Second):
+			t.Fatal("reader blocked")
+		}
+	}
+	test(0)
+	test(2)
 }

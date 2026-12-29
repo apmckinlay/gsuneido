@@ -257,6 +257,9 @@ func (ss *serverSession) request() {
 		if e := recover(); e != nil {
 			LogInternalError(ss.thread, ss.sessionId.Load(), e)
 			ss.ResetWrite()
+			if icmd == commands.EndSession {
+				return // the client is not expecting a response
+			}
 			ss.PutBool(false).PutStr(errToStr(e)).EndMsg()
 		}
 	}()
@@ -291,10 +294,11 @@ func (ss *serverSession) error(err string) {
 }
 
 func (ss *serverSession) close() {
-	ss.abort()
+	// remove it first, in case abort panics
 	ss.sc.sessionsLock.Lock()
 	delete(ss.sc.sessions, ss.id)
 	ss.sc.sessionsLock.Unlock()
+	ss.abort()
 }
 
 func (ss *serverSession) abort() {
