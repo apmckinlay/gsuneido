@@ -99,3 +99,58 @@ func TestQueryToolRowLimit(t *testing.T) {
 	assert.That(strings.HasPrefix(result.Results, head))
 	assert.That(strings.HasSuffix(result.Results, tail))
 }
+
+func TestQueryToolReadOnly(t *testing.T) {
+	assert := assert.T(t)
+	db := db19.CreateDb(stor.HeapStor(8192))
+	db19.StartConcur(db, 50*time.Millisecond)
+	defer db.Close()
+	dbmsLocal := dbms.NewDbmsLocal(db)
+	dbmsLocal.AdminTest("create rotool (k) key(k)")
+	defer core.Global.UnloadAll()
+	def := func(name string, fn func(th *core.Thread)) {
+		core.Global.TestDef(name, &core.SuBuiltinRaw{
+			Fn: func(th *core.Thread, _ *core.ArgSpec, _ []core.Value) core.Value {
+				fn(th)
+				return core.True
+			},
+			ParamSpec: core.ParamSpecAt})
+	}
+	insert := func(th *core.Thread) {
+		tran := th.Dbms().Transaction(true, th.Perms())
+		defer tran.Complete()
+		tran.Action(th, "insert { k: 2 } into rotool")
+	}
+	def("QtInsert", insert)
+	def("QtAdmin", func(th *core.Thread) {
+		th.Dbms().Admin("destroy rotool", nil, th.Perms())
+	})
+	def("Rule_qtrule", insert)
+
+	th := core.NewThread(dbmsLocal, core.AllPerms)
+	defer th.Close()
+	tran := dbmsLocal.Transaction(true, core.AllPerms)
+	assert.This(tran.Action(th, "insert { k: 1 } into rotool")).Is(1)
+	tran.Complete()
+
+	ctx := testToolContext(dbmsLocal)
+	refused := func(query string) {
+		t.Helper()
+		_, err := queryTool(ctx, query)
+		if err == nil {
+			t.Fatal("expected read-only error for:", query)
+		}
+		assert.That(strings.Contains(err.Error(), "not allowed (read-only)"))
+	}
+	refused("rotool where QtInsert() is k")
+	refused("rotool extend x = QtInsert()")
+	refused("rotool extend x = QtAdmin()")
+	refused("rotool extend qtrule")
+
+	// unchanged, and the parent thread is not affected
+	result, err := queryTool(ctx, "rotool")
+	assert.This(err).Is(nil)
+	assert.This(result.Results).Is("[\n[\"k\"]\n[1]\n]\n")
+	parent := ctx.Value(toolThreadKey{}).(*core.Thread)
+	insert(parent)
+}

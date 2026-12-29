@@ -13,8 +13,9 @@ import (
 )
 
 var _ = addTool(toolSpec{
-	name:        "suneido_query",
-	description: "Execute a Suneido database query and return the results as Suneido-format text (Value.String) in a simple row/column array format",
+	name: "suneido_query",
+	description: "Execute a Suneido database query and return the results as Suneido-format text (Value.String) in a simple row/column array format.\n" +
+		"The database is read-only, including for functions and rules used by the query.",
 	params: []stringParam{
 		{name: "query", description: "Suneido query (e.g. 'tables sort table')", required: true},
 	},
@@ -50,7 +51,8 @@ func queryTool(ctx context.Context, query string) (result queryOutput, err error
 			err = fmt.Errorf("query failed: %v", r)
 		}
 	}()
-	th := toolThread(ctx)
+	// read-only because expressions and rules can run arbitrary code
+	th := readOnlyToolThread(ctx)
 	defer th.Close()
 	tran := th.Dbms().Transaction(false, th.Perms())
 	defer tran.Complete()
