@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/apmckinlay/gsuneido/core/types"
 	"github.com/apmckinlay/gsuneido/util/dnum"
@@ -23,26 +24,26 @@ type SuConcat struct {
 	n   int
 }
 
-// scbuf is the potentially shared byte slice buffer
-// i.e. multiple SuConcat's may point to the same scbuf
+// scbuf is a potentially shared append-only buffer
+// i.e. multiple SuConcat's may point to the same scbuf.
+// bs never changes (its length is the capacity),
+// and bytes below used are never modified,
+// so it is safe to share between threads.
 type scbuf struct {
 	bs []byte
-	// concurrent is set by SetConcurrent
-	// once it is set, shared must be immutable
-	concurrent bool
+	// used is how much of bs has been claimed
+	used atomic.Int64
 }
+
+const scbufMin = 64
 
 // NewSuConcat returns an empty SuConcat
 func NewSuConcat() SuConcat {
 	return SuConcat{buf: &scbuf{}}
 }
 
-func (c SuConcat) SetConcurrent() {
-	c.buf.concurrent = true
-}
-
-func (c SuConcat) IsConcurrent() Value {
-	return SuBool(c.buf.concurrent)
+func (SuConcat) SetConcurrent() {
+	// always safe for multiple threads, see scbuf
 }
 
 // Len returns the length of an SuConcat
@@ -64,15 +65,22 @@ func CheckStringSize(op string, n int) {
 // Add appends a string to an SuConcat
 func (c SuConcat) Add(s string) SuConcat {
 	CheckStringSize("concatenate", c.n+len(s))
+	n := c.n + len(s)
 	buf := c.buf
-	if buf.concurrent || // shared between threads
-		len(buf.bs) != c.n { // another SuConcat has appended their own stuff
+	if n > len(buf.bs) || // not enough room
+		// claim the space, fails if another SuConcat already appended
+		!buf.used.CompareAndSwap(int64(c.n), int64(n)) {
 		// copy to our own new buffer
-		a := append(make([]byte, 0, c.n+len(s)), buf.bs[:c.n]...)
-		buf = &scbuf{bs: a}
+		size := n
+		if c.n > 0 {
+			size = max(scbufMin, n+n/2)
+		}
+		buf = &scbuf{bs: make([]byte, size)}
+		copy(buf.bs, c.buf.bs[:c.n])
+		buf.used.Store(int64(n))
 	}
-	buf.bs = append(buf.bs, s...)
-	return SuConcat{buf: buf, n: c.n + len(s)}
+	copy(buf.bs[c.n:], s)
+	return SuConcat{buf: buf, n: n}
 }
 
 // Value interface --------------------------------------------------
@@ -97,8 +105,7 @@ func (c SuConcat) ToStr() (string, bool) {
 
 func (c SuConcat) toStr() string {
 	// use the same trick as strings.Builder to avoid allocation
-	s := hacks.BStoS(c.buf.bs)
-	return s[:c.n]
+	return hacks.BStoS(c.buf.bs[:c.n])
 }
 
 // String returns a quoted string

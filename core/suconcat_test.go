@@ -4,6 +4,8 @@
 package core
 
 import (
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/apmckinlay/gsuneido/util/assert"
@@ -11,24 +13,58 @@ import (
 
 func TestSuConcat(t *testing.T) {
 	assert := assert.T(t)
-	a := NewSuConcat()
+	a := NewSuConcat().Add("hello").Add(" ") // leaves spare room
 	b := a
-	assert.That(a.buf == b.buf) // same shared buffer
-	a = a.Add("hello")
 	a = a.Add("world")
-	assert.That(a.buf == b.buf) // still same shared buffer
-	assert.This(ToStr(b)).Is("")
-	b = b.Add("foo")
-	assert.That(a.buf != b.buf) // NOT the same shared buffer
+	assert.That(a.buf == b.buf) // room, so same shared buffer
+	assert.This(ToStr(a)).Is("hello world")
+	assert.This(ToStr(b)).Is("hello ")
+	b = b.Add("there")
+	assert.That(a.buf != b.buf) // a already appended, so NOT the same buffer
+	assert.This(ToStr(a)).Is("hello world")
+	assert.This(ToStr(b)).Is("hello there")
+
+	c := a
+	big := strings.Repeat("x", 1000)
+	c = c.Add(big)
+	assert.That(a.buf != c.buf) // no room, so NOT the same buffer
+	assert.This(ToStr(a)).Is("hello world")
+	assert.This(ToStr(c)).Is("hello world" + big)
+
+	assert.This(ToStr(NewSuConcat())).Is("")
+	assert.This(ToStr(NewSuConcat().Add(""))).Is("")
 }
 
-func TestSuConcat_SetConcurrent(t *testing.T) {
-	a := NewSuConcat()
-	b := a
-	a.SetConcurrent()
-	assert.T(t).That(a.buf == b.buf) // same shared buffer
-	a = a.Add("hello")
-	assert.T(t).That(a.buf != b.buf) // NOT the same shared buffer
+// TestSuConcat_Concurrent should be run with -race
+func TestSuConcat_Concurrent(t *testing.T) {
+	var lock sync.Mutex
+	shared := NewSuConcat().Add("start")
+	get := func() SuConcat {
+		lock.Lock()
+		defer lock.Unlock()
+		return shared
+	}
+	set := func(c SuConcat) {
+		lock.Lock()
+		defer lock.Unlock()
+		shared = c
+	}
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			s := string(rune('a' + i))
+			for range 1000 {
+				x := get()
+				y := x.Add(s)
+				if y.toStr() != x.toStr()+s {
+					t.Error("incorrect result")
+					return
+				}
+				set(y)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestSuConcat_Equals(t *testing.T) {
