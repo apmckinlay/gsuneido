@@ -20,7 +20,8 @@ var _ = addTool(toolSpec{
 	description: "Runs one existing Suneido test class (derived from Test)" +
 		" and returns whether it passed and its output,\n" +
 		"including the call stack for errors.\n" +
-		"Runs all the Test_ methods in the class, plus Setup and Teardown.\n" +
+		"Runs all the public methods in the class with names starting with Test,\n" +
+		"plus Setup and Teardown.\n" +
 		"Use this rather than suneido_execute to run tests.",
 	params: []stringParam{{name: "name", required: true,
 		description: "Name of the test class e.g. 'Foo_Test'"}},

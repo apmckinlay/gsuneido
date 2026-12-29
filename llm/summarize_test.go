@@ -6,7 +6,9 @@ package llm
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -170,8 +172,9 @@ func formatArgs(args map[string]any) string {
 		return "{}"
 	}
 	var parts []string
-	for k, v := range args {
-		parts = append(parts, k+": "+formatValue(v))
+	// sorted so the output is consistent
+	for _, k := range slices.Sorted(maps.Keys(args)) {
+		parts = append(parts, k+": "+formatValue(args[k]))
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
 }

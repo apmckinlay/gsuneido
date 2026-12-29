@@ -20,7 +20,7 @@ import (
 var _ = addTool(toolSpec{
 	name: "suneido_execute",
 	description: "Executes Suneido code for its result or side effects.\n" +
-		"Use this for calculations, data manipulation, or system commands.\n" +
+		"Use this for calculations or data manipulation.\n" +
 		"By default the database is read-only: update transactions,\n" +
 		"schema changes, and Database.Dump and Load are refused.\n" +
 		"On a client, ServerEval is also refused, except for common functions\n" +

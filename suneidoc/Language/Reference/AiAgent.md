@@ -8,7 +8,7 @@
 
 AiAgent creates an AI agent that communicates with a language model API. The agent runs asynchronously, calling back to Suneido code for handling responses and tool requests.
 
-AiAgent uses the Model Context Protocol (MCP) to provide tools to the AI.
+AiAgent provides built-in tools to the AI, e.g. to work with library code, documentation, and the database.
 
 **Parameters:**
 
@@ -58,7 +58,7 @@ It calls the callback with the contents of the conversation.
 This is reset by ClearHistory()
 
 `Close()`
-: Closes the agent, releasing resources. This interrupts any ongoing operations, closes the MCP client, and cleans up the agent thread. Always call Close when done with an agent.
+: Closes the agent, releasing resources. This interrupts any ongoing operations and cleans up the agent thread. Always call Close when done with an agent.
 
 **Approve**
 
