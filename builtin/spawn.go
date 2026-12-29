@@ -59,5 +59,7 @@ func Spawn(th *Thread, as *ArgSpec, rawargs []Value) Value {
 		}
 		return IntVal(result)
 	}
-	return IntVal(cmd.Process.Pid)
+	pid := cmd.Process.Pid // before cmdRelease because Release clears it
+	cmdRelease(cmd)
+	return IntVal(pid)
 }

@@ -15,3 +15,9 @@ func cmdSetup(cmd *exec.Cmd, command string, inherit bool) {
 		NoInheritHandles: !inherit,
 	}
 }
+
+// cmdRelease is for when we are not going to wait for the process.
+// Windows does not have zombies so we only need to close the handle.
+func cmdRelease(cmd *exec.Cmd) {
+	cmd.Process.Release()
+}

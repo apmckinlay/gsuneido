@@ -11,3 +11,10 @@ import (
 
 func cmdSetup(*exec.Cmd, string, bool) {
 }
+
+// cmdRelease is for when we are not going to wait for the process.
+// Something has to Wait or else it stays a zombie when it exits.
+// The goroutine lasts until the process exits.
+func cmdRelease(cmd *exec.Cmd) {
+	go cmd.Wait()
+}

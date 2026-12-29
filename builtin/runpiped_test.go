@@ -64,18 +64,9 @@ func TestRunPipedClose(t *testing.T) {
 		assert.This(err).Is(nil)
 		return pid
 	}
-	// reaped waits for the process to be completely gone.
-	// Signal succeeds for a zombie.
 	reaped := func(pid int) {
 		t.Helper()
-		for range 500 {
-			p, err := os.FindProcess(pid)
-			if err != nil || p.Signal(syscall.Signal(0)) != nil {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		t.Error("process was not reaped")
+		checkReaped(t, pid)
 	}
 
 	reaped(call(`p = RunPiped("sh", "-c", "echo $$")
@@ -107,4 +98,18 @@ func TestRunPipedClose(t *testing.T) {
 	s, err := os.ReadFile(file)
 	assert.This(err).Is(nil)
 	assert.This(string(s)).Is("hello\n")
+}
+
+// checkReaped waits for the process to be completely gone.
+// Signal succeeds for a zombie.
+func checkReaped(t *testing.T, pid int) {
+	t.Helper()
+	for range 500 {
+		p, err := os.FindProcess(pid)
+		if err != nil || p.Signal(syscall.Signal(0)) != nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("process was not reaped")
 }
