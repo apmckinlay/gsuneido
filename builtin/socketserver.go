@@ -197,11 +197,12 @@ func (sc *suServerConnect) close() {
 }
 
 func (sc *suServerConnect) Close() {
-	if sc.client.conn != nil {
-		sc.client.conn.Close()
-		sc.client.conn = nil
+	if sc.client.conn == nil {
+		return // already closed
 	}
 	nSocketServerConn.Add(-1)
+	sc.client.conn.Close()
+	sc.client.conn = nil
 }
 
 var socketServerMethods = methods("sockserv")

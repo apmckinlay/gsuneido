@@ -4,6 +4,7 @@
 package builtin
 
 import (
+	"net"
 	"testing"
 
 	"github.com/apmckinlay/gsuneido/compile"
@@ -38,4 +39,31 @@ func TestSocketServerMembers(t *testing.T) {
 		test("x.Method?('X')", "false")
 		test("x.MethodClass('Foo') is x.Base()", "true")
 	}
+}
+
+// TestSocketServerConnCount checks that each connection is only counted once
+// regardless of how many times it is closed
+func TestSocketServerConnCount(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.T(t).This(err).Is(nil)
+	defer ln.Close()
+	n := nSocketServerConn.Load()
+	test := func(run string) {
+		t.Helper()
+		client, err := net.Dial("tcp", ln.Addr().String())
+		assert.T(t).This(err).Is(nil)
+		defer client.Close()
+		conn, err := ln.Accept()
+		assert.T(t).This(err).Is(nil)
+		th := &Thread{}
+		c := compile.Constant("class { Run() { " + run + " } }").(*SuClass)
+		sm := &suServerMaster{SuInstance: NewInstance(th, c)}
+		sm.connect("test", conn, th.Context())
+		assert.T(t).Msg(run).This(nSocketServerConn.Load()).Is(n)
+	}
+	test("")
+	test(".Close()")
+	test(".Close(); .Close()")
+	test(".ManualClose(); .Close()")
+	test(".ManualClose(); .Close(); .Close()")
 }
