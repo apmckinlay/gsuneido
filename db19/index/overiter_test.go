@@ -5,6 +5,7 @@ package index
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sort"
@@ -169,25 +170,26 @@ func TestOverIterMinIterEofSentinel(t *testing.T) {
 	assert.That(bldr.Add("a", 1))
 	bt := bldr.Finish()
 
-	it1 := bt.Iterator()
+	it1 := bt.Iterator().(*btree.Iterator)
 	it1.Prev()
 	it1.Prev()
 	assert.That(it1.Eof())
 	assert.This(it1.Key()).Is(ixkey.Max) // universal eof sentinel
 
-	it2 := bt.Iterator()
+	layer := &ixbuf.T{}
+	layer.Insert("b", 2)
+	it2 := layer.Iterator().(*ixbuf.Iterator)
 	it2.Next()
 	it2.Next()
 	assert.That(it2.Eof())
 	assert.This(it2.Key()).Is(ixkey.Max)
 
-	oi := &OverIter{iters: []iterT{it1, it2}}
-
-	// Both iterators are at eof; minIter should return (false, "", 0) immediately.
-	found, key, off := oi.minIter()
-	assert.That(!found)
-	assert.This(key).Is("")
-	assert.This(off).Is(uint64(0))
+	// All iterators are at eof; minIter & maxIter should return false immediately.
+	oi := &OverIter{bt: it1, ixs: []ixIter{{Iterator: it2, ib: layer}}}
+	assert.That(!oi.minIter())
+	assert.This(oi.curKey).Is("")
+	assert.This(oi.curOff).Is(uint64(0))
+	assert.That(!oi.maxIter())
 }
 
 func TestOverIterSkipScanEmptyStringSuffix(t *testing.T) {
@@ -400,7 +402,7 @@ func TestOverIterRandom(*testing.T) {
 	keyoff := map[string]uint64{}
 	bt := btree.CreateBtree(stor.HeapStor(8192))
 	ibs := []*ixbuf.T{{}, {}, {}}
-	ov := &Overlay{bt: bt, layers: ibs}
+	ov := &Overlay{bt: bt, layers: ibs[:2], mut: ibs[2]}
 	tran := &testTran{getIndex: func() *Overlay { return ov }}
 	oi := NewOverIter("", 0)
 	check := func() {
@@ -1228,6 +1230,8 @@ func TestOverIterLazyKey(t *testing.T) {
 			switch rng.IntN(40) {
 			case 0:
 				ov = randOverlay() // e.g. asof
+				it1.Rewind()       // read-only only gets the overlay when rewound
+				it2.Rewind()
 			case 1:
 				it1.Rewind()
 				it2.Rewind()
@@ -1242,7 +1246,7 @@ func TestOverIterLazyKey(t *testing.T) {
 				it2.Prev(tran)
 			}
 			assert.T(t).This(it2.Eof()).Is(it1.Eof())
-			assert.T(t).That(!it2.curKeyLazy || it2.fastIdx >= 0)
+			assert.T(t).That(!it2.curKeyLazy || it2.fastIdx == fastBt)
 			if it1.Eof() {
 				it1.Rewind()
 				it2.Rewind()
@@ -1256,6 +1260,206 @@ func TestOverIterLazyKey(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestOverIterCursor compares OverIter to a simple model
+// while the overlay goes through transactions, commits, merges, and persists.
+// i.e. like a cursor, where unchanged source iterators are kept.
+func TestOverIterCursor(t *testing.T) {
+	defer btree.SetSplit(btree.SetSplit(7))
+	n := 2000
+	if testing.Short() {
+		n = 300
+	}
+	for seed := range n {
+		testOverIterCursor(t, uint64(seed))
+	}
+}
+
+func testOverIterCursor(t *testing.T, seed uint64) {
+	rng := rand.New(rand.NewPCG(seed, 5678))
+	randKey := func() string {
+		return ixkey.JoinPrefixSuffix(strconv.Itoa(10+rng.IntN(8)), 1,
+			strconv.Itoa(10+rng.IntN(20)))
+	}
+	store := stor.HeapStor(8192)
+	store.Alloc(1) // MergeAndSave does not handle a node at offset 0
+	latest := OverlayFor(btree.CreateBtree(store))
+	latestModel := map[string]uint64{}
+	model := latestModel // what the current transaction sees
+	// changed by the current transaction, and by others since it started
+	var ours, others map[string]bool
+	nextOff := uint64(0)
+	change := func(ov *Overlay, model map[string]uint64, changed, exclude map[string]bool) {
+		key := randKey()
+		if exclude[key] {
+			return // would conflict
+		}
+		changed[key] = true
+		nextOff++
+		if off, ok := model[key]; !ok {
+			ov.Insert(key, nextOff)
+			model[key] = nextOff
+		} else if rng.IntN(2) == 0 {
+			ov.Update(key, nextOff)
+			model[key] = nextOff
+		} else {
+			ov.Delete(key, off)
+			delete(model, key)
+		}
+	}
+	// commit is like Meta.LayeredOnto, it modifies ov and makes it the latest
+	commit := func(ov *Overlay) {
+		ov.UpdateWith(latest)
+		latest = ov
+	}
+	otherTran := func() {
+		ov := latest.Mutable()
+		change(ov, latestModel, others, ours)
+		commit(ov)
+	}
+	begin := func() *Overlay {
+		model = maps.Clone(latestModel)
+		ours, others = map[string]bool{}, map[string]bool{}
+		return latest
+	}
+	merge := func() {
+		if n := len(latest.layers) - 1; n > 0 {
+			n = 1 + rng.IntN(n)
+			latest = latest.WithMerged(latest.Merge(n), n)
+		}
+	}
+	persist := func() {
+		if !latest.Modified() {
+			return
+		}
+		latest = latest.WithSaved(latest.Save())
+	}
+	for range rng.IntN(100) {
+		begin()
+		otherTran()
+		merge()
+	}
+	persist()
+
+	it := NewOverIter("", 0)
+	visible := func(string) bool { return true }
+	org, end := ixkey.Min, ixkey.Max
+	switch rng.IntN(3) {
+	case 1:
+		org, end = randKey(), randKey()
+		visible = func(key string) bool { return org <= key && key < end }
+		it.Range(Range{Org: org, End: end})
+	case 2:
+		suf := Range{Org: strconv.Itoa(10 + rng.IntN(10)),
+			End: strconv.Itoa(20 + rng.IntN(10))}
+		visible = func(key string) bool {
+			_, s := ixkey.SplitPrefixSuffix(key, 1)
+			return suf.Org <= s && s < suf.End
+		}
+		it.SkipScan(iface.All, suf, 1)
+	}
+
+	var from, to string
+	ov := begin() // current transaction
+	tran := &readsTran{testTran: testTran{getIndex: func() *Overlay { return ov }},
+		read: func(f, t string) { from, to = f, t }}
+	mutable := false
+	rewound := true
+	cur := ""
+	forward := true
+	for range 200 {
+		for range rng.IntN(3) {
+			switch rng.IntN(8) {
+			case 0, 1:
+				if !mutable {
+					ov = ov.Mutable()
+					mutable = true
+				}
+				change(ov, model, ours, others)
+			case 2, 3: // commit and start a new transaction
+				if mutable {
+					commit(ov)
+					for key := range ours {
+						if off, ok := model[key]; ok {
+							latestModel[key] = off
+						} else {
+							delete(latestModel, key)
+						}
+					}
+				}
+				ov = begin()
+				mutable = false
+			case 4: // abort and start a new transaction
+				ov = begin()
+				mutable = false
+			case 5:
+				otherTran()
+			case 6:
+				merge()
+			case 7:
+				persist()
+			}
+		}
+		if rng.IntN(5) == 0 {
+			forward = !forward
+		}
+		if rng.IntN(40) == 0 {
+			it.Rewind()
+			rewound = true
+		}
+		expected, found := "", false
+		for key := range model {
+			if visible(key) &&
+				(rewound || (forward && key > cur) || (!forward && key < cur)) &&
+				(!found || (key < expected) == forward) {
+				expected, found = key, true
+			}
+		}
+		if forward {
+			it.Next(tran)
+		} else {
+			it.Prev(tran)
+		}
+		assert.T(t).Msg("seed", seed).This(it.Eof()).Is(!found)
+		first, last := cur, expected
+		if rewound {
+			first = org
+			if !forward {
+				first = end
+			}
+		}
+		if !found {
+			last = end
+			if !forward {
+				last = org
+			}
+		}
+		if !forward {
+			first, last = last, first
+		}
+		assert.T(t).Msg("seed", seed).This(from).Is(first)
+		assert.T(t).Msg("seed", seed).This(to).Is(last)
+		if !found {
+			it.Rewind()
+			rewound = true
+			continue
+		}
+		rewound = false
+		key, off := it.Cur()
+		assert.T(t).Msg("seed", seed).This(key).Is(expected)
+		assert.T(t).Msg("seed", seed).This(off).Is(model[key])
+		cur = key
+	}
+}
+
+type readsTran struct {
+	testTran
+	read func(from, to string)
+}
+
+func (t *readsTran) Read(_ string, _ int, from, to string) {
+	t.read(from, to)
 }
 
 func TestOverIterLazyKeyAllocation(t *testing.T) {

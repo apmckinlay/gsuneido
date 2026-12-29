@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/apmckinlay/gsuneido/core"
+	"github.com/apmckinlay/gsuneido/db19/index/btree"
 	"github.com/apmckinlay/gsuneido/db19/index/iface"
 	"github.com/apmckinlay/gsuneido/db19/index/ixbuf"
 	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
@@ -23,6 +24,12 @@ type Range = iface.Range
 // OverIter also tracks read ranges for transaction conflict checking.
 type OverIter struct {
 	overlay *Overlay
+	// ovBt and ovMut are from overlay when the iterators were created.
+	// We need our own copies because commit modifies the overlay in place
+	// (see Overlay.UpdateWith) and then it becomes part of the new state,
+	// so a cursor can get the same overlay but with different contents.
+	ovBt    *btree.T
+	ovMut   *ixbuf.T
 	rng     Range
 	skipRng Range // suffix range for skip-scan mode
 	table   string
@@ -30,28 +37,51 @@ type OverIter struct {
 	// because new source iterators may be returned by the callback.
 	curKey string
 	// curKeyLazy means curKey is out of date
-	// and must be fetched from iters[fastIdx] if it is needed (see needKey).
-	// It is only set when readOnly.
+	// and must be fetched from bt if it is needed (see needKey).
+	// It is only set when readOnly and the btree is the sole winner.
 	curKeyLazy bool
 	// readOnly means t.Read is not required, so curKey can be lazy.
+	// It also means the overlay is only fetched when rewound (see update).
 	// It requires that the transaction (tranNum) does not change.
 	readOnly bool
 	tranNum  int
-	iters    []iterT
-	iIndex   int
-	curOff   uint64
-	state    iface.State
-	lastDir  dir
-	// fastIdx is the index of the winning iterator from the last minIter/maxIter.
-	// -1 means no fast path is available.
-	// secondMin is the minimum key of all non-winning iterators (ixkey.Max if none),
-	// used by the Next fast path to detect when re-merging is needed.
-	fastIdx   int
-	secondMin string
-	secondMax string
+	// The btree is separate from the ixbufs because getting its key allocates,
+	// whereas ixbuf keys are already strings. So we avoid bt.Key()
+	// and use bt.CompareKey instead.
+	bt *btree.Iterator
+	// ixs are the iterators for the non-empty layers, plus mut (last) if there is one
+	ixs    []ixIter
+	iIndex int
+	curOff uint64
+	// btFresh means bt was created by newIters and has not been positioned yet
+	btFresh bool
+	// btCur means bt is positioned on the current key.
+	btCur   bool
+	state   iface.State
+	lastDir dir
+	// fastIdx is the sole iterator on the current key, from the last minIter/maxIter.
+	// It is either an index in ixs, or fastBt, or fastNone
+	// if there is no fast path e.g. because multiple iterators had the current key.
+	fastIdx int
+	// ixSecond is the next key (in the lastDir direction)
+	// from the ixbufs other than fastIdx. It does not include the btree.
+	// It is used by the fast path to detect when re-merging is needed.
+	ixSecond string
 	// number of leading fields treated as prefix in skip-scan mode
 	skipStart int
 }
+
+type ixIter struct {
+	*ixbuf.Iterator
+	ib *ixbuf.T
+	// fresh means it was created by newIters and has not been positioned yet
+	fresh bool
+}
+
+const (
+	fastNone = -1
+	fastBt   = -2
+)
 
 type dir int8
 
@@ -61,7 +91,7 @@ const (
 )
 
 func NewOverIter(table string, iIndex int) *OverIter {
-	return &OverIter{table: table, iIndex: iIndex, rng: iface.All, fastIdx: -1}
+	return &OverIter{table: table, iIndex: iIndex, rng: iface.All, fastIdx: fastNone}
 }
 
 // NewReadOverIter returns an OverIter for a single read-only transaction.
@@ -95,12 +125,12 @@ func (oi *OverIter) Cur() (string, uint64) {
 }
 
 // needKey ensures that curKey is up to date, for code that uses curKey.
-// It gets the key from the source iterator, so it only works
+// It gets the key from the btree iterator, so it only works
 // while that iterator is still positioned on the current item,
 // i.e. not after the source iterators have been moved or replaced.
 func (oi *OverIter) needKey() {
 	if oi.curKeyLazy {
-		oi.curKey = oi.iters[oi.fastIdx].Key()
+		oi.curKey = oi.bt.Key()
 		oi.curKeyLazy = false
 	}
 }
@@ -131,9 +161,7 @@ func (oi *OverIter) Range(rng Range) {
 	oi.skipStart = 0
 	oi.state = iface.Rewound
 	oi.curKeyLazy = false
-	for _, it := range oi.iters {
-		it.Range(rng)
-	}
+	oi.all(func(it iterT) { it.Range(rng) })
 }
 
 // SkipScan enables skip-scan mode.
@@ -146,9 +174,7 @@ func (oi *OverIter) SkipScan(prefixRng Range, suffixRng Range, skipStart int) {
 	oi.skipStart = skipStart
 	oi.state = iface.Rewound
 	oi.curKeyLazy = false
-	for _, it := range oi.iters {
-		it.SkipScan(prefixRng, suffixRng, skipStart)
-	}
+	oi.all(func(it iterT) { it.SkipScan(prefixRng, suffixRng, skipStart) })
 }
 
 // Next -------------------------------------------------------------
@@ -164,19 +190,17 @@ func (oi *OverIter) Next(t OiTran) {
 	modified := oi.update(t)
 	if oi.state.Rewound() {
 		oi.all(iterT.Next)
+		oi.notFresh()
 		oi.state = iface.Within
 		prevKey = oi.rng.Org
-		oi.fastIdx = -1
-	} else if oi.canFast(modified, next) && oi.fastNext(t, prevKey) {
+	} else if !oi.canFast(modified, next) {
+		oi.modNext()
+	} else if oi.fastNext() {
+		t.Read(oi.table, oi.iIndex, prevKey, oi.curKey)
 		return
-	} else {
-		oi.fastIdx = -1
-		oi.modNext(modified)
 	}
-	var found bool
-	found, oi.curKey, oi.curOff = oi.minIter()
-	oi.curKeyLazy = false
-	if found {
+	// else fastNext has advanced the only iterator that was on the current key
+	if oi.minIter() {
 		t.Read(oi.table, oi.iIndex, prevKey, oi.curKey)
 	} else {
 		oi.state = iface.Eof
@@ -185,9 +209,17 @@ func (oi *OverIter) Next(t OiTran) {
 	oi.lastDir = next
 }
 
+// update gets the current overlay and returns true if it changed.
 func (oi *OverIter) update(t OiTran) bool {
+	if oi.readOnly && !oi.state.Rewound() {
+		// GetIndexI is a significant part of the time for Next and Prev.
+		// The overlay for a read-only transaction only changes with Asof,
+		// which will take effect after the next Rewind or Range.
+		return false
+	}
 	ov := t.GetIndexI(oi.table, oi.iIndex)
-	if ov == oi.overlay {
+	// commit sets mut to nil, so checking it detects UpdateWith
+	if ov == oi.overlay && ov.mut == oi.ovMut {
 		return false
 	}
 	oi.needKey()
@@ -195,74 +227,133 @@ func (oi *OverIter) update(t OiTran) bool {
 	return true
 }
 
+// newIters sets up the iterators for a new overlay.
+// It keeps existing iterators (and their positions) for sources that are the same.
+// i.e. for cursors, the btree only changes when there is a persist.
 func (oi *OverIter) newIters(ov *Overlay) {
-	its := make([]iterT, 0, 2+len(ov.layers))
-	its = append(its, ov.bt.Iterator())
+	if oi.bt == nil || oi.ovBt != ov.bt {
+		oi.bt = ov.bt.Iterator().(*btree.Iterator)
+		oi.setRange(oi.bt)
+		oi.btFresh = true
+	}
+	prev := oi.ixs
+	ixs := make([]ixIter, 0, 1+len(ov.layers))
+	add := func(ib *ixbuf.T) {
+		for i := range prev {
+			if prev[i].ib == ib && !prev[i].Modified() {
+				ixs = append(ixs, prev[i])
+				prev = prev[i+1:]
+				return
+			}
+		}
+		it := ib.Iterator().(*ixbuf.Iterator)
+		oi.setRange(it)
+		ixs = append(ixs, ixIter{Iterator: it, ib: ib, fresh: true})
+	}
 	for _, ib := range ov.layers {
-		its = append(its, ib.Iterator())
-	}
-	if ov.mut != nil {
-		its = append(its, ov.mut.Iterator())
-	}
-	for _, it := range its {
-		if oi.skipStart != 0 {
-			it.SkipScan(oi.rng, oi.skipRng, oi.skipStart)
-		} else {
-			it.Range(oi.rng)
+		if ib.Len() > 0 { // layers are immutable so empty ones will stay empty
+			add(ib)
 		}
 	}
-	oi.iters = its
-	oi.overlay = ov
+	if ov.mut != nil {
+		add(ov.mut)
+	}
+	oi.ixs = ixs
+	oi.overlay, oi.ovBt, oi.ovMut = ov, ov.bt, ov.mut
+}
+
+func (oi *OverIter) setRange(it iterT) {
+	if oi.skipStart != 0 {
+		it.SkipScan(oi.rng, oi.skipRng, oi.skipStart)
+	} else {
+		it.Range(oi.rng)
+	}
+}
+
+func (oi *OverIter) notFresh() {
+	oi.btFresh = false
+	for i := range oi.ixs {
+		oi.ixs[i].fresh = false
+	}
 }
 
 func (oi *OverIter) canFast(modified bool, d dir) bool {
 	return !modified &&
 		oi.lastDir == d &&
-		oi.fastIdx >= 0 &&
-		!oi.iters[len(oi.iters)-1].Modified()
-}
-
-func (oi *OverIter) fastNext(t OiTran, prevKey string) bool {
-	it := oi.iters[oi.fastIdx]
-	it.Next()
-	if !it.Eof() && it.CompareKey(oi.secondMin) < 0 {
-		// still the sole winner, skip full scan.
-		// Safe to use Cur() without checking Delete: any tombstone in this iter
-		// has a companion in another iter, creating a tie in minIter which sets
-		// secondMin <= tombstone key, so the fast path is never taken past a tombstone.
-		oi.lastDir = next
-		if oi.readOnly {
-			oi.curKeyLazy = true
-			oi.curOff = it.Offset()
-			return true
-		}
-		oi.curKey, oi.curOff = it.Cur()
-		t.Read(oi.table, oi.iIndex, prevKey, oi.curKey)
-		return true
-	}
-	// winner advanced past secondMin; fall back to full merge.
-	// The winner's key is now > curKey, so the "it.Key() == curKey" guard in
-	// modNext will skip it — no double-advance.
-	// If curKey was lazy, all the iterators are now past the actual current key,
-	// so the out of date curKey (which is behind it) will not match any of them.
-	oi.fastIdx = -1
-	oi.modNext(false)
-	return false
+		oi.fastIdx != fastNone &&
+		(len(oi.ixs) == 0 || !oi.ixs[len(oi.ixs)-1].Modified())
 }
 
 func (oi *OverIter) all(fn func(it iterT)) {
-	for _, it := range oi.iters {
-		fn(it)
+	if oi.bt != nil {
+		fn(oi.bt)
+	}
+	for i := range oi.ixs {
+		fn(oi.ixs[i].Iterator)
 	}
 }
 
-func (oi *OverIter) modNext(modified bool) {
+// setBt makes the btree the sole winner
+func (oi *OverIter) setBt() {
+	oi.btCur = true
+	oi.fastIdx = fastBt
+	oi.curOff = oi.bt.Offset()
+	oi.curKeyLazy = oi.readOnly
+	if !oi.readOnly {
+		oi.curKey = oi.bt.Key()
+	}
+}
+
+// fastNext advances the iterator that is the sole one on the current key.
+// It returns true if that iterator is still the sole winner,
+// in which case a full merge is not needed.
+//
+// It does not need to handle Delete or Update because they must have a companion
+// in another iterator, which means a tie, which is not a sole winner.
+func (oi *OverIter) fastNext() bool {
+	if oi.fastIdx == fastBt {
+		oi.bt.Next()
+		if oi.bt.Eof() || oi.bt.CompareKey(oi.ixSecond) >= 0 {
+			return false
+		}
+		oi.setBt()
+		return true
+	}
+	it := oi.ixs[oi.fastIdx].Iterator
+	it.Next()
+	key, off := it.Cur()
+	if it.Eof() || key >= oi.ixSecond ||
+		(!oi.bt.Eof() && oi.bt.CompareKey(key) <= 0) {
+		return false
+	}
+	oi.curKey, oi.curOff = key, off
+	return true
+}
+
+func (oi *OverIter) modNext() {
 	// NOTE: keep this code in sync with modPrev
-	for i, it := range oi.iters {
-		if it.Modified() && i != len(oi.iters)-1 {
+	if oi.btFresh {
+		oi.btFresh = false
+		oi.bt.Seek(oi.curKey)
+		if !oi.bt.Eof() && oi.bt.CompareKey(oi.curKey) <= 0 {
+			oi.bt.Next()
+		}
+	} else if oi.lastDir != next {
+		if oi.bt.Eof() {
+			oi.bt.Rewind()
+		}
+		oi.bt.Next()
+	} else if oi.btCur {
+		oi.bt.Next()
+	}
+	for i := range oi.ixs {
+		it := &oi.ixs[i]
+		modified := it.Modified()
+		if modified && i != len(oi.ixs)-1 {
 			panic("OverIter modNext modified not last")
 		}
-		if modified || it.Modified() {
+		if it.fresh || modified {
+			it.fresh = false
 			it.Seek(oi.curKey)
 			if it.Key() <= oi.curKey {
 				it.Next()
@@ -273,69 +364,81 @@ func (oi *OverIter) modNext(modified bool) {
 			}
 			it.Next()
 		} else if it.Key() == oi.curKey {
+			// If curKey is lazy then only bt was on the current key,
+			// and the out of date curKey is behind so it will not match.
 			it.Next()
 		}
 	}
 }
 
-// minIter finds the minimum current key.
-// Eof iterators return ixkey.Max so they are naturally excluded.
-// As a side effect it sets oi.fastIdx and oi.secondMin for the Next fast path.
-func (oi *OverIter) minIter() (bool, string, uint64) {
+// minIter finds the minimum current key and its most recent operation.
+// It returns false if all the iterators are eof.
+// It sets curKey, curOff, btCur, and the fast path fields.
+func (oi *OverIter) minIter() bool {
 	// NOTE: keep this code in sync with maxIter
+	oi.curKeyLazy = false
 	for {
+		// first the ixbufs since their keys do not require allocation
+		win := fastNone
+		sole := true
 		keyMin := ixkey.Max
-		second := ixkey.Max // second-smallest key (across non-winning iters)
-		winIdx := -1
+		second := ixkey.Max
 		var result uint64
-
-		// find minimum key and its most recent operation;
-		// simultaneously track second-smallest key for the fast path.
-		// eof iterators return ixkey.Max so they are naturally excluded.
-		for i, it := range oi.iters {
+		for i := range oi.ixs {
+			it := oi.ixs[i].Iterator
+			if it.Eof() {
+				continue
+			}
 			key, off := it.Cur()
-			if key < keyMin { // new minimum found
-				// old keyMin (if any) becomes a candidate for second
-				if keyMin < second {
-					second = keyMin
-				}
-				keyMin = key
-				winIdx = i
+			if win == fastNone || key < keyMin {
+				second = keyMin
+				keyMin, result = key, off
+				win = i
+				sole = true
 			} else if key == keyMin {
-				// tie: this iter is also at keyMin; it's a non-winner at keyMin
-				if keyMin < second {
-					second = keyMin
-				}
-			} else { // key > keyMin
-				if key < second {
-					second = key
-				}
+				result = off // later layers override
+				sole = false
+			} else if key < second {
+				second = key
 			}
-			if key == keyMin { // track the most recent operation for keyMin
-				if off&ixbuf.Delete != 0 {
-					result = 0
-				} else {
-					result = off
-				}
-			}
-		}
-		if keyMin == ixkey.Max {
-			oi.fastIdx = -1
-			return false, "", 0
-		}
-		if result != 0 {
-			oi.fastIdx = winIdx
-			// secondMin <= any tombstone/update key in this iter: such an entry must
-			// have a companion in another iter (invariant), creating a tie here, which
-			// causes second to be <= that key. ixkey.Max when len(iters)==1.
-			oi.secondMin = second
-			return true, keyMin, result &^ ixbuf.Update
 		}
 
-		// Skip this deleted key - lose fast path since multiple iters may advance
-		oi.fastIdx = -1
-		for _, it := range oi.iters {
-			if it.Key() == keyMin {
+		// then compare the btree
+		oi.btCur = false
+		if !oi.bt.Eof() {
+			cmp := -1
+			if win != fastNone {
+				cmp = oi.bt.CompareKey(keyMin)
+			}
+			if cmp < 0 {
+				oi.ixSecond = keyMin
+				oi.setBt()
+				return true
+			}
+			oi.btCur = cmp == 0
+		}
+		if win == fastNone {
+			oi.fastIdx = fastNone
+			oi.curKey, oi.curOff = "", 0
+			return false
+		}
+		if result&ixbuf.Delete == 0 {
+			oi.fastIdx = fastNone
+			if sole && !oi.btCur {
+				oi.fastIdx = win
+				oi.ixSecond = second
+			}
+			oi.curKey, oi.curOff = keyMin, result&^ixbuf.Update
+			return true
+		}
+
+		// skip this deleted key
+		if oi.btCur {
+			oi.bt.Next()
+		}
+		for i := range oi.ixs {
+			it := oi.ixs[i].Iterator
+			if !it.Eof() && it.Key() == keyMin {
 				it.Next()
 			}
 		}
@@ -350,25 +453,22 @@ func (oi *OverIter) Prev(t OiTran) {
 	if oi.state.Eof() {
 		return // stick at eof
 	}
-
 	prevKey := oi.curKey
 
 	modified := oi.update(t)
 	if oi.state.Rewound() {
 		oi.all(iterT.Prev)
+		oi.notFresh()
 		oi.state = iface.Within
 		prevKey = oi.rng.End
-		oi.fastIdx = -1
-	} else if oi.canFast(modified, prev) && oi.fastPrev(t, prevKey) {
+	} else if !oi.canFast(modified, prev) {
+		oi.modPrev()
+	} else if oi.fastPrev() {
+		t.Read(oi.table, oi.iIndex, oi.curKey, prevKey)
 		return
-	} else {
-		oi.fastIdx = -1
-		oi.modPrev(modified)
 	}
-	var found bool
-	found, oi.curKey, oi.curOff = oi.maxIter()
-	oi.curKeyLazy = false
-	if found {
+	// else fastPrev has advanced the only iterator that was on the current key
+	if oi.maxIter() {
 		t.Read(oi.table, oi.iIndex, oi.curKey, prevKey)
 	} else {
 		oi.state = iface.Eof
@@ -377,40 +477,61 @@ func (oi *OverIter) Prev(t OiTran) {
 	oi.lastDir = prev
 }
 
-func (oi *OverIter) fastPrev(t OiTran, prevKey string) bool {
-	it := oi.iters[oi.fastIdx]
-	it.Prev()
-	if !it.Eof() && it.CompareKey(oi.secondMax) > 0 {
-		// still the sole winner, skip full scan.
-		// Safe to use Cur() without checking Delete/Update: any tombstone or update
-		// in this iter has a companion in another iter, creating a tie in maxIter
-		// which sets secondMax >= that key, so the fast path is never taken past one.
-		oi.lastDir = prev
-		if oi.readOnly {
-			oi.curKeyLazy = true
-			oi.curOff = it.Offset()
-			return true
+// fastPrev advances the iterator that is the sole one on the current key.
+// It returns true if that iterator is still the sole winner,
+// in which case a full merge is not needed.
+//
+// It does not need to handle Delete or Update because they must have a companion
+// in another iterator, which means a tie, which is not a sole winner.
+func (oi *OverIter) fastPrev() bool {
+	if oi.fastIdx == fastBt {
+		oi.bt.Prev()
+		if oi.bt.Eof() || oi.bt.CompareKey(oi.ixSecond) <= 0 {
+			return false
 		}
-		oi.curKey, oi.curOff = it.Cur()
-		t.Read(oi.table, oi.iIndex, oi.curKey, prevKey)
+		oi.setBt()
 		return true
 	}
-	// winner retreated past secondMax; fall back to full merge.
-	// The winner's key is now < curKey, so the "it.Key() == curKey" guard in
-	// modPrev will skip it — no double-advance.
-	// See fastNext re out of date curKey.
-	oi.fastIdx = -1
-	oi.modPrev(false)
-	return false
+	it := oi.ixs[oi.fastIdx].Iterator
+	it.Prev()
+	key, off := it.Cur()
+	if it.Eof() || key <= oi.ixSecond ||
+		(!oi.bt.Eof() && oi.bt.CompareKey(key) >= 0) {
+		return false
+	}
+	oi.curKey, oi.curOff = key, off
+	return true
 }
 
-func (oi *OverIter) modPrev(modified bool) {
+func (oi *OverIter) modPrev() {
 	// NOTE: keep this code in sync with modNext
-	for i, it := range oi.iters {
-		if it.Modified() && i != len(oi.iters)-1 {
+	if oi.btFresh {
+		oi.btFresh = false
+		oi.bt.Seek(oi.curKey) // finds first key >= curKey
+		// Seek eof means all keys < curKey; rewind to position at last key
+		if oi.bt.Eof() {
+			oi.bt.Rewind()
+			oi.bt.Prev()
+		}
+		if !oi.bt.Eof() && oi.bt.CompareKey(oi.curKey) >= 0 {
+			oi.bt.Prev()
+		}
+	} else if oi.lastDir != prev {
+		if oi.bt.Eof() {
+			oi.bt.Rewind()
+		}
+		oi.bt.Prev()
+	} else if oi.btCur {
+		oi.bt.Prev()
+	}
+	for i := range oi.ixs {
+		it := &oi.ixs[i]
+		modified := it.Modified()
+		if modified && i != len(oi.ixs)-1 {
 			panic("OverIter modPrev modified not last")
 		}
-		if modified || it.Modified() {
+		if it.fresh || modified {
+			it.fresh = false
 			it.Seek(oi.curKey) // finds first key >= curKey
 			// Seek eof means all keys < curKey; rewind to position at last key
 			if it.Eof() {
@@ -425,71 +546,80 @@ func (oi *OverIter) modPrev(modified bool) {
 			}
 			it.Prev()
 		} else if it.Key() == oi.curKey {
+			// If curKey is lazy then only bt was on the current key,
+			// and the out of date curKey is behind so it will not match.
 			it.Prev()
 		}
 	}
 }
 
-// maxIter finds the maximum current key.
-// As a side effect it sets oi.fastIdx and oi.secondMax for the Prev fast path.
-func (oi *OverIter) maxIter() (bool, string, uint64) {
+// maxIter finds the maximum current key and its most recent operation.
+// It returns false if all the iterators are eof.
+// It sets curKey, curOff, btCur, and the fast path fields.
+func (oi *OverIter) maxIter() bool {
 	// NOTE: keep this code in sync with minIter
+	oi.curKeyLazy = false
 	for {
-		var keyMax string
-		second := ixkey.Min // second-largest key (across non-winning iters)
-		winIdx := -1
+		// first the ixbufs since their keys do not require allocation
+		win := fastNone
+		sole := true
+		keyMax := ixkey.Min
+		second := ixkey.Min
 		var result uint64
-		found := false
-
-		// find maximum key and its most recent operation;
-		// simultaneously track second-largest key for the fast path.
-		for i, it := range oi.iters {
+		for i := range oi.ixs {
+			it := oi.ixs[i].Iterator
 			if it.Eof() {
 				continue
 			}
 			key, off := it.Cur()
-			if !found || key > keyMax { // new maximum found
-				// old keyMax (if any) becomes a candidate for second
-				if found && keyMax > second {
-					second = keyMax
-				}
-				keyMax = key
-				winIdx = i
-				found = true
+			if win == fastNone || key > keyMax {
+				second = keyMax
+				keyMax, result = key, off
+				win = i
+				sole = true
 			} else if key == keyMax {
-				// tie: this iter is also at keyMax; it's a non-winner at keyMax
-				if keyMax > second {
-					second = keyMax
-				}
-			} else { // key < keyMax
-				if key > second {
-					second = key
-				}
+				result = off // later layers override
+				sole = false
+			} else if key > second {
+				second = key
 			}
-			if key == keyMax { // track the most recent operation for keyMax
-				if off&ixbuf.Delete != 0 {
-					result = 0
-				} else {
-					result = off
-				}
-			}
-		}
-		if !found {
-			oi.fastIdx = -1
-			return false, "", 0
-		}
-		if result != 0 {
-			oi.fastIdx = winIdx
-			// secondMax >= any tombstone/update key in this iter: such an entry must
-			// have a companion in another iter (invariant), creating a tie here, which
-			// causes second to be >= that key. ixkey.Min when len(iters)==1.
-			oi.secondMax = second
-			return true, keyMax, result &^ ixbuf.Update
 		}
 
-		// Skip this deleted key - lose fast path since multiple iters may advance
-		oi.fastIdx = -1
-		for _, it := range oi.iters {
+		// then compare the btree
+		oi.btCur = false
+		if !oi.bt.Eof() {
+			cmp := +1
+			if win != fastNone {
+				cmp = oi.bt.CompareKey(keyMax)
+			}
+			if cmp > 0 {
+				oi.ixSecond = keyMax
+				oi.setBt()
+				return true
+			}
+			oi.btCur = cmp == 0
+		}
+		if win == fastNone {
+			oi.fastIdx = fastNone
+			oi.curKey, oi.curOff = "", 0
+			return false
+		}
+		if result&ixbuf.Delete == 0 {
+			oi.fastIdx = fastNone
+			if sole && !oi.btCur {
+				oi.fastIdx = win
+				oi.ixSecond = second
+			}
+			oi.curKey, oi.curOff = keyMax, result&^ixbuf.Update
+			return true
+		}
+
+		// skip this deleted key
+		if oi.btCur {
+			oi.bt.Prev()
+		}
+		for i := range oi.ixs {
+			it := oi.ixs[i].Iterator
 			if !it.Eof() && it.Key() == keyMax {
 				it.Prev()
 			}
@@ -503,7 +633,7 @@ func (oi *OverIter) Rewind() {
 	oi.curKeyLazy = false
 	oi.curKey = ""
 	oi.curOff = 0
-	oi.fastIdx = -1
+	oi.fastIdx = fastNone
 }
 
 func (oi *OverIter) String() string {
@@ -515,7 +645,7 @@ func (oi *OverIter) String() string {
 	sb.WriteString(oi.curKey)
 	sb.WriteString(ixbuf.OffString(oi.curOff))
 	sb.WriteString(" :")
-	for _, it := range oi.iters {
+	oi.all(func(it iterT) {
 		if it.Eof() {
 			sb.WriteString(" eof")
 		} else {
@@ -524,7 +654,7 @@ func (oi *OverIter) String() string {
 			sb.WriteString(key)
 			sb.WriteString(ixbuf.OffString(off))
 		}
-	}
+	})
 	return sb.String()
 }
 
@@ -534,7 +664,7 @@ func (oi *OverIter) Check() {
 	}
 	curKey, curOff := oi.Cur()
 	off := uint64(0)
-	for _, it := range oi.iters {
+	oi.all(func(it iterT) {
 		if it.HasCur() {
 			itkey, itoff := it.Cur()
 			if itkey == curKey {
@@ -545,7 +675,7 @@ func (oi *OverIter) Check() {
 				}
 			}
 		}
-	}
+	})
 	if off != curOff {
 		panic("OverIter Check: offset mismatch")
 	}
