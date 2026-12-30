@@ -164,8 +164,8 @@ func opgpFile[T any](th *Thread, key T, fromFile, toFile Value,
 	defer os.Remove(dst.Name())
 	defer dst.Close()
 	f(key, src, dst)
-	dst.Close()
-	system.RenameBak(dst.Name(), to)
+	ck(dst.Close())
+	ck(system.RenameBak(dst.Name(), to))
 	return nil
 }
 
@@ -173,9 +173,9 @@ func symEncrypt(passphrase Value, src io.Reader, dst io.Writer) {
 	encrypter, err := openpgp.SymmetricallyEncrypt(
 		dst, []byte(ToStr(passphrase)), nil, nil)
 	ck(err)
-	defer encrypter.Close()
 	_, err = io.Copy(encrypter, src)
 	ck(err)
+	ck(encrypter.Close()) // writes the final data
 }
 
 func symDecrypt(passphrase Value, src io.Reader, dst io.Writer) {
@@ -198,9 +198,9 @@ func asymEncrypt(publicKey string, src io.Reader, dst io.Writer) {
 	ck(err)
 	encryptor, err := openpgputil.Encrypt(dst, publicKeyRing)
 	ck(err)
-	defer encryptor.Close()
 	_, err = io.Copy(encryptor, src)
 	ck(err)
+	ck(encryptor.Close()) // writes the final data
 }
 
 func asymDecrypt(kp keyPair, src io.Reader, dst io.Writer) {
