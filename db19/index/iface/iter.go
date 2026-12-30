@@ -85,6 +85,26 @@ func (r Range) String() string {
 	return fmt.Sprintf("%s=>%s", r.Org, r.End)
 }
 
+// Key is a key that may be split into a prefix and a suffix,
+// so btree keys can be passed around without allocating.
+// The parts may alias btree nodes, which is safe because they are immutable.
+// Use == only to detect the same key from the same source,
+// since equal keys can be split differently.
+type Key struct {
+	Prefix string
+	Suffix string
+}
+
+// WholeKey returns a Key that is not split
+func WholeKey(key string) Key {
+	return Key{Suffix: key}
+}
+
+// String returns the complete key. It allocates if the key is split.
+func (k Key) String() string {
+	return k.Prefix + k.Suffix
+}
+
 // State represents the state of an iterator.
 type State byte
 

@@ -337,7 +337,7 @@ type QueryTran interface {
 	GetIndexI(table string, iIndex int) *index.Overlay
 	GetRecord(off uint64) Record
 	MakeLess(is *ixkey.Spec) func(x, y uint64) bool
-	Read(string, int, string, string)
+	ReadRange(string, int, index.Key, index.Key)
 	IndexIter(table string, iIndex int) index.IndexIter
 	Num() int
 	BusyAdd(col string, weight int)

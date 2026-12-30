@@ -11,7 +11,8 @@ import (
 type OiTran interface {
 	GetIndexI(table string, iIndex int) *Overlay
 	GetRecord(off uint64) core.Record
-	Read(table string, iIndex int, from, to string)
+	// ReadRange tracks a read of from <= key <= to
+	ReadRange(table string, iIndex int, from, to Key)
 	Num() int
 }
 

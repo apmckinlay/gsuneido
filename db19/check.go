@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"sync/atomic"
 
+	"github.com/apmckinlay/gsuneido/db19/index"
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/atomics"
 	"github.com/apmckinlay/gsuneido/util/ordset"
@@ -94,6 +95,8 @@ type CkTran struct {
 	readCount    int
 	hasUpdates   bool
 	readConflict string
+	// readBuf is only used by CheckCo, in the transaction's goroutine
+	readBuf readBuf
 }
 
 // readMax is higher than jSuneido to account for duplicate checks
@@ -240,6 +243,11 @@ func (ck *Check) Read(t *CkTran, table string, index int, from, to string) bool 
 		ck.Abort(t, "too many reads in one update transaction")
 	}
 	return true
+}
+
+// ReadRange is the same as Read, but for keys that may be split
+func (ck *Check) ReadRange(t *CkTran, table string, iIndex int, from, to index.Key) bool {
+	return ck.Read(t, table, iIndex, from.String(), to.String())
 }
 
 func (ck *Check) saveRead(t *CkTran, table string, index int, from, to string) bool {

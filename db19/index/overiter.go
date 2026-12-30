@@ -18,6 +18,8 @@ type iterT = iface.Iter
 
 type Range = iface.Range
 
+type Key = iface.Key
+
 // OverIter is a Suneido style iterator
 // that merges several other Suneido style iterators.
 //
@@ -36,11 +38,14 @@ type OverIter struct {
 	// We need to keep our own curKey/Off independent of the source iterators
 	// because new source iterators may be returned by the callback.
 	curKey string
+	// curSplit is the same key as curKey, but split if it came from bt.
+	// It is used to track reads, so it is not maintained when readOnly.
+	curSplit Key
 	// curKeyLazy means curKey is out of date
-	// and must be fetched from bt if it is needed (see needKey).
-	// It is only set when readOnly and the btree is the sole winner.
+	// and must be fetched if it is needed (see needKey).
+	// It is only set when the btree is the sole winner.
 	curKeyLazy bool
-	// readOnly means t.Read is not required, so curKey can be lazy.
+	// readOnly means t.ReadRange is not required.
 	// It also means the overlay is only fetched when rewound (see update).
 	// It requires that the transaction (tranNum) does not change.
 	readOnly bool
@@ -95,7 +100,7 @@ func NewOverIter(table string, iIndex int) *OverIter {
 }
 
 // NewReadOverIter returns an OverIter for a single read-only transaction.
-// It does not track reads, which avoids materializing most btree keys.
+// It does not track reads, and it only gets the overlay when rewound.
 // Do not use it for cursors since they change transactions.
 func NewReadOverIter(t OiTran, table string, iIndex int) *OverIter {
 	oi := NewOverIter(table, iIndex)
@@ -125,12 +130,16 @@ func (oi *OverIter) Cur() (string, uint64) {
 }
 
 // needKey ensures that curKey is up to date, for code that uses curKey.
-// It gets the key from the btree iterator, so it only works
+// When readOnly, it gets the key from the btree iterator, so it only works
 // while that iterator is still positioned on the current item,
 // i.e. not after the source iterators have been moved or replaced.
 func (oi *OverIter) needKey() {
 	if oi.curKeyLazy {
-		oi.curKey = oi.bt.Key()
+		if oi.readOnly {
+			oi.curKey = oi.bt.Key()
+		} else {
+			oi.curKey = oi.curSplit.String()
+		}
 		oi.curKeyLazy = false
 	}
 }
@@ -185,26 +194,26 @@ func (oi *OverIter) Next(t OiTran) {
 	if oi.state.Eof() {
 		return // stick at eof
 	}
-	prevKey := oi.curKey
+	prevKey := oi.curSplit
 
 	modified := oi.update(t)
 	if oi.state.Rewound() {
 		oi.all(iterT.Next)
 		oi.notFresh()
 		oi.state = iface.Within
-		prevKey = oi.rng.Org
+		prevKey = iface.WholeKey(oi.rng.Org)
 	} else if !oi.canFast(modified, next) {
 		oi.modNext()
 	} else if oi.fastNext() {
-		t.Read(oi.table, oi.iIndex, prevKey, oi.curKey)
+		oi.read(t, prevKey, oi.curSplit)
 		return
 	}
 	// else fastNext has advanced the only iterator that was on the current key
 	if oi.minIter() {
-		t.Read(oi.table, oi.iIndex, prevKey, oi.curKey)
+		oi.read(t, prevKey, oi.curSplit)
 	} else {
 		oi.state = iface.Eof
-		t.Read(oi.table, oi.iIndex, prevKey, oi.rng.End)
+		oi.read(t, prevKey, iface.WholeKey(oi.rng.End))
 	}
 	oi.lastDir = next
 }
@@ -298,9 +307,22 @@ func (oi *OverIter) setBt() {
 	oi.btCur = true
 	oi.fastIdx = fastBt
 	oi.curOff = oi.bt.Offset()
-	oi.curKeyLazy = oi.readOnly
 	if !oi.readOnly {
-		oi.curKey = oi.bt.Key()
+		oi.curSplit = oi.bt.SplitKey()
+	}
+	oi.curKeyLazy = true
+}
+
+// setKey sets the current key and offset, other than for setBt
+func (oi *OverIter) setKey(key string, off uint64) {
+	oi.curKey, oi.curOff = key, off
+	oi.curSplit = iface.WholeKey(key)
+	oi.curKeyLazy = false
+}
+
+func (oi *OverIter) read(t OiTran, from, to Key) {
+	if !oi.readOnly {
+		t.ReadRange(oi.table, oi.iIndex, from, to)
 	}
 }
 
@@ -326,12 +348,13 @@ func (oi *OverIter) fastNext() bool {
 		(!oi.bt.Eof() && oi.bt.CompareKey(key) <= 0) {
 		return false
 	}
-	oi.curKey, oi.curOff = key, off
+	oi.setKey(key, off)
 	return true
 }
 
 func (oi *OverIter) modNext() {
 	// NOTE: keep this code in sync with modPrev
+	oi.needKey() // before moving bt
 	if oi.btFresh {
 		oi.btFresh = false
 		oi.bt.Seek(oi.curKey)
@@ -364,8 +387,6 @@ func (oi *OverIter) modNext() {
 			}
 			it.Next()
 		} else if it.Key() == oi.curKey {
-			// If curKey is lazy then only bt was on the current key,
-			// and the out of date curKey is behind so it will not match.
 			it.Next()
 		}
 	}
@@ -419,7 +440,7 @@ func (oi *OverIter) minIter() bool {
 		}
 		if win == fastNone {
 			oi.fastIdx = fastNone
-			oi.curKey, oi.curOff = "", 0
+			oi.setKey("", 0)
 			return false
 		}
 		if result&ixbuf.Delete == 0 {
@@ -428,7 +449,7 @@ func (oi *OverIter) minIter() bool {
 				oi.fastIdx = win
 				oi.ixSecond = second
 			}
-			oi.curKey, oi.curOff = keyMin, result&^ixbuf.Update
+			oi.setKey(keyMin, result&^ixbuf.Update)
 			return true
 		}
 
@@ -453,26 +474,26 @@ func (oi *OverIter) Prev(t OiTran) {
 	if oi.state.Eof() {
 		return // stick at eof
 	}
-	prevKey := oi.curKey
+	prevKey := oi.curSplit
 
 	modified := oi.update(t)
 	if oi.state.Rewound() {
 		oi.all(iterT.Prev)
 		oi.notFresh()
 		oi.state = iface.Within
-		prevKey = oi.rng.End
+		prevKey = iface.WholeKey(oi.rng.End)
 	} else if !oi.canFast(modified, prev) {
 		oi.modPrev()
 	} else if oi.fastPrev() {
-		t.Read(oi.table, oi.iIndex, oi.curKey, prevKey)
+		oi.read(t, oi.curSplit, prevKey)
 		return
 	}
 	// else fastPrev has advanced the only iterator that was on the current key
 	if oi.maxIter() {
-		t.Read(oi.table, oi.iIndex, oi.curKey, prevKey)
+		oi.read(t, oi.curSplit, prevKey)
 	} else {
 		oi.state = iface.Eof
-		t.Read(oi.table, oi.iIndex, oi.rng.Org, prevKey)
+		oi.read(t, iface.WholeKey(oi.rng.Org), prevKey)
 	}
 	oi.lastDir = prev
 }
@@ -499,12 +520,13 @@ func (oi *OverIter) fastPrev() bool {
 		(!oi.bt.Eof() && oi.bt.CompareKey(key) >= 0) {
 		return false
 	}
-	oi.curKey, oi.curOff = key, off
+	oi.setKey(key, off)
 	return true
 }
 
 func (oi *OverIter) modPrev() {
 	// NOTE: keep this code in sync with modNext
+	oi.needKey() // before moving bt
 	if oi.btFresh {
 		oi.btFresh = false
 		oi.bt.Seek(oi.curKey) // finds first key >= curKey
@@ -546,8 +568,6 @@ func (oi *OverIter) modPrev() {
 			}
 			it.Prev()
 		} else if it.Key() == oi.curKey {
-			// If curKey is lazy then only bt was on the current key,
-			// and the out of date curKey is behind so it will not match.
 			it.Prev()
 		}
 	}
@@ -601,7 +621,7 @@ func (oi *OverIter) maxIter() bool {
 		}
 		if win == fastNone {
 			oi.fastIdx = fastNone
-			oi.curKey, oi.curOff = "", 0
+			oi.setKey("", 0)
 			return false
 		}
 		if result&ixbuf.Delete == 0 {
@@ -610,7 +630,7 @@ func (oi *OverIter) maxIter() bool {
 				oi.fastIdx = win
 				oi.ixSecond = second
 			}
-			oi.curKey, oi.curOff = keyMax, result&^ixbuf.Update
+			oi.setKey(keyMax, result&^ixbuf.Update)
 			return true
 		}
 
@@ -630,9 +650,7 @@ func (oi *OverIter) maxIter() bool {
 func (oi *OverIter) Rewind() {
 	oi.all(iterT.Rewind)
 	oi.state = iface.Rewound
-	oi.curKeyLazy = false
-	oi.curKey = ""
-	oi.curOff = 0
+	oi.setKey("", 0)
 	oi.fastIdx = fastNone
 }
 

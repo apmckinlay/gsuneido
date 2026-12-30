@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/apmckinlay/gsuneido/db19/index/iface"
 	"github.com/apmckinlay/gsuneido/util/dbg"
 	"github.com/apmckinlay/gsuneido/util/exit"
 	"github.com/apmckinlay/gsuneido/util/queue"
@@ -28,10 +29,17 @@ type ckStart struct {
 	ret chan *CkTran
 }
 
+// ckReads is buffered reads, optionally followed by another message
+// from the same transaction.
+type ckReads struct {
+	t     *CkTran
+	next  any
+	reads []ckRead
+}
+
 type ckRead struct {
-	t        *CkTran
 	table    string
-	from, to string
+	from, to iface.Key
 	index    int
 }
 
@@ -195,19 +203,38 @@ func startDelay(n, waiting int) time.Duration {
 	return min(d, maxStartDelay)
 }
 
-func (ck *CheckCo) Read(t *CkTran, table string, index int, from, to string) bool {
+func (ck *CheckCo) Read(t *CkTran, table string, iIndex int, from, to string) bool {
+	return ck.ReadRange(t, table, iIndex, iface.WholeKey(from), iface.WholeKey(to))
+}
+
+// ReadRange buffers the read (see readBuf).
+func (ck *CheckCo) ReadRange(t *CkTran, table string, iIndex int, from, to iface.Key) bool {
 	if t.Failed() {
 		return false
 	}
-	ck.pq.Put(mediumPriority, t.start, &ckRead{t: t, table: table, index: index, from: from, to: to})
+	if t.readBuf.add(table, iIndex, from, to) {
+		ck.put(mediumPriority, t, nil)
+	}
 	return true
+}
+
+// put sends msg (if not nil) to the checker, preceded by any buffered reads.
+// Combining them in one message avoids extra trips through the queue.
+func (ck *CheckCo) put(priority int, t *CkTran, msg any) {
+	if reads := t.readBuf.take(); len(reads) > 0 {
+		msg = &ckReads{t: t, reads: reads, next: msg}
+	}
+	if msg != nil {
+		ck.pq.Put(priority, t.start, msg)
+	}
 }
 
 func (ck *CheckCo) Output(t *CkTran, table string, keys []string) bool {
 	if t.Failed() {
 		return false
 	}
-	ck.pq.Put(mediumPriority, t.start, &ckOutput{t: t, table: table, keys: keys})
+	t.readBuf.wrote = true
+	ck.put(mediumPriority, t, &ckOutput{t: t, table: table, keys: keys})
 	return true
 }
 
@@ -215,7 +242,8 @@ func (ck *CheckCo) Delete(t *CkTran, table string, off uint64, keys []string) bo
 	if t.Failed() {
 		return false
 	}
-	ck.pq.Put(mediumPriority, t.start, &ckDelete{t: t, table: table, off: off, keys: keys})
+	t.readBuf.wrote = true
+	ck.put(mediumPriority, t, &ckDelete{t: t, table: table, off: off, keys: keys})
 	return true
 }
 
@@ -223,7 +251,8 @@ func (ck *CheckCo) Update(t *CkTran, table string, oldoff uint64, oldkeys, newke
 	if t.Failed() {
 		return false
 	}
-	ck.pq.Put(mediumPriority, t.start, &ckUpdate{t: t, table: table,
+	t.readBuf.wrote = true
+	ck.put(mediumPriority, t, &ckUpdate{t: t, table: table,
 		oldoff: oldoff, oldkeys: oldkeys, newkeys: newkeys})
 	return true
 }
@@ -233,7 +262,7 @@ func (ck *CheckCo) ReadCount(t *CkTran) int {
 		return -1
 	}
 	ret := make(chan int)
-	ck.pq.Put(lowPriority, t.start, &ckCounts{t: t, ret: ret})
+	ck.put(lowPriority, t, &ckCounts{t: t, ret: ret})
 	return <-ret
 }
 
@@ -242,7 +271,11 @@ func (ck *CheckCo) Commit(ut *UpdateTran) bool {
 		return false
 	}
 	ret := make(chan bool, 1)
-	ck.pq.Put(highPriority, ut.ct.start, &ckCommit{t: ut, ret: ret})
+	if !ut.ct.readBuf.wrote {
+		// read conflicts don't matter if there were no writes
+		ut.ct.readBuf.reads = nil
+	}
+	ck.put(highPriority, ut.ct, &ckCommit{t: ut, ret: ret})
 	return <-ret
 }
 
@@ -354,8 +387,16 @@ func (ck *Check) dispatch(msg any, mergeChan chan todo) {
 	switch msg := msg.(type) {
 	case *ckStart:
 		msg.ret <- ck.StartTran()
-	case *ckRead:
-		ck.Read(msg.t, msg.table, msg.index, msg.from, msg.to)
+	case *ckReads:
+		for i := range msg.reads {
+			r := &msg.reads[i]
+			if !ck.ReadRange(msg.t, r.table, r.index, r.from, r.to) {
+				break
+			}
+		}
+		if msg.next != nil {
+			ck.dispatch(msg.next, mergeChan)
+		}
 	case *ckOutput:
 		ck.Output(msg.t, msg.table, msg.keys)
 	case *ckDelete:
@@ -420,7 +461,8 @@ func (ck *Check) run(msg *ckRunExcl, mergeChan chan todo) {
 // Checker is the interface for Check and CheckCo
 type Checker interface {
 	StartTran() *CkTran
-	Read(t *CkTran, table string, index int, from, to string) bool
+	Read(t *CkTran, table string, iIndex int, from, to string) bool
+	ReadRange(t *CkTran, table string, iIndex int, from, to iface.Key) bool
 	Output(t *CkTran, table string, keys []string) bool
 	Delete(t *CkTran, table string, off uint64, keys []string) bool
 	Update(t *CkTran, table string, oldoff uint64, oldkeys, newkeys []string) bool

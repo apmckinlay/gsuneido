@@ -45,6 +45,13 @@ func (it *Iterator) Key() string {
 	return it.curKey
 }
 
+// SplitKey returns the current key without allocating.
+// There must be a current key (HasCur).
+func (it *Iterator) SplitKey() iface.Key {
+	return iface.Key{Prefix: hacks.BStoS(it.leaf.prefix()),
+		Suffix: hacks.BStoS(it.leaf.suffix())}
+}
+
 // CompareKey compares the current key to the given key, without allocating.
 func (it *Iterator) CompareKey(key string) int {
 	return compare(it.leaf.prefix(), it.leaf.suffix(), key)

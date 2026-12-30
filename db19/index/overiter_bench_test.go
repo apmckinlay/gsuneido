@@ -21,10 +21,10 @@ type benchTran struct {
 	ov *Overlay
 }
 
-func (t *benchTran) GetIndexI(string, int) *Overlay   { return t.ov }
-func (t *benchTran) Read(string, int, string, string) {}
-func (t *benchTran) Num() int                         { return 0 }
-func (t *benchTran) GetRecord(uint64) core.Record     { return "" }
+func (t *benchTran) GetIndexI(string, int) *Overlay  { return t.ov }
+func (t *benchTran) ReadRange(string, int, Key, Key) {}
+func (t *benchTran) Num() int                        { return 0 }
+func (t *benchTran) GetRecord(uint64) core.Record    { return "" }
 
 const benchRows = 10000
 

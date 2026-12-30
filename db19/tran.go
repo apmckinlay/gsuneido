@@ -237,9 +237,9 @@ func (t *ReadTran) IndexIter(table string, iIndex int) index.IndexIter {
 	return index.NewReadOverIter(t, table, iIndex)
 }
 
-func (t *ReadTran) Read(string, int, string, string) {
+func (t *ReadTran) ReadRange(string, int, index.Key, index.Key) {
 	// Read transactions don't need to track reads.
-	// See UpdateTran Read.
+	// See UpdateTran ReadRange.
 }
 
 func (t *ReadTran) Output(*core.Thread, string, core.Record) {
@@ -397,6 +397,11 @@ func (t *UpdateTran) IndexIter(table string, iIndex int) index.IndexIter {
 // Read adds a transaction read event to the checker
 func (t *UpdateTran) Read(table string, iIndex int, from, to string) {
 	t.ck(t.db.ck.Read(t.ct, table, iIndex, from, to))
+}
+
+// ReadRange is the same as Read, but for keys that may be split
+func (t *UpdateTran) ReadRange(table string, iIndex int, from, to index.Key) {
+	t.ck(t.db.ck.ReadRange(t.ct, table, iIndex, from, to))
 }
 
 const writeMax = 10000
@@ -648,7 +653,7 @@ type fkeyTran struct {
 	*UpdateTran
 }
 
-func (fkeyTran) Read(string, int, string, string) {
+func (fkeyTran) ReadRange(string, int, index.Key, index.Key) {
 }
 
 func (t *UpdateTran) Update(th *core.Thread, table string, oldoff uint64, newrec core.Record) uint64 {

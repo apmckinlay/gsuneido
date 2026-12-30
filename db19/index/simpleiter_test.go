@@ -23,7 +23,7 @@ func (t *simpleTestTran) GetIndexI(string, int) *Overlay {
 	return t.overlay
 }
 
-func (t *simpleTestTran) Read(string, int, string, string) {
+func (t *simpleTestTran) ReadRange(string, int, Key, Key) {
 	// SimpleIter doesn't track reads
 }
 

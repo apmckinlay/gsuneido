@@ -254,7 +254,7 @@ func (t testTran) MakeLess(*ixkey.Spec) func(x, y uint64) bool {
 	panic("should not be called")
 }
 
-func (t testTran) Read(string, int, string, string) {
+func (t testTran) ReadRange(string, int, index.Key, index.Key) {
 }
 
 func (t testTran) IndexIter(string, int) index.IndexIter {

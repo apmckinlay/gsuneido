@@ -35,8 +35,8 @@ func (t *testTran) GetIndexI(string, int) *Overlay {
 	return t.getIndex()
 }
 
-func (t *testTran) Read(_ string, _ int, from, to string) {
-	t.reads.Insert(from, to)
+func (t *testTran) ReadRange(_ string, _ int, from, to Key) {
+	t.reads.Insert(from.String(), to.String())
 }
 
 func (t *testTran) Num() int {
@@ -1458,8 +1458,128 @@ type readsTran struct {
 	read func(from, to string)
 }
 
-func (t *readsTran) Read(_ string, _ int, from, to string) {
-	t.read(from, to)
+func (t *readsTran) ReadRange(_ string, _ int, from, to Key) {
+	t.read(from.String(), to.String())
+}
+
+// TestOverIterReverseThenModify is for a bug where the slow path
+// used an out of date curKey, and skipped the row it matched.
+func TestOverIterReverseThenModify(t *testing.T) {
+	test := func(btKeys []string, layerKey, mutKey string, dir1, dir2 func(*OverIter, OiTran)) {
+		t.Helper()
+		b := btree.NewBuilder(stor.HeapStor(8192))
+		for i, key := range btKeys {
+			assert.That(b.Add(key, uint64(i+1)))
+		}
+		layer := &ixbuf.T{}
+		layer.Insert(layerKey, 8)
+		ov := (&Overlay{bt: b.Finish(), layers: []*ixbuf.T{layer}}).Mutable()
+		tran := &testTran{getIndex: func() *Overlay { return ov }}
+		it := NewOverIter("", 0)
+		// not using Cur because that updates curKey
+		dir1(it, tran)
+		assert.T(t).This(it.CurOff()).Is(8)
+		dir1(it, tran)
+		dir1(it, tran)
+		dir2(it, tran)
+		ov.Insert(mutKey, 9)
+		dir2(it, tran)
+		assert.T(t).This(it.CurOff()).Is(8)
+		dir2(it, tran)
+		assert.T(t).This(it.CurOff()).Is(9)
+	}
+	test([]string{"a", "b"}, "z", "zz", (*OverIter).Prev, (*OverIter).Next)
+	test([]string{"y", "z"}, "b", "a", (*OverIter).Next, (*OverIter).Prev)
+}
+
+// TestOverIterRandomModify compares OverIter to a simple model,
+// with changes to mut and direction reversals.
+// It mostly avoids Cur because that updates curKey.
+func TestOverIterRandomModify(t *testing.T) {
+	const nkeys = 30
+	mkkey := func(i int) string { return fmt.Sprintf("key%02d", i) }
+	ntimes := 20000
+	if testing.Short() {
+		ntimes = 2000
+	}
+	for seed := range ntimes {
+		rng := rand.New(rand.NewPCG(uint64(seed), 1234))
+		model := [nkeys]uint64{} // offsets, 0 if it does not exist
+		b := btree.NewBuilder(stor.HeapStor(8192))
+		layer := &ixbuf.T{}
+		for i := range nkeys {
+			off := uint64(i + 1)
+			switch rng.IntN(6) {
+			case 0, 1:
+				assert.That(b.Add(mkkey(i), off))
+				model[i] = off
+			case 2:
+				layer.Insert(mkkey(i), off)
+				model[i] = off
+			}
+		}
+		ov := (&Overlay{bt: b.Finish(), layers: []*ixbuf.T{layer}}).Mutable()
+		nextOff := uint64(nkeys + 1)
+		var from, to string
+		tran := &readsTran{testTran: testTran{getIndex: func() *Overlay { return ov }},
+			read: func(f, t string) { from, to = f, t }}
+		it := NewOverIter("", 0)
+		forward := rng.IntN(2) == 1
+		pos := -1
+		if !forward {
+			pos = nkeys
+		}
+		key := func(i int) string {
+			switch i {
+			case -1:
+				return ixkey.Min
+			case nkeys:
+				return ixkey.Max
+			}
+			return mkkey(i)
+		}
+		for range 40 {
+			switch rng.IntN(8) {
+			case 0, 1:
+				if i := rng.IntN(nkeys); model[i] == 0 {
+					ov.Insert(mkkey(i), nextOff)
+					model[i] = nextOff
+					nextOff++
+				} else {
+					ov.Delete(mkkey(i), model[i])
+					model[i] = 0
+				}
+			case 2, 3:
+				if it.HasCur() {
+					forward = !forward
+				}
+			}
+			prev := pos
+			if forward {
+				it.Next(tran)
+				for pos++; pos < nkeys && model[pos] == 0; pos++ {
+				}
+				assert.T(t).Msg("seed", seed).This(from).Is(key(prev))
+				assert.T(t).Msg("seed", seed).This(to).Is(key(pos))
+			} else {
+				it.Prev(tran)
+				for pos--; pos >= 0 && model[pos] == 0; pos-- {
+				}
+				assert.T(t).Msg("seed", seed).This(from).Is(key(pos))
+				assert.T(t).Msg("seed", seed).This(to).Is(key(prev))
+			}
+			if pos < 0 || nkeys <= pos {
+				assert.T(t).Msg("seed", seed).That(it.Eof())
+				break
+			}
+			assert.T(t).Msg("seed", seed).That(!it.Eof())
+			assert.T(t).Msg("seed", seed).This(it.CurOff()).Is(model[pos])
+			if rng.IntN(8) == 0 {
+				k, _ := it.Cur()
+				assert.T(t).This(k).Is(mkkey(pos))
+			}
+		}
+	}
 }
 
 func TestOverIterLazyKeyAllocation(t *testing.T) {
@@ -1470,15 +1590,17 @@ func TestOverIterLazyKeyAllocation(t *testing.T) {
 	layer := &ixbuf.T{}
 	layer.Insert("z", 9999)
 	ov := &Overlay{bt: b.Finish(), layers: []*ixbuf.T{layer}}
-	tran := &testTran{getIndex: func() *Overlay { return ov }}
+	tran := &benchTran{ov: ov}
 	for _, step := range []func(*OverIter, OiTran){
 		(*OverIter).Next, (*OverIter).Prev} {
-		it := NewReadOverIter(tran, "", 0)
-		step(it, tran)
-		step(it, tran)
-		allocs := testing.AllocsPerRun(500, func() { step(it, tran) })
-		assert.T(t).This(allocs).Is(0.0)
-		assert.T(t).That(!it.Eof())
+		for _, it := range []*OverIter{
+			NewReadOverIter(tran, "", 0), NewOverIter("", 0)} {
+			step(it, tran)
+			step(it, tran)
+			allocs := testing.AllocsPerRun(500, func() { step(it, tran) })
+			assert.T(t).This(allocs).Is(0.0)
+			assert.T(t).That(!it.Eof())
+		}
 	}
 }
 
