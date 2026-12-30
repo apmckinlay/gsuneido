@@ -192,3 +192,103 @@ func BenchmarkSuRecord(b *testing.B) {
 		rec.Get(th, SuStr("foo"))
 	}
 }
+
+func TestSuRecord_lazyDeps(t *testing.T) {
+	flds := []string{"a", "b", "r", "r_deps"}
+	hdr := NewHeader([][]string{flds}, flds)
+	var b RecordBuilder
+	b.Add(SuInt16(1))
+	b.Add(SuInt16(2))
+	b.Add(SuInt16(3))
+	b.Add(SuStr("a"))
+	row := NewRow(b.Build())
+
+	// newRec returns a record with a stored dependency of r on a
+	// and an attached rule x that uses b
+	newRec := func() (*Thread, *SuRecord) {
+		th := &Thread{}
+		r := SuRecordFromRow(row, hdr, "", nil, 0)
+		rule := &SuBuiltinMethod0{SuBuiltin1: SuBuiltin1{
+			Fn: func(this Value) Value {
+				return this.Get(th, SuStr("b"))
+			}, BuiltinParams: BuiltinParams{}}}
+		r.AttachRule(SuStr("x"), rule)
+		assert.T(t).This(r.Get(th, SuStr("x"))).Is(SuInt16(2))
+		// calling a rule should not load the stored dependencies
+		assert.T(t).That(!r.depsLoaded)
+		assert.T(t).This(r.dependents).Is(map[string][]string{"b": {"x"}})
+		return th, r
+	}
+	both := func(r *SuRecord) {
+		t.Helper()
+		assert.T(t).This(r.GetDeps("r")).Is(SuStr("a"))
+		assert.T(t).This(r.GetDeps("x")).Is(SuStr("b"))
+	}
+
+	_, r := newRec()
+	both(r)
+
+	th, r := newRec()
+	r.Put(th, SuStr("a"), SuInt16(9))
+	assert.T(t).That(r.invalid["r"]) // stored
+	assert.T(t).That(!r.invalid["x"])
+	r.Put(th, SuStr("b"), SuInt16(9))
+	assert.T(t).That(r.invalid["x"]) // added by rule
+	both(r)
+
+	_, r = newRec()
+	both(r.Copy().(*SuRecord))
+
+	th, r = newRec()
+	r.Delete(th, SuStr("b"))
+	both(r)
+
+	_, r = newRec()
+	r.DeleteAll()
+	both(r)
+
+	_, r = newRec()
+	r.SetDeps("r", "a,b")
+	assert.T(t).This(r.dependents["a"]).Is([]string{"r"}) // no duplicate
+	assert.T(t).This(r.dependents["b"]).Is([]string{"x", "r"})
+
+	_, r = newRec()
+	r.Clear()
+	assert.T(t).This(r.GetDeps("r")).Is(EmptyStr)
+	assert.T(t).This(r.GetDeps("x")).Is(EmptyStr)
+}
+
+func TestSuRecord_badDeps(t *testing.T) {
+	flds := []string{"a", "r_deps"}
+	hdr := NewHeader([][]string{flds}, flds)
+	var b RecordBuilder
+	b.Add(SuInt16(1))
+	b.Add(EmptyObject) // invalid, should be a string
+	r := SuRecordFromRow(NewRow(b.Build()), hdr, "", nil, 0)
+	r.addDependent("x", "a")
+	// should fail every time, not just the first
+	for range 2 {
+		assert.T(t).This(func() { r.Put(nil, SuStr("a"), SuInt16(9)) }).
+			Panics("can't convert")
+		assert.T(t).That(!r.depsLoaded)
+		assert.T(t).This(r.dependents).Is(map[string][]string{"a": {"x"}})
+	}
+	r.SetReadOnly()
+	assert.T(t).This(func() { r.DeleteAll() }).Panics("readonly")
+}
+
+// TestEmptyRecord_concurrent is primarily for go test -race
+func TestEmptyRecord_concurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			assert.T(t).This(func() { EmptyRecord.DeleteAll() }).Panics("readonly")
+			assert.T(t).This(func() { EmptyRecord.Delete(nil, SuStr("a")) }).
+				Panics("readonly")
+			assert.T(t).This(func() { EmptyRecord.Put(nil, SuStr("a"), One) }).
+				Panics("readonly")
+			assert.T(t).This(EmptyRecord.GetDeps("a")).Is(EmptyStr)
+		})
+	}
+	wg.Wait()
+}

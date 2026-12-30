@@ -30,6 +30,7 @@ import (
 var EmptyRecord = func() *SuRecord {
 	r := &SuRecord{ob: SuObject{readonly: true, defval: EmptyStr}}
 	r.ob.concurrent = true
+	r.depsLoaded = true // so ensureDeps does not modify it, since it does not lock
 	return r
 }()
 var _ = exit.Add("EmptyRecord", func() { assert.That(EmptyRecord.ob.Size() == 0) })
@@ -51,7 +52,8 @@ type suRec struct {
 	tran *SuTran
 	// invalid is the fields that need to be recalculated
 	invalid map[string]bool
-	// dependents are the fields that depend on a field
+	// dependents are the fields that depend on a field.
+	// It does not include the stored dependencies until ensureDeps.
 	dependents map[string][]string
 	// header is the Header for row
 	hdr *Header
@@ -72,6 +74,8 @@ type suRec struct {
 	status Status
 	// userow is true when we want to use data in row as well as ob
 	userow bool
+	// depsLoaded is true when dependents includes the stored (_deps) dependencies
+	depsLoaded bool
 }
 
 type Status byte
@@ -106,10 +110,36 @@ func SuRecordFromRow(row Row, hdr *Header, table string, tran *SuTran, off uint6
 	return &rec
 }
 
+// ensureDeps merges the stored dependencies (_deps fields) into dependents.
+// It must be called before reading dependents or clearing row.
+// It is not required to call rules or add dependencies.
+// Loading is slow, and is not needed to just read rules e.g. in a where.
 func (r *SuRecord) ensureDeps() {
-	if r.dependents == nil {
-		r.dependents = deps(r.row, r.hdr)
+	if r.depsLoaded {
+		return
 	}
+	stored := deps(r.row, r.hdr) // may panic, so do before modifying r
+	added := r.dependents
+	r.dependents = stored
+	r.depsLoaded = true
+	for to, froms := range added {
+		for _, from := range froms {
+			r.addDep(from, to)
+		}
+	}
+}
+
+// addDep adds to dependents if it is not already there.
+// It returns true if it was added.
+func (r *SuRecord) addDep(from, to string) bool {
+	if slices.Contains(r.dependents[to], from) {
+		return false
+	}
+	if r.dependents == nil {
+		r.dependents = make(map[string][]string)
+	}
+	r.dependents[to] = append(r.dependents[to], from)
+	return true
 }
 
 func deps(row Row, hdr *Header) map[string][]string {
@@ -149,6 +179,7 @@ func (r *SuRecord) slice(n int) *SuRecord {
 		userow:     r.userow,
 		status:     r.status,
 		dependents: r.copyDeps(),
+		depsLoaded: true,
 		invalid:    r.copyInvalid()}
 }
 
@@ -335,6 +366,8 @@ func (r *SuRecord) Clear() {
 func (r *SuRecord) DeleteAll() {
 	r.Lock()
 	defer r.Unlock()
+	r.ob.mustBeMutable() // before ensureDeps, which may panic
+	r.ensureDeps()       // before clearing row
 	r.ob.deleteAll()
 	r.row = Row{}
 	r.userow = false
@@ -705,10 +738,8 @@ func (r *SuRecord) addDependent(from, to string) {
 	if from == to {
 		return
 	}
-	r.ensureDeps()
-	if !slices.Contains(r.dependents[to], from) {
+	if r.addDep(from, to) {
 		r.trace("add dependency for", from, "uses", to)
-		r.dependents[to] = append(r.dependents[to], from)
 	}
 }
 
@@ -734,7 +765,6 @@ func (r *SuRecord) callRule(th *Thread, key string) Value {
 	if rule == nil || th.rules.has(r, key) {
 		return nil
 	}
-	r.ensureDeps()
 	r.trace("call rule", key)
 	val := r.catchRule(th, rule, key)
 	if val != nil && !r.ob.readonly {
