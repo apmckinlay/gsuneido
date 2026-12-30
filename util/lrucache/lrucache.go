@@ -55,7 +55,7 @@ func NewWith[K any, V any, H shmap.Helper[K]](req int, h H) *Cache[K, V, H] {
 	}
 }
 
-// Get returns the cached value for `key`, marking it as most recently used.
+// Get returns the cached value for `key`, marking it as recently used (see touch).
 func (lc *Cache[K, V, H]) Get(key K) (val V, ok bool) {
 	ei, ok := lc.hm.Get(key)
 	if !ok {
@@ -65,17 +65,33 @@ func (lc *Cache[K, V, H]) Get(key K) (val V, ok bool) {
 	}
 	// in cache
 	lc.hits++
+	lc.touch(ei)
+	return lc.entries[ei].val, true
+}
+
+// touch marks an existing entry as recently used.
+// This is approximate. To avoid copying, an entry that is already
+// near the newest end (the last 1/8 of capacity) is not moved.
+func (lc *Cache[K, V, H]) touch(ei uint8) {
 	li := bytes.IndexByte(lc.lru, ei)
 	if li < lc.size-lc.size/8 {
 		// move to the newest (the end)
 		copy(lc.lru[li:], lc.lru[li+1:])
 		lc.lru[len(lc.lru)-1] = ei
 	}
-	return lc.entries[ei].val, true
 }
 
-// Put sets `key` to `val`, evicting the least-recently-used entry if full.
+// Put sets `key` to `val`.
+// If `key` exists, it is marked as recently used (see touch).
+// If `key` is new, it is added as the newest, evicting the oldest if full.
 func (lc *Cache[K, V, H]) Put(key K, val V) {
+	// The key may exist even after a Get miss, if it was added in between
+	// by another thread or by a recursive getfn.
+	if ei, ok := lc.hm.Get(key); ok {
+		lc.entries[ei].val = val
+		lc.touch(ei)
+		return
+	}
 	ei := len(lc.entries)
 	if ei < lc.size {
 		lc.entries = append(lc.entries, entry[K, V]{key: key, val: val})

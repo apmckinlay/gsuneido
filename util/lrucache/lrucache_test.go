@@ -57,6 +57,38 @@ func TestLruCache(t *testing.T) {
 	assert.T(t).That(r > 75) // theoretically 20/25 = 80%
 }
 
+func TestLruCache_PutExisting(t *testing.T) {
+	lc := New[testKey, int](13)
+	for i := range 12 {
+		lc.Put(testKey(i), i)
+	}
+	// not full
+	for i := range 13 {
+		lc.Put(testKey(99), i)
+	}
+	check(lc)
+	assert.T(t).This(len(lc.entries)).Is(13)
+	for i := range 12 {
+		val, ok := lc.Get(testKey(i))
+		assert.T(t).That(ok)
+		assert.T(t).This(val).Is(i)
+	}
+	val, ok := lc.Get(testKey(99))
+	assert.T(t).That(ok)
+	assert.T(t).This(val).Is(12)
+
+	// full, updating the oldest should make it the newest
+	lc.Put(testKey(0), 123)
+	check(lc)
+	lc.Put(testKey(100), 100) // evicts 1
+	check(lc)
+	val, ok = lc.Get(testKey(0))
+	assert.T(t).That(ok)
+	assert.T(t).This(val).Is(123)
+	_, ok = lc.Get(testKey(1))
+	assert.T(t).That(!ok)
+}
+
 // check is used by the test
 func check(lc *Cache[testKey, int, shmap.Meth[testKey]]) {
 	for _, ei := range lc.lru {

@@ -126,7 +126,11 @@ func (slc *suLruCache) Fetch(key Value) Value {
 	return v
 }
 
+// Insert ignores a nil val (no return value) because Fetch uses nil for a miss.
 func (slc *suLruCache) Insert(key, val Value) {
+	if val == nil {
+		return
+	}
 	if slc.Lock() {
 		defer slc.Unlock()
 		key.SetConcurrent()
