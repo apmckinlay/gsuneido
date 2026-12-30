@@ -59,6 +59,10 @@ var mainThread Thread
 var _ = AddInfo("windows.errlog", &options.ErrorLog)
 
 func main() {
+	// Importing net/http/pprof enables heap profiling, which is about 3% of cpu.
+	// Remove this to use debug/pprof/heap or allocs.
+	runtime.MemProfileRate = 0
+
 	/* view with: go tool pprof -http :8888 cpu.prof
 	f, err := os.Create("cpu.prof")
 	if err != nil {
