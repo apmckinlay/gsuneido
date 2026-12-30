@@ -288,7 +288,22 @@ func TestEmptyRecord_concurrent(t *testing.T) {
 			assert.T(t).This(func() { EmptyRecord.Put(nil, SuStr("a"), One) }).
 				Panics("readonly")
 			assert.T(t).This(EmptyRecord.GetDeps("a")).Is(EmptyStr)
+			assert.T(t).This(EmptyRecord.Copy().ListSize()).Is(0)
 		})
 	}
 	wg.Wait()
+}
+
+// TestEmptyObject_concurrent is primarily for go test -race
+func TestEmptyObject_concurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			ob := EmptyObject.Copy().(*SuObject)
+			ob.Add(One)
+			assert.T(t).This(ob.Size()).Is(1)
+		})
+	}
+	wg.Wait()
+	assert.T(t).This(EmptyObject.Size()).Is(0)
 }

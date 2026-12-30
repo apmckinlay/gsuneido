@@ -38,6 +38,7 @@ type HmapValue = shmap.Map[Value, Value, shmap.Meth[Value]]
 var EmptyObject = func() *SuObject {
 	ob := &SuObject{readonly: true}
 	ob.concurrent = true
+	ob.copyCount = new(atomic.Int32) // so incCopyCount does not set it
 	return ob
 }()
 var _ = exit.Add("EmptyObject", func() { assert.That(EmptyObject.Size() == 0) })

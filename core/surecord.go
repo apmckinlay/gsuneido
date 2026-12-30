@@ -30,7 +30,8 @@ import (
 var EmptyRecord = func() *SuRecord {
 	r := &SuRecord{ob: SuObject{readonly: true, defval: EmptyStr}}
 	r.ob.concurrent = true
-	r.depsLoaded = true // so ensureDeps does not modify it, since it does not lock
+	r.ob.copyCount = new(atomic.Int32) // so incCopyCount does not set it
+	r.depsLoaded = true                // so ensureDeps does not modify it, since it does not lock
 	return r
 }()
 var _ = exit.Add("EmptyRecord", func() { assert.That(EmptyRecord.ob.Size() == 0) })
