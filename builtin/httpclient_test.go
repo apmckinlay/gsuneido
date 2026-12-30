@@ -5,12 +5,15 @@ package builtin
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/apmckinlay/gsuneido/compile"
@@ -27,7 +30,34 @@ func callHttp(client func(*Thread, []Value) Value, url, src string) string {
 	return AsStr((&Thread{}).Call(fn, http, StrVal(url)))
 }
 
+// testClient returns an http function that sends its requests to srv
+func testClient(srv *httptest.Server) func(*Thread, []Value) Value {
+	return func(th *Thread, args []Value) Value {
+		return httpRequest(th, srv.Client(), args)
+	}
+}
+
+// TestHttpClient2 uses a real connection, unlike the tests that use synctest
+func TestHttpClient2(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			io.Copy(w, r.Body)
+		}))
+	defer srv.Close()
+	for _, content := range []string{`"abc"`,
+		`{|n/*unused*/| c = s[.. 1]; s = s[1 ..]; c }`} {
+		result := callHttp(HttpClient2, srv.URL,
+			`s = "abc"; return http("POST", url, `+content+`).content`)
+		assert.T(t).Msg(content).This(result).Is("abc")
+	}
+}
+
 func TestHttpContentFunction(t *testing.T) {
+	synctest.Test(t, testHttpContentFunction)
+}
+
+func testHttpContentFunction(t *testing.T) {
+	const url = "http://example.com"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
 		s, _ := io.ReadAll(r.Body)
@@ -40,11 +70,10 @@ func TestHttpContentFunction(t *testing.T) {
 				http.Redirect(w, r, "/echo", code)
 			})
 	}
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
+	client := testClient(httptest.NewTestServer(t, mux))
 	test := func(src, expected string) {
 		t.Helper()
-		assert.T(t).This(callHttp(HttpClient2, srv.URL, src)).Is(expected)
+		assert.T(t).This(callHttp(client, url, src)).Is(expected)
 	}
 	const abc = `s = "abc"; content = {|n/*unused*/| c = s[.. 1]; s = s[1 ..]; c };`
 
@@ -65,7 +94,7 @@ func TestHttpContentFunction(t *testing.T) {
 
 	test(`try http("POST", url $ "/echo", {|n/*unused*/| throw "oops" })
 		catch (e) return e`,
-		`HttpClient: Post "`+srv.URL+`/echo": HttpClient: "oops"`)
+		`HttpClient: Post "`+url+`/echo": HttpClient: "oops"`)
 }
 
 func TestHttpReaderException(t *testing.T) {
@@ -160,9 +189,38 @@ func (h earlyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, "bar")
 }
 
+// limitBuffer makes in-memory connections block when they are full,
+// like real ones. Otherwise, a client can send endlessly without blocking,
+// and synctest time only advances when everything is blocked.
+func limitBuffer(ctx context.Context, conn net.Conn) context.Context {
+	if tc, ok := conn.(*tls.Conn); ok {
+		conn = tc.NetConn()
+	}
+	conn.(interface{ SetReadBufferSize(int) }).SetReadBufferSize(64 * 1024)
+	return ctx
+}
+
 // TestHttpContentFunctionThread checks that the content function does not run
 // at the same time as anything else on the thread. It is best run with -race.
 func TestHttpContentFunctionThread(t *testing.T) {
+	test := func(url, proto string) {
+		t.Run(proto, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				testHttpContentFunctionThread(t, url, proto)
+			})
+		})
+	}
+	test("http://example.com", "HTTP/1.1")
+	test("https://example.com", "HTTP/2.0")
+}
+
+func testHttpContentFunctionThread(t *testing.T, url, proto string) {
+	h := earlyHandler{done: make(chan struct{})}
+	srv := httptest.NewTestServer(t, h)
+	srv.EnableHTTP2 = true // only applies to https
+	srv.Config.ConnContext = limitBuffer
+	defer close(h.done)
+	client := testClient(srv)
 	file := filepath.ToSlash(filepath.Join(t.TempDir(), "copyto"))
 	start := `
 		file = {|mode, block| File("` + file + `", mode, block) }
@@ -178,83 +236,67 @@ func TestHttpContentFunctionThread(t *testing.T) {
 		if calls isnt n
 			return "content function was called after request finished"
 		return result`
-	test := func(client func(*Thread, []Value) Value, url string) {
+	run := func(src, expected string) {
 		t.Helper()
-		run := func(src, expected string) {
-			t.Helper()
-			result := callHttp(client, url, start+src+finish)
-			assert.T(t).Msg(url, src).This(result).Is(expected)
-		}
-		for _, path := range []string{"/early", "/slow"} {
-			post := `http("POST", url $ "` + path + `", content`
-			run(`result = `+post+`).content`, "foobar")
-			run(post+`)
-				{|r|
-				result = ""
-				do
-					{
-					// only allowed to run during Read
-					n = calls
-					if work(1000) isnt 1000
-						return "bad result in block"
-					if calls isnt n
-						return "content function was called during block"
-					if false isnt s = r.Read(100)
-						result $= s
-					} while s isnt false
-				}`, "foobar")
-			run(`try `+post+`) {|r/*unused*/| throw "oops" }
-				catch (e) result = e`, "oops")
-		}
-		// the function throws, before or after the response
-		run(`try http("POST", url $ "/early",
-				{|n/*unused*/| add(1, add(2, throw "oops")) })
-			catch { }
-			result = "done"`, "done")
-		// the server needs the rest of the request to finish responding
-		run(`result = http("POST", url $ "/duplex",
-			{|n/*unused*/| ++calls < 100 ? "x".Repeat(1000) : "" }).content`,
-			"foobar")
-		run(`http("POST", url $ "/duplex",
-			{|n/*unused*/| ++calls < 100 ? "x".Repeat(1000) : "" })
+		result := callHttp(client, url, start+src+finish)
+		assert.T(t).Msg(url, src).This(result).Is(expected)
+	}
+	run(`result = http("GET", url $ "/early").proto`, proto)
+	for _, path := range []string{"/early", "/slow"} {
+		post := `http("POST", url $ "` + path + `", content`
+		run(`result = `+post+`).content`, "foobar")
+		run(post+`)
 			{|r|
 			result = ""
-			while false isnt s = r.Read(100)
-				result $= s
+			do
+				{
+				// only allowed to run during Read
+				n = calls
+				if work(1000) isnt 1000
+					return "bad result in block"
+				if calls isnt n
+					return "content function was called during block"
+				if false isnt s = r.Read(100)
+					result $= s
+				} while s isnt false
 			}`, "foobar")
-		run(`file("w") {|f|
-				http("POST", url $ "/duplex",
-					{|n/*unused*/| ++calls < 100 ? "x".Repeat(1000) : "" })
-					{|r| r.CopyTo(f) }
-				}
-			file("r") {|f| result = f.Read() }`, "foobar")
-		// using the response after the block
-		run(`http("POST", url $ "/early", content) {|r| resp = r }
-			try resp.Read(100)
-			catch { }
-			result = "done"`, "done")
-		// the block does not read the whole response
-		run(`http("POST", url $ "/hang", content) {|r| result = r.Read(3) }`,
-			"foo")
-		run(`try http("POST", url $ "/never", content, timeout: 1)
-			catch (e) result = e.Has?("deadline exceeded")`, "true")
-		// the timeout expires while the content function is running
-		run(`try http("POST", url $ "/never",
-				{|n/*unused*/| ++calls; Thread.Sleep(1200); "x" }, timeout: 1)
-			catch (e) result = e.Has?("deadline exceeded") $ calls`, "true1")
+		run(`try `+post+`) {|r/*unused*/| throw "oops" }
+			catch (e) result = e`, "oops")
 	}
-
-	h := earlyHandler{done: make(chan struct{})}
-	srv := httptest.NewServer(h)
-	defer srv.Close()
-	test(HttpClient2, srv.URL)
-
-	srv2 := httptest.NewUnstartedServer(h)
-	srv2.EnableHTTP2 = true
-	srv2.StartTLS()
-	defer srv2.Close()
-	defer close(h.done)
-	test(func(th *Thread, args []Value) Value {
-		return httpRequest(th, srv2.Client(), args)
-	}, srv2.URL)
+	// the function throws, before or after the response
+	run(`try http("POST", url $ "/early",
+			{|n/*unused*/| add(1, add(2, throw "oops")) })
+		catch { }
+		result = "done"`, "done")
+	// the server needs the rest of the request to finish responding
+	run(`result = http("POST", url $ "/duplex",
+		{|n/*unused*/| ++calls < 100 ? "x".Repeat(1000) : "" }).content`,
+		"foobar")
+	run(`http("POST", url $ "/duplex",
+		{|n/*unused*/| ++calls < 100 ? "x".Repeat(1000) : "" })
+		{|r|
+		result = ""
+		while false isnt s = r.Read(100)
+			result $= s
+		}`, "foobar")
+	run(`file("w") {|f|
+			http("POST", url $ "/duplex",
+				{|n/*unused*/| ++calls < 100 ? "x".Repeat(1000) : "" })
+				{|r| r.CopyTo(f) }
+			}
+		file("r") {|f| result = f.Read() }`, "foobar")
+	// using the response after the block
+	run(`http("POST", url $ "/early", content) {|r| resp = r }
+		try resp.Read(100)
+		catch { }
+		result = "done"`, "done")
+	// the block does not read the whole response
+	run(`http("POST", url $ "/hang", content) {|r| result = r.Read(3) }`,
+		"foo")
+	run(`try http("POST", url $ "/never", content, timeout: 1)
+		catch (e) result = e.Has?("deadline exceeded")`, "true")
+	// the timeout expires while the content function is running
+	run(`try http("POST", url $ "/never",
+			{|n/*unused*/| ++calls; Thread.Sleep(1200); "x" }, timeout: 1)
+		catch (e) result = e.Has?("deadline exceeded") $ calls`, "true1")
 }
