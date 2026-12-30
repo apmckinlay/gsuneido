@@ -223,7 +223,11 @@ func TestTempIndexMulti(t *testing.T) {
 		}
 		return rows
 	}
-	for _, nrows := range []int{0, 1, 15, 16, 17, 1000, 4095, 4096, 4097, 10_000} {
+	sizes := []int{0, 1, 15, 16, 17, 1000, 4095, 4096, 4097, 10_000}
+	if testing.Short() {
+		sizes = []int{0, 1, 15, 16, 17, 100, 4097} // 4097 is more than one sort block
+	}
+	for _, nrows := range sizes {
 		rows := mkrows(nrows)
 		for _, order := range [][]string{{"b"}, {"k", "b"}, {"s", "b"},
 			{"s_lower!", "b"}, {"tim", "b"}, {"k", "tim", "b"},
@@ -308,6 +312,10 @@ func TestTempIndexRules(t *testing.T) {
 	Global.TestDef("Rule_tiy", compile.Constant(`function() { .tishared $ "" }`))
 	th := &Thread{}
 	fwd := Packed(PackForwardTo("tix"))
+	sizes := []int{0, 1, 2, 1000, 4095, 4096, 4097, 10_000}
+	if testing.Short() {
+		sizes = []int{0, 1, 2, 100, 4097} // 4097 is more than one sort block
+	}
 	for _, single := range []bool{true, false} {
 		fields := [][]string{{"a", "b", "fwd"}}
 		if !single {
@@ -315,7 +323,7 @@ func TestTempIndexRules(t *testing.T) {
 		}
 		hdr := NewHeader(fields,
 			[]string{"a", "b", "fwd", "tishared", "tix", "tiy"})
-		for _, nrows := range []int{0, 1, 2, 1000, 4095, 4096, 4097, 10_000} {
+		for _, nrows := range sizes {
 			rows := make([]Row, nrows)
 			for i := range rows {
 				a, b := IntVal(i%10), IntVal(int(bit.Shuffle32(uint32(i))))

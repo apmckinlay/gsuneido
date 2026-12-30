@@ -14,10 +14,16 @@ import (
 	"github.com/apmckinlay/gsuneido/util/slc"
 )
 
-const ncosting = 1000
+// ncosting is the number of random queries for each test
+func ncosting() int {
+	if testing.Short() {
+		return 200
+	}
+	return 1000
+}
 
 func TestCosting_Table(t *testing.T) {
-	for range ncosting {
+	for range ncosting() {
 		ft := testFT()
 		q := ft.NewFuzzTable()
 		q, fixcost, varcost := SetupReq(q, ReadMode, ft.rt, NoneReq(1))
@@ -31,7 +37,7 @@ func TestCosting_Table(t *testing.T) {
 }
 
 func TestCosting_Times(t *testing.T) {
-	for range ncosting {
+	for range ncosting() {
 		ft := testFT()
 		q := fuzzTimes(ft)
 		src1 := q.(*Times).source1.(*Table)
@@ -48,7 +54,7 @@ func TestCosting_Times(t *testing.T) {
 }
 
 func TestCosting_Project(t *testing.T) {
-	for range ncosting {
+	for range ncosting() {
 		ft := testFT()
 		q := fuzzProjectForCosting(ft)
 		q, fixcost, varcost := costingSetup(q, ft)
@@ -142,7 +148,7 @@ func indexContainsKey(index []string, keys [][]string) bool {
 }
 
 func TestCosting_Summarize(t *testing.T) {
-	for range ncosting {
+	for range ncosting() {
 		ft := testFT()
 		q := fuzzSummarizeForCosting(ft)
 		q, fixcost, varcost := costingSetup(q, ft)
