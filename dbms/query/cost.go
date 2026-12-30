@@ -71,8 +71,13 @@ const (
 	bestNearTie     = 10  // percent above the cheapest Where index plan
 )
 
-// wherePessimisticGuard floors selectivity estimates to avoid overly
-// optimistic plans when the filter fraction is very low.
+// wherePessimisticGuard floors the incoming fraction to avoid overly
+// optimistic plans when it is very low and there are filters.
+// We can't accurately estimate the selectivity of filters, especially on data,
+// so fractions derived from the resulting row counts are also unreliable.
+// This is deliberately applied to all requests. It will be too high for some,
+// e.g. a reverse semijoin, where the fraction does not depend on the filter,
+// but that is not worth the complexity of distinguishing them.
 func wherePessimisticGuard(frac float64) float64 {
 	return .25 + (.75 * frac)
 }

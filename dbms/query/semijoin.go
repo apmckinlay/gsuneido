@@ -212,11 +212,17 @@ func (sj *SemiJoin) optReverse(mode Mode, req Require) (Cost, Cost, any) {
 		// and does not support Select.
 		return impossible, impossible, nil
 	}
+	if !set.HasSubset(sj.by, req.cols) {
+		// Rows are returned from source1 in the order of source2.
+		// Only the by columns are known to be equal, any other common columns
+		// can differ, so source2 cannot satisfy a requirement on them.
+		return impossible, impossible, nil
+	}
 	fixcost2, varcost2 := Optimize(sj.source2, mode, req)
 	if fixcost2+varcost2 >= impossible {
 		return impossible, impossible, nil
 	}
-	nrows2, _ := sj.source2.Nrows()
+	nrows2, pop2 := sj.source2.Nrows()
 	nseeks := req.SeekCount(nrows2)
 	if nseeks <= 0 {
 		nseeks = 1
@@ -225,7 +231,9 @@ func (sj *SemiJoin) optReverse(mode Mode, req Require) (Cost, Cost, any) {
 	if sj.joinType == one_to_one || sj.joinType == one_to_many {
 		req1 = UniqueReq(sj.by, nseeks)
 	} else { // many_to_one, many_to_many
-		frac1 := min(float32(1), float32(nseeks)/float32(max(1, nrows2))) // ???
+		// Use the population, not nrows2, because source2 being filtered
+		// means only that fraction of the source1 groups will be read.
+		frac1 := min(float32(1), float32(nseeks)/float32(max(1, pop2)))
 		req1 = GroupReq(sj.by, frac1, nseeks)
 	}
 	fixcost1, varcost1 := Optimize(sj.source1, mode, req1)
