@@ -8,13 +8,14 @@ import (
 	"time"
 )
 
-func Retry(fn func() error) (e error) {
-	for i := 8; i <= 128; i *= 2 {
-		e = fn()
-		if e == nil {
+// Retry calls fn until it succeeds, up to 5 times, with increasing delays.
+// It returns the last error.
+func Retry(fn func() error) error {
+	for i := 8; i <= 64; i *= 2 {
+		if fn() == nil {
 			return nil
 		}
 		time.Sleep(time.Millisecond * time.Duration(i+rand.IntN(i)))
 	}
-	return e // the last error
+	return fn() // so the last delay is not wasted
 }
