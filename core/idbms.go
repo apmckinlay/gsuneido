@@ -31,7 +31,7 @@ type IDbms interface {
 
 	// Cursor is like a query but independent of any one transaction.
 	// perms authorize the transaction used to plan it; nil denies all.
-	Cursor(query string, sv *Sviews, perms *Perms) ICursor
+	Cursor(th *Thread, query string, sv *Sviews, perms *Perms) ICursor
 
 	// Cursors returns the current number of cursors
 	Cursors() int
@@ -111,7 +111,7 @@ type ITran interface {
 	Get(th *Thread, query Value, dir Dir) (Row, *Header, string, uint64)
 
 	// Query starts a query
-	Query(query string, sv *Sviews) IQuery
+	Query(th *Thread, query string, sv *Sviews) IQuery
 
 	// Action executes an insert, update, or delete
 	// and returns the number of records processed

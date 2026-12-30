@@ -272,8 +272,8 @@ func (*Summarize) Output(*Thread, Record) {
 	panic("can't output to this query")
 }
 
-func (su *Summarize) Transform() Query {
-	src := su.source.Transform()
+func (su *Summarize) Transform(th *Thread) Query {
+	src := su.source.Transform(th)
 	if _, ok := src.(*Nothing); ok {
 		return NewNothing(su)
 	}

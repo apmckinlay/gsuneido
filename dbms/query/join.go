@@ -243,16 +243,16 @@ func (jn *Join) getKeys() [][]string {
 	}
 }
 
-func (jn *Join) Transform() Query {
+func (jn *Join) Transform(th *Thread) Query {
 	jn.optimized = true
 	if jn.conflict {
 		return NewNothing(jn)
 	}
-	src1 := jn.source1.Transform()
+	src1 := jn.source1.Transform(th)
 	if _, ok := src1.(*Nothing); ok {
 		return NewNothing(jn)
 	}
-	src2 := jn.source2.Transform()
+	src2 := jn.source2.Transform(th)
 	if _, ok := src2.(*Nothing); ok {
 		return NewNothing(jn)
 	}
@@ -263,7 +263,7 @@ func (jn *Join) Transform() Query {
 		jn.prevFixed1, jn.prevFixed2 = fix1, fix2
 	}
 	if src1 != jn.source1 || src2 != jn.source2 {
-		return jn.With(src1, src2).Transform()
+		return jn.With(src1, src2).Transform(th)
 	}
 	return jn
 }
@@ -625,18 +625,18 @@ func (lj *LeftJoin) getFixed() Fixed {
 	return result
 }
 
-func (lj *LeftJoin) Transform() Query {
+func (lj *LeftJoin) Transform(th *Thread) Query {
 	lj.optimized = true
-	src1 := lj.source1.Transform()
+	src1 := lj.source1.Transform(th)
 	if _, ok := src1.(*Nothing); ok {
 		return NewNothing(lj)
 	}
-	src2 := lj.source2.Transform()
+	src2 := lj.source2.Transform(th)
 	_, src2Nothing := src2.(*Nothing)
 	fix1, fix2 := src1.Fixed(), src2.Fixed()
 	if src2Nothing || fixedConflict(fix1, fix2) {
 		// remove useless left join
-		return keepCols(src1, src2, lj.Header())
+		return keepCols(th, src1, src2, lj.Header())
 	}
 	if !fix1.Equal(lj.prevFixed1) || !fix2.Equal(lj.prevFixed2) {
 		// for leftjoin, we can only apply fixed from src1 to src2
@@ -645,7 +645,7 @@ func (lj *LeftJoin) Transform() Query {
 		lj.prevFixed1, lj.prevFixed2 = fix1, fix2
 	}
 	if src1 != lj.source1 || src2 != lj.source2 {
-		return lj.With(src1, src2).Transform()
+		return lj.With(src1, src2).Transform(th)
 	}
 	return lj
 }

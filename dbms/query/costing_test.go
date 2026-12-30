@@ -26,7 +26,7 @@ func TestCosting_Table(t *testing.T) {
 	for range ncosting() {
 		ft := testFT()
 		q := ft.NewFuzzTable()
-		q, fixcost, varcost := SetupReq(q, ReadMode, ft.rt, NoneReq(1))
+		q, fixcost, varcost := SetupReq(nil, q, ReadMode, ft.rt, NoneReq(1))
 		q.SetTran(ft.rt)
 		iterate(q)
 		tbl := q.(*Table)
@@ -290,7 +290,7 @@ func fuzzSummarizeForCosting(ft *FT) Query {
 }
 
 func costingSetup(q Query, ft *FT) (Query, Cost, Cost) {
-	q, fixcost, varcost := SetupReq(q, ReadMode, ft.rt, NoneReq(1))
+	q, fixcost, varcost := SetupReq(nil, q, ReadMode, ft.rt, NoneReq(1))
 	q.SetTran(ft.rt)
 	iterate(q)
 	return q, fixcost, varcost

@@ -30,7 +30,7 @@ func TestBug(t *testing.T) {
 
 	tran := localDbms.Transaction(false, AllPerms).(*dbms.ReadTranLocal)
 	q := ParseQuery(query, tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	fmt.Println("optimized:", String(q))
 
 	hdr := q.Header()

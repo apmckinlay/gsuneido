@@ -84,7 +84,7 @@ func TestQueryTiming(t *testing.T) {
 		run := func(timing bool) Value {
 			tran := dbms.Transaction(false, AllPerms)
 			defer tran.Complete()
-			q := tran.Query(query, nil)
+			q := tran.Query(th, query, nil)
 			if timing {
 				q.StartTiming()
 			}
@@ -111,7 +111,7 @@ func TestQueryTiming(t *testing.T) {
 
 	tran := dbms.Transaction(false, AllPerms)
 	defer tran.Complete()
-	q := tran.Query("one extend x = a + b", nil)
+	q := tran.Query(th, "one extend x = a + b", nil)
 	read := func(n int) {
 		for range n {
 			row, _, _ := q.Get(th, Next)

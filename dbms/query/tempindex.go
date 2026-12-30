@@ -59,7 +59,7 @@ func (ti *TempIndex) String() string {
 	return "tempindex" + str.Join("(,)", ti.order)
 }
 
-func (ti *TempIndex) Transform() Query {
+func (ti *TempIndex) Transform(th *Thread) Query {
 	panic(assert.ShouldNotReachHere())
 }
 

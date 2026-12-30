@@ -21,7 +21,7 @@ func TestOptimize(t *testing.T) {
 		q2 := ParseQuery(query2, testTran{}, nil)
 		assert.This(format(0, q2, 0)).Is(query2)
 
-		q, _, _ = Setup(q, mode, testTran{})
+		q, _, _ = Setup(nil, q, mode, testTran{})
 		// fmt.Println("-----------------------------")
 		// fmt.Println(Format(q))
 		assert.T(t).Msg(query).This(String(q)).Like(expected)
@@ -277,7 +277,7 @@ func TestOptimize(t *testing.T) {
 func TestOptimize2FastSingleLookup(t *testing.T) {
 	MakeSuTran = func(qt QueryTran) *core.SuTran { return nil }
 	q := ParseQuery("customer where id is 5", testTran{}, nil)
-	q = q.Transform()
+	q = q.Transform(nil)
 	assert.T(t).That(q.fastSingle())
 	req := UniqueReq([]string{"name"}, 5)
 	fixcost, varcost := Optimize(q, ReadMode, req)

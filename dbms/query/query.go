@@ -92,7 +92,7 @@ type Query interface {
 	//
 	// Any changes should build new nodes, NOT modify nodes.
 	// This is partly to ensure that constructor validation is done.
-	Transform() Query
+	Transform(th *Thread) Query
 
 	// SetTran is used for cursors
 	SetTran(tran QueryTran)
@@ -348,23 +348,23 @@ type QueryTran interface {
 // Setup prepares a parsed query for execution.
 // It calls Transform, Optimize, and SetApproach.
 // The resulting Query is ready for execution.
-func Setup(q Query, mode Mode, t QueryTran) (Query, Cost, Cost) {
-	return SetupReq(q, mode, t, NoneReq(1))
+func Setup(th *Thread, q Query, mode Mode, t QueryTran) (Query, Cost, Cost) {
+	return SetupReq(th, q, mode, t, NoneReq(1))
 }
 
 // Setup1 is the same as Setup except it passes a frac of 1/nrows
 // which will minimize fixed cost e.g. by avoiding temp indexes.
 // It is used by DbmsLocal for Query1, QueryFirst, QueryLast
-func Setup1(q Query, mode Mode, t QueryTran) (Query, Cost, Cost) {
-	q = q.Transform()
+func Setup1(th *Thread, q Query, mode Mode, t QueryTran) (Query, Cost, Cost) {
+	q = q.Transform(th)
 	nrows, _ := q.Nrows()
 	nrows = max(1, nrows) // avoid divide by zero
 	req := NoneReq(1 / float32(nrows))
 	return setupReq(q, mode, t, req)
 }
 
-func SetupReq(q Query, mode Mode, t QueryTran, req Require) (Query, Cost, Cost) {
-	q = q.Transform()
+func SetupReq(th *Thread, q Query, mode Mode, t QueryTran, req Require) (Query, Cost, Cost) {
+	q = q.Transform(th)
 	return setupReq(q, mode, t, req)
 }
 
@@ -379,10 +379,10 @@ func setupReq(q Query, mode Mode, t QueryTran, req Require) (Query, Cost, Cost) 
 
 // SetupKey is like Setup but it ensures a key index
 // It is used by updateAction (action.go)
-func SetupKey(q Query, mode Mode, t QueryTran) Query {
+func SetupKey(th *Thread, q Query, mode Mode, t QueryTran) Query {
 	// we use ReqGroup because it matches the search for a key
 	// although we don't actually need the rows to be grouped
-	q = q.Transform()
+	q = q.Transform(th)
 	best := newBest[[]string]()
 	for _, key := range q.Keys() {
 		f, v, _ := optimize(q, mode, GroupReq(key, 1, 1))
@@ -397,7 +397,7 @@ func SetupKey(q Query, mode Mode, t QueryTran) Query {
 
 // setupIndex is used for tests
 func setupIndex(q Query, mode Mode, t QueryTran, index []string) Query {
-	q, _, _ = SetupReq(q, mode, t, OrderReq(index, 1))
+	q, _, _ = SetupReq(nil, q, mode, t, OrderReq(index, 1))
 	return q
 }
 

@@ -246,9 +246,9 @@ func (p *Project) getNrows() (int, int) {
 	return nr, pop
 }
 
-func (p *Project) Transform() Query {
+func (p *Project) Transform(th *Thread) Query {
 	p.remove = nil
-	src := p.source.Transform()
+	src := p.source.Transform(th)
 	if _, ok := src.(*Nothing); ok {
 		return NewNothing(p)
 	}
@@ -259,7 +259,7 @@ func (p *Project) Transform() Query {
 	switch q := src.(type) {
 	case *Project:
 		// combine projects by removing all but the first
-		return newProject(q.source, p.columns).Transform()
+		return newProject(q.source, p.columns).Transform(th)
 	case *Summarize:
 		if q.wholeRow {
 			// whole row output is the source columns of a single row
@@ -290,9 +290,9 @@ func (p *Project) Transform() Query {
 				Warning("query project summarize rule:", String(p))
 				// with no totals, summarize is a project that stores rule values
 				return NewSummarize(q.source, q.hint, p.columns,
-					nil, nil, nil).Transform()
+					nil, nil, nil).Transform(th)
 			}
-			return newProject(q.source, p.columns).Transform()
+			return newProject(q.source, p.columns).Transform(th)
 		}
 		if len(q.by) == 0 && len(cols) == 1 &&
 			(ops[0] == "min" || ops[0] == "max") {
@@ -300,39 +300,39 @@ func (p *Project) Transform() Query {
 			break
 		}
 		if set.HasSubset(p.columns, q.by) {
-			return NewSummarize(q.source, q.hint, q.by, cols, ops, ons).Transform()
+			return NewSummarize(q.source, q.hint, q.by, cols, ops, ons).Transform(th)
 		}
 		// If the remaining by columns still identify the source rows
 		// then the omitted ones don't affect the grouping.
 		// At least one must remain or else it could be whole row.
 		by := set.Intersect(q.by, p.columns)
 		if len(by) > 0 && hasKey(by, q.source.Keys(), q.source.Fixed()) {
-			return NewSummarize(q.source, q.hint, by, cols, ops, ons).Transform()
+			return NewSummarize(q.source, q.hint, by, cols, ops, ons).Transform(th)
 		}
 	case *Rename:
-		return p.transformRename(q)
+		return p.transformRename(th, q)
 	case *Extend:
-		return p.transformExtend(q)
+		return p.transformExtend(th, q)
 	case *Times:
-		return NewTimes(p.splitOver(&q.Query2)).Transform()
+		return NewTimes(p.splitOver(&q.Query2)).Transform(th)
 	case *Join:
 		if set.HasSubset(p.columns, q.by) {
 			src1, src2 := p.splitOver(&q.Query2)
-			return q.With(src1, src2).Transform()
+			return q.With(src1, src2).Transform(th)
 		}
 	case *SemiJoin:
 		if set.HasSubset(p.columns, q.by) {
 			src1 := newProject(q.source1, p.columns)
-			return q.With(src1, q.source2).Transform()
+			return q.With(src1, q.source2).Transform(th)
 		}
 	case *LeftJoin:
 		if set.HasSubset(p.columns, q.by) {
 			src1, src2 := p.splitOver(&q.Query2)
-			return q.With(src1, src2).Transform()
+			return q.With(src1, src2).Transform(th)
 		}
 	case *Union:
 		if p.splitable(&q.Compatible) {
-			return NewUnion(p.splitOver(&q.Query2)).Transform()
+			return NewUnion(p.splitOver(&q.Query2)).Transform(th)
 		}
 		// Intersect and Minus are not eligible
 	}
@@ -376,7 +376,7 @@ func (p *Project) splitable(c *Compatible) bool {
 }
 
 // transformRename moves projects before renames
-func (p *Project) transformRename(r *Rename) Query {
+func (p *Project) transformRename(th *Thread, r *Rename) Query {
 	// remove renames not in project
 	var newFrom, newTo []string
 	from := r.from
@@ -396,11 +396,11 @@ func (p *Project) transformRename(r *Rename) Query {
 	newProj := r.renameRev(p.columns)
 	q := newProject(r.source, newProj)
 	r = NewRename(q, newFrom, newTo)
-	return r.Transform()
+	return r.Transform(th)
 }
 
 // transformExtend tries to move projects before extends.
-func (p *Project) transformExtend(e *Extend) Query {
+func (p *Project) transformExtend(th *Thread, e *Extend) Query {
 	if e.hasRules() {
 		// rules make it too hard to determine what fields they use
 		return p.transform(e)
@@ -447,7 +447,7 @@ func (p *Project) transformExtend(e *Extend) Query {
 	if len(afterCols) > 0 {
 		result = NewExtend(result, afterCols, afterExprs)
 	}
-	return result.Transform()
+	return result.Transform(th)
 }
 
 func (p *Project) transform(src Query) Query {

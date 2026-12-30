@@ -104,19 +104,19 @@ func (dbms *DbmsLocal) New() IDbms {
 // Cursor builds a cursor using perms for the transaction it is planned with.
 // Passing the connection's perms also protects against accidentally using
 // the build transaction instead of the transaction passed to Get.
-func (dbms *DbmsLocal) Cursor(query string, sv *Sviews, perms *Perms) ICursor {
+func (dbms *DbmsLocal) Cursor(th *Thread, query string, sv *Sviews, perms *Perms) ICursor {
 	tran := dbms.db.NewReadTran(perms)
-	q, fixcost, varcost := buildQuery(query, tran, sv, qry.CursorMode)
+	q, fixcost, varcost := buildQuery(th, query, tran, sv, qry.CursorMode)
 	trace.Query.Println("cursor", fixcost+varcost, "-", query)
 	return cursorLocal{queryLocal{
 		Query: q, cost: fixcost + varcost, mode: qry.CursorMode}}
 }
 
-func buildQuery(query string, tran qry.QueryTran, sv *Sviews,
+func buildQuery(th *Thread, query string, tran qry.QueryTran, sv *Sviews,
 	mode qry.Mode) (qry.Query, int, int) {
 	q := qry.ParseQuery(query, tran, sv)
 	qry.UnionRuleWarning(query, q)
-	q, fixcost, varcost := qry.Setup(q, mode, tran)
+	q, fixcost, varcost := qry.Setup(th, q, mode, tran)
 	qry.Warnings(query, q)
 	return q, fixcost, varcost
 }
@@ -415,8 +415,8 @@ func (t ReadTranLocal) Get(th *Thread, query Value, dir Dir) (Row, *Header, stri
 	return get(th, t.ReadTran, query, dir)
 }
 
-func (t ReadTranLocal) Query(query string, sv *Sviews) IQuery {
-	q, fixcost, varcost := buildQuery(query, t.ReadTran, sv, qry.ReadMode)
+func (t ReadTranLocal) Query(th *Thread, query string, sv *Sviews) IQuery {
+	q, fixcost, varcost := buildQuery(th, query, t.ReadTran, sv, qry.ReadMode)
 	trace.Query.Println(fixcost+varcost, "-", query)
 	return queryLocal{Query: q, store: t.GetStore(), cost: fixcost + varcost, mode: qry.ReadMode}
 }
@@ -439,8 +439,8 @@ func (t UpdateTranLocal) Output(th *Thread, table string, rec Record) {
 	assert.ShouldNotReachHere()
 }
 
-func (t UpdateTranLocal) Query(query string, sv *Sviews) IQuery {
-	q, fixcost, varcost := buildQuery(query, t.UpdateTran, sv, qry.UpdateMode)
+func (t UpdateTranLocal) Query(th *Thread, query string, sv *Sviews) IQuery {
+	q, fixcost, varcost := buildQuery(th, query, t.UpdateTran, sv, qry.UpdateMode)
 	trace.Query.Println("update", fixcost+varcost, "-", query)
 	return queryLocal{Query: q, store: t.GetStore(), cost: fixcost + varcost, mode: qry.UpdateMode}
 }

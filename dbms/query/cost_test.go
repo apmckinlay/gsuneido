@@ -228,7 +228,7 @@ func BenchmarkTempindex(b *testing.B) {
 			tbl := tblname(nrec, rsize)
 			tran := db.NewReadTran(AllPerms)
 			q := ParseQuery(tbl+" sort "+tbl+"_c", tran, nil)
-			q, _, _ = Setup(q, ReadMode, tran)
+			q, _, _ = Setup(nil, q, ReadMode, tran)
 			ti := q.(*Sort).source.(*TempIndex)
 			b.Run(tbl, func(b *testing.B) {
 				for b.Loop() {
@@ -265,7 +265,7 @@ func BenchmarkTempindexScan(b *testing.B) {
 			tbl := tblname(nrec, rsize)
 			tran := db.NewReadTran(AllPerms)
 			q := ParseQuery(tbl+" sort "+tbl+"_c", tran, nil)
-			q, _, _ = Setup(q, ReadMode, tran)
+			q, _, _ = Setup(nil, q, ReadMode, tran)
 			ti := q.(*Sort).source.(*TempIndex)
 			// build the temp index once before measuring
 			q.Rewind()
@@ -311,7 +311,7 @@ func BenchmarkTempindexCreate(b *testing.B) {
 		for _, rsize := range rsizes {
 			tbl := tblname(nrec, rsize)
 			q := ParseQuery(tbl, tran, nil)
-			q, _, _ = Setup(q, ReadMode, tran)
+			q, _, _ = Setup(nil, q, ReadMode, tran)
 			fmt.Println(String(q))
 			// factorAll: sort _a (pre-sorted input)
 			{
@@ -336,7 +336,7 @@ func BenchmarkTempindexCreate(b *testing.B) {
 			{
 				tran := db.NewReadTran(AllPerms)
 				q := ParseQuery(tbl+" extend x="+tbl+"_a", tran, nil)
-				q, _, _ = Setup(q, ReadMode, tran)
+				q, _, _ = Setup(nil, q, ReadMode, tran)
 				b.Run(tbl+"/extend", func(b *testing.B) {
 					for b.Loop() {
 						q.Rewind()
@@ -366,7 +366,7 @@ func BenchmarkLookup(b *testing.B) {
 			sels := []Sel{{col: "a"}}
 			tran := db.NewReadTran(AllPerms)
 			q := ParseQuery(tbl, tran, nil)
-			q, _, _ = SetupReq(q, ReadMode, tran, UniqueReq([]string{"a"}, 0))
+			q, _, _ = SetupReq(nil, q, ReadMode, tran, UniqueReq([]string{"a"}, 0))
 			b.Run(tbl, func(b *testing.B) {
 				successful := 0
 				for b.Loop() {

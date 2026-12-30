@@ -139,8 +139,8 @@ func (r *Rename) Fixed() Fixed {
 	return r.fixed
 }
 
-func (r *Rename) Transform() Query {
-	src := r.source.Transform()
+func (r *Rename) Transform(th *Thread) Query {
+	src := r.source.Transform(th)
 
 	// remove empty Renames
 	if len(r.from) == 0 {

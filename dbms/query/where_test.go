@@ -55,7 +55,7 @@ func TestWhere_scanBusy(t *testing.T) {
 		t.Helper()
 		clear(tran.scans)
 		q := ParseQuery("t where "+expr, tran, nil)
-		q, _, _ = SetupReq(q, CursorMode, tran, req)
+		q, _, _ = SetupReq(nil, q, CursorMode, tran, req)
 		w := q.(*Where)
 		assert.T(t).This(len(tran.scans)).Is(len(expected))
 		// independently compute the estimated rows the scans should avoid
@@ -734,7 +734,7 @@ func TestWhere_skipScan(t *testing.T) {
 		t.Helper()
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, CursorMode, tran)
+		q, _, _ = Setup(&Thread{}, q, CursorMode, tran)
 		w := q.(*Where)
 		assert.T(t).This(w.idxSelBase.String()).Is(idxSel)
 		assert.This(queryAll2(q)).Is(result)
@@ -846,7 +846,7 @@ func TestWhere_bug(t *testing.T) {
 	db.act("insert { a: 9, b: 0, c: 3, d: 4 } into table")
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("table where a=1 and b=2 and c=3", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	assert.This(Strategy2(q)).Like(`
 		table^(a,b,c)
 		where*1 a is 1 and b is 2 and c is 3`)
@@ -861,7 +861,7 @@ func TestWhere_keyfixed(t *testing.T) {
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("table where a=4", tran, nil)
 	index := []string{"b"}
-	q, _, _ = SetupReq(q, ReadMode, tran, OrderReq(index, 1))
+	q, _, _ = SetupReq(nil, q, ReadMode, tran, OrderReq(index, 1))
 	assert.That(q.fastSingle())
 	th := &Thread{}
 	sels := Sels{{"b", Pack(IntVal(5))}}
@@ -941,7 +941,7 @@ func TestWhere_SelOrgNotFull(t *testing.T) {
 	// (a,c) and (a,b) have the same cost so Where picks the first (a,c)
 	// but (a,c) doesn't support lookups on (a,b) even with fixed
 	key := []string{"a", "b"}
-	q, _, _ = SetupReq(q, ReadMode, tran, UniqueReq(key, 1))
+	q, _, _ = SetupReq(nil, q, ReadMode, tran, UniqueReq(key, 1))
 	q.Lookup(nil, Sels{{"a", Pack(SuInt16(4))}, {"b", Pack(SuInt16(5))}})
 }
 
@@ -1305,7 +1305,7 @@ func TestWhere_twoIndexes(t *testing.T) {
 	assert.T(t).That(int(w.tbl.ngets) >= 2*len(expected) && w.tbl.ngets < 200)
 	assert.T(t).That(w.dataFilter != nil)
 	points := ParseQuery("table where id in (1,11,12)", tran, nil).(*Where)
-	SetupReq(points, ReadMode, tran, OrderReq([]string{"id"}, 1))
+	SetupReq(nil, points, ReadMode, tran, OrderReq([]string{"id"}, 1))
 	points.bloom = w.bloom
 	assert.T(t).This(queryAll2(points)).Is("a=1 b=98 c=1 id=1 | a=1 b=88 c=1 id=11")
 	// Admit every offset to ensure the final filter rejects false positives.
@@ -1591,7 +1591,7 @@ func TestWhere_nonexistent(t *testing.T) {
 		// to zero and cause the optimizer to pick a worse index.
 		// Both existing and nonexistent parent values should select the
 		// (parent,name,num) index since parent is the leading prefix column.
-		q, _, _ = SetupReq(q, ReadMode, tran, NoneReq(1))
+		q, _, _ = SetupReq(nil, q, ReadMode, tran, NoneReq(1))
 		assert.T(t).That(strings.Contains(String(q), "table^(parent,name,num)"))
 	}
 	test("20")   // exists
@@ -1608,7 +1608,7 @@ func TestWhere_singleton_lookup(t *testing.T) {
 	// where clause matches full key => singleton
 	q := ParseQuery("table where a=1 and b=2", tran, nil)
 	key := []string{"a", "b"}
-	q, _, _ = SetupReq(q, ReadMode, tran, UniqueReq(key, 1))
+	q, _, _ = SetupReq(nil, q, ReadMode, tran, UniqueReq(key, 1))
 	w := q.(*Where)
 	assert.T(t).That(w.singleton)
 	assert.T(t).This(w.idxSelBase.String()).Is("(a,b) a,b: <1,2> = singleton")
@@ -1626,7 +1626,7 @@ func TestWhere_indexFilter_point(t *testing.T) {
 	db.act("insert { a: 1, b: 2, c: 3 } into table")
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("table where a is 1 and b is 2 and a + b > 100", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	th := &Thread{}
 	// singleton: row is only reachable by a full-key point lookup, but the
 	// indexFilter (a + b > 100) must still reject it
@@ -1645,7 +1645,7 @@ func TestWhere_Simple_filter(t *testing.T) {
 	db.act("insert { a: 2, b: 3, c: 4 } into table")
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("table where a is 5", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	th := &Thread{}
 	// Simple reads all source rows without any index restriction, so the
 	// where expression must still be applied
@@ -1727,7 +1727,7 @@ func TestWhere_rangeBloom(t *testing.T) {
 	test := func(thresh int, bloom bool) {
 		t.Helper()
 		q := fmt.Sprintf("t where a > %d and b > %d", thresh, thresh)
-		q2, _, _ := Setup(ParseQuery(q, tran, nil), ReadMode, tran)
+		q2, _, _ := Setup(&Thread{}, ParseQuery(q, tran, nil), ReadMode, tran)
 		w := q2.(*Where)
 		assert.T(t).Msg(q).This(w.bloomSel != nil).Is(bloom)
 		expected := make(map[int]bool)
@@ -1753,7 +1753,7 @@ func TestWhere_rangeBloom(t *testing.T) {
 	testBloom := func(a, b int, bloomIndex string) {
 		t.Helper()
 		q := fmt.Sprintf("t where a > %d and b > %d", a, b)
-		q2, _, _ := Setup(ParseQuery(q, tran, nil), ReadMode, tran)
+		q2, _, _ := Setup(&Thread{}, ParseQuery(q, tran, nil), ReadMode, tran)
 		w := q2.(*Where)
 		if w.bloomSel == nil {
 			t.Fatalf("%s: expected Bloom index", q)
@@ -1768,7 +1768,7 @@ func (hdb *heapdb) queryCompare(t *testing.T, query string) {
 	db := hdb.Database
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery(query, tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 
 	th := &Thread{}
 	hdr := q.Header()
@@ -1825,7 +1825,7 @@ func TestWhere_slowFirstIndex(t *testing.T) {
 	setup := func(query string) *Where {
 		t.Helper()
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		return q.(*Where)
 	}
 	test := func(w *Where, nIn, nOut int, expected bool) {
@@ -1866,7 +1866,7 @@ func TestWhere_dateBounds(t *testing.T) {
 				t.Helper()
 				tran := db.NewReadTran(AllPerms)
 				q := ParseQuery("table where d "+op+" "+d, tran, nil)
-				q, _, _ = Setup(q, CursorMode, tran)
+				q, _, _ = Setup(&Thread{}, q, CursorMode, tran)
 				plan, _, _ := strings.Cut(q.(*Where).idxSelBase.String(), " = ")
 				assert.T(t).This(plan).Is(idxSel)
 				rows := 0
@@ -1896,7 +1896,7 @@ func TestWhere_sharedConstants(t *testing.T) {
 	setup := func(query string) Query {
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		return q
 	}
 	count := func(q Query) int {

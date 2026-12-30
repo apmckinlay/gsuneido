@@ -108,8 +108,8 @@ func (qh *QueryHash) Result(details bool) Value {
 func queryHashAll(db *db19.Database, query string) {
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery(query, tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
 	th := &Thread{}
+	q, _, _ = Setup(th, q, ReadMode, tran)
 
 	// fmt.Println("=== Simple ===")
 	h1 := NewQueryHasher(q.Header()).CheckDups()

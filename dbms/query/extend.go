@@ -139,8 +139,8 @@ func (e *Extend) getRowSize() int {
 	return e.source.rowSize() + len(e.cols)*16 // ???
 }
 
-func (e *Extend) Transform() Query {
-	src := e.source.Transform()
+func (e *Extend) Transform(th *Thread) Query {
+	src := e.source.Transform(th)
 
 	// remove empty Extends
 	if len(e.cols) == 0 {

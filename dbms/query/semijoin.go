@@ -123,13 +123,13 @@ func (sj *SemiJoin) getNrows() (int, int) {
 	return est, p1
 }
 
-func (sj *SemiJoin) Transform() Query {
+func (sj *SemiJoin) Transform(th *Thread) Query {
 	sj.optimized = true
-	src1 := sj.source1.Transform()
+	src1 := sj.source1.Transform(th)
 	if _, ok := src1.(*Nothing); ok {
 		return NewNothing(sj)
 	}
-	src2 := sj.source2.Transform()
+	src2 := sj.source2.Transform(th)
 	if _, ok := src2.(*Nothing); ok {
 		return NewNothing(sj)
 	}
@@ -140,7 +140,7 @@ func (sj *SemiJoin) Transform() Query {
 		sj.prevFixed1, sj.prevFixed2 = fix1, fix2
 	}
 	if src1 != sj.source1 || src2 != sj.source2 {
-		return sj.With(src1, src2).Transform()
+		return sj.With(src1, src2).Transform(th)
 	}
 	return sj
 }

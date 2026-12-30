@@ -157,16 +157,16 @@ func (u *Union) nrowsCalc(n1, n2 int) int {
 	return (min + max) / 2 // estimate half way between
 }
 
-func (u *Union) Transform() Query {
-	src1 := u.source1.Transform()
-	src2 := u.source2.Transform()
+func (u *Union) Transform(th *Thread) Query {
+	src1 := u.source1.Transform(th)
+	src2 := u.source2.Transform(th)
 	if _, ok := src1.(*Nothing); ok {
 		// remove unnecessary Union
-		return keepCols(src2, src1, u.header)
+		return keepCols(th, src2, src1, u.header)
 	}
 	if _, ok := src2.(*Nothing); ok {
 		// remove unnecessary Union
-		return keepCols(src1, src2, u.header)
+		return keepCols(th, src1, src2, u.header)
 	}
 	if src1 != u.source1 || src2 != u.source2 {
 		return NewUnion(src1, src2)
@@ -174,7 +174,7 @@ func (u *Union) Transform() Query {
 	return u
 }
 
-func keepCols(src, nothing Query, hdr *Header) Query {
+func keepCols(th *Thread, src, nothing Query, hdr *Header) Query {
 	cols := set.Difference(nothing.Columns(), src.Columns())
 	if len(cols) == 0 {
 		return src
@@ -187,7 +187,7 @@ func keepCols(src, nothing Query, hdr *Header) Query {
 		}
 	}
 	// need to transform in case e.g. src is another extend
-	return NewExtend(src, cols, exprs).Transform()
+	return NewExtend(src, cols, exprs).Transform(th)
 }
 
 func (u *Union) Fixed() Fixed {

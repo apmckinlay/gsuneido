@@ -27,7 +27,7 @@ func TestTableLookup(t *testing.T) {
 	test := func(query string, sels Sels, expected string) {
 		t.Helper()
 		q := ParseQuery(query, testTran{}, nil)
-		q, _, _ = SetupReq(q, ReadMode, testTran{}, UniqueReq(q.Keys()[0], 1))
+		q, _, _ = SetupReq(nil, q, ReadMode, testTran{}, UniqueReq(q.Keys()[0], 1))
 		row := q.(*Table).Lookup(nil, sels)
 		assert.T(t).This(fmt.Sprint(row)).Is(expected)
 	}
@@ -95,7 +95,7 @@ func TestQueryGet(t *testing.T) {
 		q2 := ParseQuery(query2, tran, nil)
 		assert.This(format(0, q2, 0)).Is(query2)
 
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(nil, q, ReadMode, tran)
 		qs := strings.ReplaceAll(String(q), `"`, "'")
 		assert.T(t).Msg(query).This(qs).Is(strategy)
 		assert.T(t).Msg("forward:", query).This(get(q, Next, hasSort)).Like(expected)

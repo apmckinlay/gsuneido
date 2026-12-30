@@ -26,7 +26,7 @@ func TestReadOnly(t *testing.T) {
 
 	th := NewThread(ro, AllPerms)
 	tran := ro.Transaction(false, AllPerms)
-	q := tran.Query("tmp", nil)
+	q := tran.Query(th, "tmp", nil)
 	row, _, _ := q.Get(th, Next)
 	assert.That(row.Eof())
 	q.Close()

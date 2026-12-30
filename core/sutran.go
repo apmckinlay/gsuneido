@@ -120,7 +120,7 @@ func (st *SuTran) GetRow(th *Thread, query Value, dir Dir) (Row, *Header, string
 
 func (st *SuTran) Query(th *Thread, query string) *SuQuery {
 	st.ckActive()
-	iquery := st.itran.Query(query, nil)
+	iquery := st.itran.Query(th, query, nil)
 	return NewSuQuery(th, st, query, iquery)
 }
 

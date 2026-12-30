@@ -89,7 +89,7 @@ func TestTempIndexEmptyRecord(t *testing.T) {
 	ut.Commit()
 	tran := db.NewReadTran(AllPerms)
 	defer tran.Complete()
-	source, _, _ := Setup(ParseQuery("tmp", tran, nil), ReadMode, tran)
+	source, _, _ := Setup(nil, ParseQuery("tmp", tran, nil), ReadMode, tran)
 	ti := NewTempIndex(source, nil, tran)
 	th := &Thread{}
 	assert.T(t).That(ti.Get(th, Next).EqualRecs(NewRow("\x00")))

@@ -22,11 +22,11 @@ func TestSummarizeSchemaCount(t *testing.T) {
 		t.Helper()
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		assert.T(t).This(queryAll2(q)).Is(expected)
 		q = ParseQuery(query, tran, nil)
 		assert.T(t).This(func() {
-			Setup(q, CursorMode, tran)
+			Setup(&Thread{}, q, CursorMode, tran)
 		}).Panics("invalid query:")
 	}
 	test("indexes summarize count", "count=8")
@@ -52,7 +52,7 @@ func TestSummarizeSelectFilter(t *testing.T) {
 
 	tran := sizeTran{db.NewReadTran(AllPerms)}
 	q := ParseQuery("test summarize a, max c", tran, nil)
-	q = SetupKey(q, ReadMode, tran)
+	q = SetupKey(nil, q, ReadMode, tran)
 
 	// Test Select with summarized column (max_c)
 	// splitSelect should pass a to source, keep max_c for filtering
@@ -118,7 +118,7 @@ func TestSummarize_ByAndOn(t *testing.T) {
 	test := func(query, strategy, expected string) {
 		t.Helper()
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		assert.T(t).This(String(q)).Like(strategy)
 		assert.T(t).This(queryAll2(q)).Is(expected)
 	}

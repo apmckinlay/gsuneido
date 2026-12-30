@@ -30,7 +30,7 @@ func TestUnion_MergeSwitchDir(t *testing.T) {
 	db.act("insert { a: 9 } into two")
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("one union two", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	// fmt.Println(Format(q))
 	assert.That(strings.Contains(q.String(), "merge"))
 
@@ -93,7 +93,7 @@ func TestUnion_SelectMissingColumn(t *testing.T) {
 	defer tran.Complete()
 	test := func(query, col string) {
 		t.Helper()
-		q := ParseQuery(query, tran, nil).Transform().(*Union)
+		q := ParseQuery(query, tran, nil).Transform(nil).(*Union)
 		req := NoneReq(1)
 		Optimize(q.source1, ReadMode, req)
 		Optimize(q.source2, ReadMode, req)

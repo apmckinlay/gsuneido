@@ -27,7 +27,7 @@ func TestPermCursor(t *testing.T) {
 	qry.DoAction(&Thread{}, ut, "insert { k: 1, data: 'x' } into tmp")
 	ut.Commit()
 
-	cur := d.Cursor("tmp", nil, AllPerms)
+	cur := d.Cursor(&Thread{}, "tmp", nil, AllPerms)
 
 	// the tran used to fetch has no read permission
 	deny := db.NewReadTran(&Perms{})
@@ -56,13 +56,13 @@ func TestPermCursorBuild(t *testing.T) {
 
 	// the build transaction carries the connection's perms
 	a.This(func() {
-		d.Cursor("tmp", nil, nil)
+		d.Cursor(&Thread{}, "tmp", nil, nil)
 	}).Panics("not authorized: tmp")
 	a.This(func() {
-		d.Cursor("tmp", nil, &Perms{})
+		d.Cursor(&Thread{}, "tmp", nil, &Perms{})
 	}).Panics("not authorized: tmp")
 
 	perms := &Perms{}
 	perms.AddTable("tmp", "read")
-	d.Cursor("tmp", nil, perms) // does not panic
+	d.Cursor(&Thread{}, "tmp", nil, perms) // does not panic
 }

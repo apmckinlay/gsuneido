@@ -30,7 +30,7 @@ func TestCodeTool(t *testing.T) {
 
 	// Verify insert
 	rt := dbmsLocal.Transaction(false, core.AllPerms)
-	q := rt.Query("stdlib", nil)
+	q := rt.Query(&core.Thread{}, "stdlib", nil)
 	row, _, _ := q.Get(th, core.Next)
 	assert.That(!row.Eof())
 	rt.Complete()

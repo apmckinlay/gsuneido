@@ -61,8 +61,8 @@ func (sort *Sort) knowExactNrows() bool {
 	return sort.source.knowExactNrows()
 }
 
-func (sort *Sort) Transform() Query {
-	src := sort.source.Transform()
+func (sort *Sort) Transform(th *Thread) Query {
+	src := sort.source.Transform(th)
 	if _, ok := src.(*Nothing); ok {
 		return src
 	}

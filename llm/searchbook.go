@@ -90,7 +90,7 @@ func searchBook(ctx context.Context, book, pathRx, textRx string, caseSensitive 
 	}
 
 	query := buildBookQuery(book, pathRx, textRx)
-	q := tran.Query(query, nil)
+	q := tran.Query(th, query, nil)
 	hdr := q.Header()
 
 	var matches []bookMatch

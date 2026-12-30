@@ -53,7 +53,7 @@ func TestCreateCodeTool(t *testing.T) {
 	// Verify create via direct query: num, parent, text, lib_modified
 	th0 := core.NewThread(dbmsLocal, nil)
 	tran0 := dbmsLocal.Transaction(false, core.AllPerms)
-	q0 := tran0.Query("stdlib where group = -1 and name = 'Foo'", nil)
+	q0 := tran0.Query(&core.Thread{}, "stdlib where group = -1 and name = 'Foo'", nil)
 	hdr0 := q0.Header()
 	row0, _, _ := q0.Get(th0, core.Next)
 	assert.That(!row0.Eof())
@@ -89,7 +89,7 @@ func TestCreateCodeTool(t *testing.T) {
 	tran3 := dbmsLocal.Transaction(false, core.AllPerms)
 	st3 := core.NewSuTran(tran3, false)
 
-	qf1 := tran3.Query("stdlib where group = 0 and name = 'A'", nil)
+	qf1 := tran3.Query(&core.Thread{}, "stdlib where group = 0 and name = 'A'", nil)
 	hf1 := qf1.Header()
 	rf1, _, _ := qf1.Get(th3, core.Next)
 	assert.That(!rf1.Eof())
@@ -97,7 +97,7 @@ func TestCreateCodeTool(t *testing.T) {
 	assert.This(core.ToStr(rf1.GetVal(hf1, "text", th3, st3))).Is("")
 	assert.This(rf1.GetVal(hf1, "group", th3, st3)).Is(core.IntVal(0))
 
-	qf2 := tran3.Query("stdlib where group = "+core.IntVal(f1num).String()+" and name = 'B'", nil)
+	qf2 := tran3.Query(&core.Thread{}, "stdlib where group = "+core.IntVal(f1num).String()+" and name = 'B'", nil)
 	hf2 := qf2.Header()
 	rf2, _, _ := qf2.Get(th3, core.Next)
 	assert.That(!rf2.Eof())
@@ -105,7 +105,7 @@ func TestCreateCodeTool(t *testing.T) {
 	assert.This(core.ToStr(rf2.GetVal(hf2, "text", th3, st3))).Is("")
 	assert.This(rf2.GetVal(hf2, "group", th3, st3)).Is(core.IntVal(f1num))
 
-	qb := tran3.Query("stdlib where group = -1 and name = 'Bar'", nil)
+	qb := tran3.Query(&core.Thread{}, "stdlib where group = -1 and name = 'Bar'", nil)
 	hb := qb.Header()
 	rb, _, _ := qb.Get(th3, core.Next)
 	assert.That(!rb.Eof())
@@ -145,7 +145,7 @@ func TestCreateCodeTool_RestoreSoftDeleted(t *testing.T) {
 	// Verify it's soft-deleted (group = -2)
 	th2 := core.NewThread(dbmsLocal, nil)
 	tran2 := dbmsLocal.Transaction(false, core.AllPerms)
-	q := tran2.Query("stdlib where group = -2 and name = 'Foo'", nil)
+	q := tran2.Query(&core.Thread{}, "stdlib where group = -2 and name = 'Foo'", nil)
 	row, _, _ := q.Get(th2, core.Next)
 	assert.That(!row.Eof())
 	tran2.Complete()
@@ -163,7 +163,7 @@ func TestCreateCodeTool_RestoreSoftDeleted(t *testing.T) {
 	th3 := core.NewThread(dbmsLocal, nil)
 	defer th3.Close()
 	tran3 := dbmsLocal.Transaction(false, core.AllPerms)
-	q2 := tran3.Query("stdlib where group = -1 and name = 'Foo'", nil)
+	q2 := tran3.Query(&core.Thread{}, "stdlib where group = -1 and name = 'Foo'", nil)
 	hdr := q2.Header()
 	row2, _, _ := q2.Get(th3, core.Next)
 	assert.That(!row2.Eof())
@@ -187,7 +187,7 @@ func TestCreateCodeTool_RestoreSoftDeleted(t *testing.T) {
 	assert.This(core.ToStr(row2.GetVal(hdr, "path", th3, st))).Is("A/B")
 
 	// Verify no duplicate (soft-deleted record should be gone)
-	q3 := tran3.Query("stdlib where group = -2 and name = 'Foo'", nil)
+	q3 := tran3.Query(&core.Thread{}, "stdlib where group = -2 and name = 'Foo'", nil)
 	row3, _, _ := q3.Get(th3, core.Next)
 	assert.That(row3.Eof())
 

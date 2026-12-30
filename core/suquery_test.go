@@ -18,7 +18,7 @@ func (t *asofTran) Asof(int64) int64 {
 	return t.result
 }
 
-func (t *asofTran) Query(string, *Sviews) IQuery {
+func (t *asofTran) Query(*Thread, string, *Sviews) IQuery {
 	return &asofQuery{}
 }
 

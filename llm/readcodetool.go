@@ -96,7 +96,7 @@ func readCodeTool(ctx context.Context, library, name string, startLine int, numL
 	query := fmt.Sprintf("%s where group = -1 and name = %q", library, name)
 	tran := th.Dbms().Transaction(false, th.Perms())
 	defer tran.Complete()
-	q := tran.Query(query, nil)
+	q := tran.Query(th, query, nil)
 	hdr := q.Header()
 	row, _, _ := q.Get(th, core.Next)
 	if row.Eof() {

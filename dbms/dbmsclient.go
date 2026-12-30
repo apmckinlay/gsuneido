@@ -150,7 +150,7 @@ func (ms *muxSession) Connections() Value {
 	return ms.GetVal().(*SuObject)
 }
 
-func (ms *muxSession) Cursor(query string, _ *Sviews, _ *Perms) ICursor {
+func (ms *muxSession) Cursor(th *Thread, query string, _ *Sviews, _ *Perms) ICursor {
 	ms.PutCmd(commands.Cursor).PutStr(query)
 	ms.Request()
 	cn := ms.GetInt()
@@ -367,7 +367,7 @@ func (tc *muxTran) Get(_ *Thread, query Value, dir Dir) (Row, *Header, string, u
 	return tc.get(tc.tn, query, dir)
 }
 
-func (tc *muxTran) Query(query string, _ *Sviews) IQuery {
+func (tc *muxTran) Query(th *Thread, query string, _ *Sviews) IQuery {
 	tc.PutCmd(commands.Query).PutInt(tc.tn).PutStr(query)
 	tc.Request()
 	qn := tc.GetInt()

@@ -42,7 +42,7 @@ func TestQuery(t *testing.T) {
 	q := ParseQuery(s, tran, nil)
 	// trace.QueryOpt.Set()
 	// trace.JoinOpt.Set()
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	Warnings("", q)
 
 	fmt.Println("----------------")
@@ -128,7 +128,7 @@ func TestQuery2(t *testing.T) {
 	q := ParseQuery(s, tran, nil)
 	// trace.QueryOpt.Set()
 	const frac = 100
-	q, _, _ = SetupReq(q, ReadMode, tran, NoneReq(frac))
+	q, _, _ = SetupReq(nil, q, ReadMode, tran, NoneReq(frac))
 
 	fmt.Println("----------------")
 	fmt.Println(Strategy(q))
@@ -147,7 +147,7 @@ func BenchmarkProject_Old(b *testing.B) {
 	}
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("gl_transactions", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	data := make([]Row, 0, 1000)
 	for row := q.Get(nil, Next); !row.Eof(); row = q.Get(nil, Next) {
 		data = append(data, row)
@@ -176,7 +176,7 @@ func BenchmarkProject_Hmap(b *testing.B) {
 	}
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("gl_transactions", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	data := make([]Row, 0, 1000)
 	for row := q.Get(nil, Next); !row.Eof(); row = q.Get(nil, Next) {
 		data = append(data, row)

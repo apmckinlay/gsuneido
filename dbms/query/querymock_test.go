@@ -42,7 +42,7 @@ func (m *QueryMock) Columns() []string {
 	panic("QueryMock.Columns not implemented")
 }
 
-func (m *QueryMock) Transform() Query {
+func (m *QueryMock) Transform(th *Thread) Query {
 	if m.TransformResult != nil {
 		return m.TransformResult
 	}

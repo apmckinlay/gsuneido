@@ -46,7 +46,7 @@ func tablesTool(ctx context.Context, prefix string) (output tablesOutput, err er
 	tran := th.Dbms().Transaction(false, th.Perms())
 	defer tran.Complete()
 
-	q := tran.Query(tablesQuery(prefix), nil)
+	q := tran.Query(th, tablesQuery(prefix), nil)
 	hdr := q.Header()
 	for row, _, _ := q.Get(th, core.Next); !row.Eof(); row, _, _ = q.Get(th, core.Next) {
 		if len(output.Tables) >= queryLimit {

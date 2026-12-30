@@ -26,7 +26,7 @@ func (*ProjectNone) String() string {
 	return "project-none"
 }
 
-func (pn *ProjectNone) Transform() Query {
+func (pn *ProjectNone) Transform(th *Thread) Query {
 	return pn
 }
 

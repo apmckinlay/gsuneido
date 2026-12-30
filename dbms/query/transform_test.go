@@ -21,7 +21,7 @@ func TestTransform(t *testing.T) {
 			expected = from
 		}
 		q := ParseQuery(from, testTran{}, nil)
-		q = q.Transform()
+		q = q.Transform(nil)
 		actual := String(q)
 		// *1 depends on whether optInit runs, e.g. if Nrows is called
 		actual = strings.ReplaceAll(actual, "where*1", "where")

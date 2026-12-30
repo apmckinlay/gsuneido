@@ -53,7 +53,7 @@ func testChangedDuringApproval(t *testing.T,
 		defer th.Close()
 		tran := dbmsLocal.Transaction(false, core.AllPerms)
 		defer tran.Complete()
-		q := tran.Query("stdlib where "+where, nil)
+		q := tran.Query(&core.Thread{}, "stdlib where "+where, nil)
 		hdr := q.Header()
 		row, _, _ := q.Get(th, core.Next)
 		if row.Eof() {

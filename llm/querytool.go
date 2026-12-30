@@ -56,7 +56,7 @@ func queryTool(ctx context.Context, query string) (result queryOutput, err error
 	defer th.Close()
 	tran := th.Dbms().Transaction(false, th.Perms())
 	defer tran.Complete()
-	q := tran.Query(query, nil)
+	q := tran.Query(th, query, nil)
 	hdr := q.Header()
 	truncated := false
 	st := core.NewSuTran(tran, false)

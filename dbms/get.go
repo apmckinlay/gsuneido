@@ -66,7 +66,7 @@ func get(th *Thread, tran qry.QueryTran, args Value, dir Dir) (Row, *Header, str
 	}
 
 	qry.UnionRuleWarning(query, q)
-	q, fixcost, varcost := qry.Setup1(q, qry.ReadMode, tran)
+	q, fixcost, varcost := qry.Setup1(th, q, qry.ReadMode, tran)
 	qry.Warnings(query, q)
 	if dir == Strat {
 		n, _ := q.Nrows()

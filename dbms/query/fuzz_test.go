@@ -1368,7 +1368,7 @@ func fuzzQuery(t *testing.T, q Query, ft *FT) {
 		nseeks := int32(1 + ft.rnd.IntN(10))
 		req = UniqueReq(index, nseeks)
 	}
-	q = q.Transform()
+	q = q.Transform(&Thread{})
 	fixcost, varcost := Optimize(q, ReadMode, req)
 	if fixcost+varcost >= impossible {
 		// fall back to an unordered read

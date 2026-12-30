@@ -171,7 +171,7 @@ func db_Top10(th *Thread, args []Value) Value {
 	defer tran.Complete()
 
 	sk := ss.New[string](128)
-	q := tran.Query(table, nil)
+	q := tran.Query(th, table, nil)
 	hdr := q.Header()
 	for row, _, _ := q.Get(th, Next); !row.Eof(); row, _, _ = q.Get(th, Next) {
 		sk.Add(row.GetRawVal(hdr, column, nil, nil))
@@ -202,7 +202,7 @@ func db_Distinct(th *Thread, args []Value) Value {
 	for i := range cols {
 		sketches[i] = hll.New()
 	}
-	q := t.Query(table, nil)
+	q := t.Query(th, table, nil)
 	for row, _, _ := q.Get(th, Next); !row.Eof(); row, _, _ = q.Get(th, Next) {
 		for i, col := range cols {
 			sketches[i].Add(row.GetRawVal(hdr, col, nil, nil))

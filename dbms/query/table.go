@@ -145,7 +145,7 @@ func (tbl *Table) getRowSize() int {
 	return tbl.info.Size / tbl.info.Nrows
 }
 
-func (tbl *Table) Transform() Query {
+func (tbl *Table) Transform(th *Thread) Query {
 	return tbl
 }
 

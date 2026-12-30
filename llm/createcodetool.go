@@ -84,7 +84,7 @@ func createCodeTool(ctx context.Context, library, path, name, code string) (resu
 	// Check if definition already exists (active or soft-deleted)
 	query := fmt.Sprintf("%s where (group = -1 or group = -2) and name = %q", library, name)
 	rtran := th.Dbms().Transaction(false, th.Perms())
-	rq := rtran.Query(query, nil)
+	rq := rtran.Query(th, query, nil)
 	hdr := rq.Header()
 	row, _, _ := rq.Get(th, core.Next)
 	if !row.Eof() {
@@ -126,7 +126,7 @@ func createCodeTool(ctx context.Context, library, path, name, code string) (resu
 	utran := th.Dbms().Transaction(true, th.Perms())
 	defer utran.Abort() // does nothing if completed
 	maxNum := maxLibNum(th, utran, library)
-	iq := utran.Query(library, nil)
+	iq := utran.Query(th, library, nil)
 	ihdr := iq.Header()
 	rec := buildRecord(ihdr, map[string]string{
 		"name":         core.PackValue(core.StrVal(name)),
@@ -211,7 +211,7 @@ func ensurePathParent(th *core.Thread, library, path string) (int, error) {
 			continue
 		}
 
-		iq := utran.Query(library, nil)
+		iq := utran.Query(th, library, nil)
 		ihdr := iq.Header()
 		rec := buildRecord(ihdr, map[string]string{
 			"name":         core.PackValue(core.StrVal(segment)),
@@ -254,7 +254,7 @@ func lookupFolder(th *core.Thread, tran core.ITran, library string, parent int, 
 
 // maxLibNum returns the maximum num value in the library, or 0 if none.
 func maxLibNum(th *core.Thread, tran core.ITran, library string) int {
-	q := tran.Query(library+" summarize max num", nil)
+	q := tran.Query(th, library+" summarize max num", nil)
 	hdr := q.Header()
 	st := core.NewSuTran(tran, false)
 	row, _, _ := q.Get(th, core.Next)
@@ -282,7 +282,7 @@ func maxLibNum(th *core.Thread, tran core.ITran, library string) int {
 // e.g. because the library no longer exists.
 func rereadForUpdate(th *core.Thread, utran core.ITran, query, library, name string,
 	hdr *core.Header, orig map[string]string) (uint64, error) {
-	q := utran.Query(query, nil)
+	q := utran.Query(th, query, nil)
 	defer q.Close()
 	// check the layout first because reading a field that no longer exists
 	// could run a rule

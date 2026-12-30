@@ -27,7 +27,7 @@ func (no *Nothing) String() string {
 	return "nothing" + str.Opt("(", no.table, ")")
 }
 
-func (no *Nothing) Transform() Query {
+func (no *Nothing) Transform(th *Thread) Query {
 	return no
 }
 

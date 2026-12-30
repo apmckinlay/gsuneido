@@ -246,7 +246,7 @@ func TestToolClientPermissions(t *testing.T) {
 		Fn: func(th *core.Thread, _ *core.ArgSpec, args []core.Value) core.Value {
 			tran := th.Dbms().Transaction(false, th.Perms())
 			defer tran.Complete()
-			q := tran.Query(core.ToStr(args[0]), nil)
+			q := tran.Query(&core.Thread{}, core.ToStr(args[0]), nil)
 			defer q.Close()
 			q.Get(th, core.Next)
 			return core.True
@@ -352,7 +352,7 @@ func TestExecToolReadOnlyDbms(t *testing.T) {
 	def("LlmTestRead", func(th *core.Thread) {
 		tran := th.Dbms().Transaction(false, th.Perms())
 		defer tran.Complete()
-		q := tran.Query("tbl", nil)
+		q := tran.Query(&core.Thread{}, "tbl", nil)
 		defer q.Close()
 		q.Get(th, core.Next)
 	})
@@ -426,7 +426,7 @@ func TestExecToolReadOnlyDbms(t *testing.T) {
 	// nothing was changed
 	tran := parent.Dbms().Transaction(false, core.AllPerms)
 	defer tran.Complete()
-	q := tran.Query("tbl", nil)
+	q := tran.Query(&core.Thread{}, "tbl", nil)
 	defer q.Close()
 	row, _, _ := q.Get(parent, core.Next)
 	assert.That(row.Eof())
@@ -437,7 +437,7 @@ func TestExecToolReadOnlyDbms(t *testing.T) {
 	assert.This(asked).Is([]string{"LlmTestUpdate()"})
 	tran2 := parent.Dbms().Transaction(false, core.AllPerms)
 	defer tran2.Complete()
-	q2 := tran2.Query("tbl", nil)
+	q2 := tran2.Query(&core.Thread{}, "tbl", nil)
 	defer q2.Close()
 	row, _, _ = q2.Get(parent, core.Next)
 	assert.That(!row.Eof())

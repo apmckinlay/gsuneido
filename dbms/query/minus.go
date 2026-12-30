@@ -54,15 +54,15 @@ func (m *Minus) getNrows() (int, int) {
 	return calc(n1, n2), calc(p1, p2)
 }
 
-func (m *Minus) Transform() Query {
-	src1 := m.source1.Transform()
+func (m *Minus) Transform(th *Thread) Query {
+	src1 := m.source1.Transform(th)
 	if m.disjoint != "" {
 		return src1
 	}
 	if _, ok := src1.(*Nothing); ok {
 		return NewNothing(m)
 	}
-	src2 := m.source2.Transform()
+	src2 := m.source2.Transform(th)
 	if _, ok := src2.(*Nothing); ok {
 		return src1
 	}
@@ -75,7 +75,7 @@ func (m *Minus) Transform() Query {
 		m.prevFixed1, m.prevFixed2 = fix1, fix2
 	}
 	if src1 != m.source1 || src2 != m.source2 {
-		return newMinus(src1, src2, m.qt, m.prevFixed1, m.prevFixed2).Transform()
+		return newMinus(src1, src2, m.qt, m.prevFixed1, m.prevFixed2).Transform(th)
 	}
 	return m
 }

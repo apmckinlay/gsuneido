@@ -145,7 +145,7 @@ func TestForeignKeyDeleteCascade(t *testing.T) {
 func queryAll(db *db19.Database, query string) string {
 	tran := sizeTran{db.NewReadTran(AllPerms)}
 	q := ParseQuery(query, tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	// fmt.Println(format(0, q, 0))
 	return queryAll2(q)
 }
@@ -232,10 +232,10 @@ func TestExtendAllRules(*testing.T) {
 	defer db.Close()
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("cus extend Foo, n=1, Bar", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	assert.This(len(q.Header().Fields)).Is(2)
 	q = ParseQuery("cus extend Foo, Bar", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	assert.This(len(q.Header().Fields)).Is(1)
 }
 
@@ -271,7 +271,7 @@ func TestWhereLowerIndex(t *testing.T) {
 	db.Persist()
 	rt := db.NewReadTran(AllPerms)
 	q := ParseQuery("t1 where b_lower! = '8'", rt, nil)
-	q, _, _ = Setup(q, ReadMode, rt)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, rt)
 	assert.T(t).This(String(q)).Is("t1^(b_lower!,a) where b_lower! is '8'")
 }
 
@@ -482,7 +482,7 @@ func TestTimesLookupEmpty(t *testing.T) {
 		t.Helper()
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = SetupReq(q, ReadMode, tran, UniqueReq([]string{"a", "x"}, 1))
+		q, _, _ = SetupReq(nil, q, ReadMode, tran, UniqueReq([]string{"a", "x"}, 1))
 		assert.T(t).That(q.Lookup(nil, Sels{{"a", Pack(One)}, {"x", Pack(One)}}).Eof())
 	}
 	test("tmp1 times tmp2")
@@ -507,7 +507,7 @@ func TestTimesLookup(t *testing.T) {
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("tmp1 times tmp2", tran, nil)
 	req := UniqueReq([]string{"a", "x"}, 1)
-	q, _, _ = SetupReq(q, ReadMode, tran, req)
+	q, _, _ = SetupReq(nil, q, ReadMode, tran, req)
 	test := func(a, x int, expected string) {
 		sels := Sels{{"a", Pack(SuInt16(a))}, {"x", Pack(SuInt16(x))}}
 		row := q.Lookup(nil, sels)
@@ -530,7 +530,7 @@ func TestWhereMatchOnUniqueIndexWithEmptyFields(t *testing.T) {
 
 	tran := db.NewReadTran(AllPerms)
 	q := ParseQuery("tmp where u =~ 'x'", tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 
 	assert.T(t).This(queryAll2(q)).Is("data=third k=3 u=x")
 }
@@ -553,7 +553,7 @@ func TestSummarizeWhere(t *testing.T) {
 	strategy := func(query string) string {
 		rt := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, rt, nil)
-		q, _, _ = Setup(q, ReadMode, rt)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, rt)
 		return String(q)
 	}
 	assert.T(t).This(strategy("tmp summarize max a")).
@@ -616,7 +616,7 @@ func TestSummarizeWholeRowTransformBug(t *testing.T) {
 		tran, nil)
 	cols := slices.Clone(q.Columns())
 	assert.T(t).This(cols).Is([]string{"a", "t", "max_t"})
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	assert.T(t).This(q.Columns()).Is(cols)
 	assert.T(t).This(queryAll2(q)).Is("a=5 max_t=30 t=30")
 }
@@ -641,7 +641,7 @@ func TestSummarizeLookupFixedByBug(t *testing.T) {
 		for _, mode := range []Mode{ReadMode, CursorMode} {
 			tran := db.NewReadTran(AllPerms)
 			q := ParseQuery(query, tran, nil)
-			q, _, _ = Setup(q, mode, tran)
+			q, _, _ = Setup(&Thread{}, q, mode, tran)
 			assert.T(t).Msg(String(q)).This(queryAll2(q)).Is(expected)
 		}
 	}
@@ -768,7 +768,7 @@ func testKeys(t *testing.T, db heapdb, query, expected string) {
 	tran := db.NewReadTran(AllPerms)
 	th := &Thread{}
 	q := ParseQuery(query, tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	var ks []string
 	for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
 		ks = append(ks, row.GetVal(q.Header(), "k", th, nil).String())
@@ -794,7 +794,7 @@ func TestExtendRuleRenameBug(t *testing.T) {
 		t.Helper()
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		hdr := q.Header()
 		th := &Thread{}
 		var rows []string
@@ -862,7 +862,7 @@ func TestExtendRuleWarning(t *testing.T) {
 	same := func(query string) {
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		th := &Thread{}
 		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
 			SuRecordFromRow(row, q.Header(), "", nil, 0).Get(th, SuStr("x"))
@@ -904,7 +904,7 @@ func TestProjectNoneHashProject(t *testing.T) {
 	tran := sizeTran{db.NewReadTran(AllPerms)}
 	q := ParseQuery("(customer times inven) project city, qty project city",
 		tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 	assert.T(t).That(queryAll2(q) != "")
 }
 
@@ -923,7 +923,7 @@ func TestProjectSummarizeRuleBug(t *testing.T) {
 		t.Helper()
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		hdr := q.Header()
 		th := &Thread{}
 		var rows []string
@@ -970,7 +970,7 @@ func TestProjectSummarizeMerge(t *testing.T) {
 		t.Helper()
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(query, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(&Thread{}, q, ReadMode, tran)
 		assert.T(t).This(String(q)).Is(strategy)
 		hdr := q.Header()
 		th := &Thread{}
@@ -1018,7 +1018,7 @@ func TestProjectSummarizeRuleWarning(t *testing.T) {
 	db.adm("create tmp (k, b, c, Sumrule) key(k)")
 	setup := func(query string) {
 		tran := db.NewReadTran(AllPerms)
-		Setup(ParseQuery(query, tran, nil), ReadMode, tran)
+		Setup(&Thread{}, ParseQuery(query, tran, nil), ReadMode, tran)
 	}
 	warns := func(query string) {
 		t.Helper()

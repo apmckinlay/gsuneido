@@ -115,7 +115,7 @@ func TestEditCodeTool(t *testing.T) {
 
 	th2 := core.NewThread(dbmsLocal, nil)
 	tran2 := dbmsLocal.Transaction(false, core.AllPerms)
-	q2 := tran2.Query("stdlib where group = -1 and name = 'Foo'", nil)
+	q2 := tran2.Query(&core.Thread{}, "stdlib where group = -1 and name = 'Foo'", nil)
 	hdr2 := q2.Header()
 	row2, _, _ := q2.Get(th2, core.Next)
 	assert.That(!row2.Eof())
@@ -141,7 +141,7 @@ func TestEditCodeTool(t *testing.T) {
 
 	th3 := core.NewThread(dbmsLocal, nil)
 	tran3 := dbmsLocal.Transaction(false, core.AllPerms)
-	q3 := tran3.Query("stdlib where group = -1 and name = 'Foo'", nil)
+	q3 := tran3.Query(&core.Thread{}, "stdlib where group = -1 and name = 'Foo'", nil)
 	hdr3 := q3.Header()
 	row3, _, _ := q3.Get(th3, core.Next)
 	assert.That(!row3.Eof())

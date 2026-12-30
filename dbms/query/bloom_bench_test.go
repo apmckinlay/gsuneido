@@ -401,7 +401,7 @@ func benchmarkBitmapPlan(b *testing.B, db *db19.Database) {
 						w := setupPlan(b, q, tran, bloom)
 						var fixed, variable Cost
 						if mode == "optimizer" {
-							query, f, v := Setup(ParseQuery(q, tran, nil), ReadMode, tran)
+							query, f, v := Setup(nil, ParseQuery(q, tran, nil), ReadMode, tran)
 							w, fixed, variable = query.(*Where), f, v
 							b.Logf("index %v, bloom %v", w.tbl.index, w.bloomSel != nil)
 						} else {

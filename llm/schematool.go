@@ -38,7 +38,7 @@ func getSchema(ctx context.Context, table string) (any, error) {
 
 	tran := dbms.Transaction(false, th.Perms())
 	defer tran.Complete()
-	q := tran.Query(fmt.Sprintf("views where view_name = %q", table), nil)
+	q := tran.Query(th, fmt.Sprintf("views where view_name = %q", table), nil)
 	defer q.Close()
 	row, _, _ := q.Get(th, core.Next)
 	if row.Eof() {

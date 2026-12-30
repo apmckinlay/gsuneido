@@ -316,11 +316,11 @@ func (w *Where) calcNrows() (int, int) {
 	return max(1, est), srcPop
 }
 
-func (w *Where) Transform() Query {
+func (w *Where) Transform(th *Thread) Query {
 	if w.conflict {
 		return NewNothing(w)
 	}
-	src := w.source.Transform()
+	src := w.source.Transform(th)
 	if len(w.expr.Exprs) == 0 {
 		// remove empty where
 		return src
@@ -332,31 +332,31 @@ func (w *Where) Transform() Query {
 		// combine consecutive where's
 		exprs := slc.With(q.expr.Exprs, w.expr.Exprs...)
 		e := &ast.Nary{Tok: tok.And, Exprs: exprs}
-		return NewWhere(q.source, e, w.t).Transform()
+		return NewWhere(q.source, e, w.t).Transform(th)
 	case *Project:
 		// move where before project
-		return newProject(NewWhere(q.source, w.expr, w.t), q.columns).Transform()
+		return newProject(NewWhere(q.source, w.expr, w.t), q.columns).Transform(th)
 	case *Rename:
 		// move where before rename
 		newExpr := renameExpr(w.expr, q)
 		src := NewWhere(q.source, newExpr, w.t)
-		return NewRename(src, q.from, q.to).Transform()
+		return NewRename(src, q.from, q.to).Transform(th)
 	case *Extend:
-		return w.transformExtend(q)
+		return w.transformExtend(th, q)
 	case *Summarize:
-		return w.transformSummarize(q)
+		return w.transformSummarize(th, q)
 	case *Intersect:
 		// distribute where over intersect
 		// no project because Intersect Columns are the intersection
 		src1 := NewWhere(q.source1, w.expr, w.t)
 		src2 := NewWhere(q.source2, w.expr, w.t)
-		return NewIntersect(src1, src2, w.t).Transform()
+		return NewIntersect(src1, src2, w.t).Transform(th)
 	case *Minus:
 		// distribute where over minus
 		// need project because Minus Columns are just the left side's
 		src1 := NewWhere(q.source1, w.expr, w.t)
 		src2 := NewWhere(q.source2, w.project(q.source2), w.t)
-		return NewMinus(src1, src2, w.t).Transform()
+		return NewMinus(src1, src2, w.t).Transform(th)
 	case *Union:
 		// distribute where over union
 		// need project because Union Columns is the union
@@ -365,34 +365,34 @@ func (w *Where) Transform() Query {
 		// see TestMissingRuleKnownBug
 		src1 := NewWhere(q.source1, w.project(q.source1), w.t)
 		src2 := NewWhere(q.source2, w.project(q.source2), w.t)
-		return NewUnion(src1, src2).Transform()
+		return NewUnion(src1, src2).Transform(th)
 	case *Times:
 		// split where over times
-		return w.split(q, func(src1, src2 Query) Query {
+		return w.split(th, q, func(src1, src2 Query) Query {
 			return NewTimes(src1, src2)
 		})
 	case *Join:
 		// split where over join
-		return w.split(q, func(src1, src2 Query) Query {
+		return w.split(th, q, func(src1, src2 Query) Query {
 			return q.With(src1, src2)
 		})
 	case *LeftJoin:
 		if w.leftJoinToJoin(q) {
-			return w.split(q, func(src1, src2 Query) Query {
+			return w.split(th, q, func(src1, src2 Query) Query {
 				return NewJoin(src1, src2, q.by, w.t)
 			})
 		}
-		return w.transformLeftJoin(q)
+		return w.transformLeftJoin(th, q)
 	case *SemiJoin:
 		// move where before semijoin
 		src1 := NewWhere(q.source1, w.expr, w.t)
-		return q.With(src1, q.source2).Transform()
+		return q.With(src1, q.source2).Transform(th)
 	default:
 		return w.transform(src)
 	}
 }
 
-func (w *Where) transformExtend(q *Extend) Query {
+func (w *Where) transformExtend(th *Thread, q *Extend) Query {
 	// move where before extend, unless it depends on rules
 	var before, after []ast.Expr
 	for _, e := range w.expr.Exprs {
@@ -409,13 +409,13 @@ func (w *Where) transformExtend(q *Extend) Query {
 		&ast.Nary{Tok: tok.And, Exprs: before}, w.t)
 	q2 := NewExtend(src, q.cols, q.exprs)
 	if after == nil {
-		return q2.Transform()
+		return q2.Transform(th)
 	}
 	e := &ast.Nary{Tok: tok.And, Exprs: after}
-	return NewWhere(q2, e, w.t).Transform()
+	return NewWhere(q2, e, w.t).Transform(th)
 }
 
-func (w *Where) transformSummarize(q *Summarize) Query {
+func (w *Where) transformSummarize(th *Thread, q *Summarize) Query {
 	// split where before & after summarize
 	// Only expressions on the by columns can move before the summarize.
 	// An output column can have the same name as a source column
@@ -437,13 +437,13 @@ func (w *Where) transformSummarize(q *Summarize) Query {
 		&ast.Nary{Tok: tok.And, Exprs: before}, w.t)
 	q2 := q.withSource(src)
 	if after == nil {
-		return q2.Transform()
+		return q2.Transform(th)
 	}
 	e := &ast.Nary{Tok: tok.And, Exprs: after}
-	return NewWhere(q2, e, w.t).Transform()
+	return NewWhere(q2, e, w.t).Transform(th)
 }
 
-func (w *Where) transformLeftJoin(q *LeftJoin) Query {
+func (w *Where) transformLeftJoin(th *Thread, q *LeftJoin) Query {
 	// split where over leftjoin (left side only)
 	cols1 := q.source1.Columns()
 	var common, exprs1 []ast.Expr
@@ -459,12 +459,12 @@ func (w *Where) transformLeftJoin(q *LeftJoin) Query {
 	}
 	src1 := NewWhere(q.source1,
 		&ast.Nary{Tok: tok.And, Exprs: exprs1}, w.t)
-	q2 := q.With(src1, q.source2).Transform()
+	q2 := q.With(src1, q.source2).Transform(th)
 	if common == nil {
 		return q2
 	}
 	e := &ast.Nary{Tok: tok.And, Exprs: common}
-	return NewWhere(q2, e, w.t).Transform()
+	return NewWhere(q2, e, w.t).Transform(th)
 }
 
 func (w *Where) transform(src Query) Query {
@@ -509,7 +509,7 @@ type query2i interface {
 	q2i
 }
 
-func (w *Where) split(src query2i, newQ2 func(Query, Query) Query) Query {
+func (w *Where) split(th *Thread, src query2i, newQ2 func(Query, Query) Query) Query {
 	src1 := src.Source()
 	src2 := src.Source2()
 	cols1 := src1.Columns()
@@ -542,7 +542,7 @@ func (w *Where) split(src query2i, newQ2 func(Query, Query) Query) Query {
 	if exprs2 != nil {
 		src2 = NewWhere(src2, &ast.Nary{Tok: tok.And, Exprs: exprs2}, w.t)
 	}
-	q2 := newQ2(src1, src2).Transform()
+	q2 := newQ2(src1, src2).Transform(th)
 	if common != nil {
 		e := &ast.Nary{Tok: tok.And, Exprs: common}
 		return NewWhere(q2, e, w.t)

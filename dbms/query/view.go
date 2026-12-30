@@ -36,7 +36,7 @@ func (v *View) knowExactNrows() bool {
 	return v.source.knowExactNrows()
 }
 
-func (v *View) Transform() Query {
+func (v *View) Transform(th *Thread) Query {
 	panic(assert.ShouldNotReachHere())
 }
 

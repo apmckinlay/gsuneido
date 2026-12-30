@@ -73,7 +73,7 @@ func (du *DbmsUnauth) New() IDbms {
 	return du
 }
 
-func (du *DbmsUnauth) Cursor(string, *Sviews, *Perms) ICursor {
+func (du *DbmsUnauth) Cursor(*Thread, string, *Sviews, *Perms) ICursor {
 	panic(notauth)
 }
 

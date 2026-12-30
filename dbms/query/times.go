@@ -60,12 +60,12 @@ func (t *Times) getFixed() Fixed {
 	return slc.With(t.source1.Fixed(), t.source2.Fixed()...)
 }
 
-func (t *Times) Transform() Query {
-	src1 := t.source1.Transform()
+func (t *Times) Transform(th *Thread) Query {
+	src1 := t.source1.Transform(th)
 	if _, ok := src1.(*Nothing); ok {
 		return NewNothing(t)
 	}
-	src2 := t.source2.Transform()
+	src2 := t.source2.Transform(th)
 	if _, ok := src2.(*Nothing); ok {
 		return NewNothing(t)
 	}

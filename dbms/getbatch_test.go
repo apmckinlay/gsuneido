@@ -89,9 +89,9 @@ func TestGetBatchMatchesLocal(t *testing.T) {
 	th.SetPerms(AllPerms)
 	for _, update := range []bool{false, true} {
 		ltran := dbmsLocal.Transaction(update, AllPerms)
-		lq := ltran.Query("tbl", nil)
+		lq := ltran.Query(th, "tbl", nil)
 		ctran := ses.Transaction(update, nil)
-		cq := ctran.Query("tbl", nil)
+		cq := ctran.Query(nil, "tbl", nil)
 		r := rand.New(rand.NewPCG(1, 2))
 		// runs of random length in one direction, so batches grow
 		// and direction changes happen partway through a batch
@@ -127,7 +127,7 @@ func TestGetBatchRoundTrips(t *testing.T) {
 	const nrows = 1000
 	_, ses, cc := batchSetup(t, nrows)
 	tran := ses.Transaction(false, nil)
-	q := tran.Query("tbl", nil)
+	q := tran.Query(nil, "tbl", nil)
 	before := cc.writes.Load()
 	n := 0
 	for row, _, _ := q.Get(nil, Next); !row.Eof(); row, _, _ = q.Get(nil, Next) {
@@ -147,7 +147,7 @@ func TestGetBatchReadAhead(t *testing.T) {
 	test := func(update bool, nread, ahead int) {
 		t.Helper()
 		tran := ses.Transaction(update, nil)
-		q := tran.Query("tbl where k > 3 and k < 10", nil).(*muxQuery) // avoid big rows
+		q := tran.Query(nil, "tbl where k > 3 and k < 10", nil).(*muxQuery) // avoid big rows
 		for range nread {
 			q.Get(nil, Next)
 		}
@@ -185,7 +185,7 @@ func TestGetBatchLargeRow(t *testing.T) {
 	}
 	ut.Commit()
 	tran := ses.Transaction(false, nil)
-	q := tran.Query("tbl", nil)
+	q := tran.Query(nil, "tbl", nil)
 	for i := range 8 {
 		row, _, _ := q.Get(nil, Next)
 		assert.T(t).This(row.Get(0).GetVal(0)).Is(IntVal(i))
@@ -207,7 +207,7 @@ func TestGetBatchSlow(t *testing.T) {
 		},
 		BuiltinParams: BuiltinParams{ParamSpec: ParamSpec1}})
 	tran := ses.Transaction(false, nil)
-	q := tran.Query("tbl extend z = Slow(k)", nil).(*muxQuery)
+	q := tran.Query(nil, "tbl extend z = Slow(k)", nil).(*muxQuery)
 	for range 10 {
 		q.Get(nil, Next)
 		assert.T(t).This(len(q.buf)).Is(1)
@@ -229,7 +229,7 @@ func TestGetBatchError(t *testing.T) {
 		},
 		BuiltinParams: BuiltinParams{ParamSpec: ParamSpec1}})
 	tran := ses.Transaction(false, nil)
-	q := tran.Query("tbl extend z = Boom(k)", nil)
+	q := tran.Query(nil, "tbl extend z = Boom(k)", nil)
 	n := 0
 	err := assert.Catch(func() {
 		for row, _, _ := q.Get(nil, Next); !row.Eof(); row, _, _ = q.Get(nil, Next) {
@@ -251,9 +251,9 @@ func TestGetBatchErrorsMatchLocal(t *testing.T) {
 	th := &Thread{}
 	th.SetPerms(AllPerms)
 	ltran := dbmsLocal.Transaction(false, AllPerms)
-	lq := ltran.Query("tbl extend z = Boom(k)", nil)
+	lq := ltran.Query(th, "tbl extend z = Boom(k)", nil)
 	ctran := ses.Transaction(false, nil)
-	cq := ctran.Query("tbl extend z = Boom(k)", nil).(*muxQuery)
+	cq := ctran.Query(nil, "tbl extend z = Boom(k)", nil).(*muxQuery)
 	r := rand.New(rand.NewPCG(3, 4))
 	hits := 0
 	for range 1000 {
@@ -285,7 +285,7 @@ func TestGetBatchSkipError(t *testing.T) {
 	failAt.Store(-1)
 	defBoom(func(k int) bool { return int64(k) == failAt.Load() })
 	tran := ses.Transaction(false, nil)
-	q := tran.Query("tbl extend z = Boom(k)", nil).(*muxQuery)
+	q := tran.Query(nil, "tbl extend z = Boom(k)", nil).(*muxQuery)
 	test := func(k int64) {
 		t.Helper()
 		q.Rewind()
@@ -385,7 +385,7 @@ func TestGetBatchSkipLimit(t *testing.T) {
 		t.Helper()
 		_, ses, _ := batchSetup(t, 100) // an invalid request closes the session
 		tran := ses.Transaction(update, nil)
-		q := tran.Query("tbl", nil).(*muxQuery)
+		q := tran.Query(nil, "tbl", nil).(*muxQuery)
 		err := assert.Catch(func() {
 			q.PutCmd(commands.GetBatch).PutInt(q.id).PutByte(byte(Next)).
 				PutInt(skip).PutInt(1)

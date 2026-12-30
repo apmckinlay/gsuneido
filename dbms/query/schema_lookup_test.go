@@ -84,7 +84,7 @@ func TestSchemaTablesLookup(t *testing.T) {
 		a.True(tbl.Get(nil, Prev).Eof())
 
 		q := ParseQuery("tables where table = 'zz'", tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(nil, q, ReadMode, tran)
 		w := q.(*Where)
 		a.True(w.tbl != nil && w.idxSelBase != nil)
 		a.This(q.Get(nil, Next).GetVal(q.Header(), "table", nil, nil)).Is(SuStr("zz"))
@@ -124,7 +124,7 @@ func TestSchemaTablesCursor(t *testing.T) {
 	for _, query := range queries {
 		t.Run(query, func(t *testing.T) {
 			q := ParseQuery(query, tran, nil)
-			assert.T(t).This(func() { Setup(q, CursorMode, tran) }).
+			assert.T(t).This(func() { Setup(nil, q, CursorMode, tran) }).
 				Panics("invalid query")
 		})
 	}
@@ -246,7 +246,7 @@ func TestSchemaColumnsLookup(t *testing.T) {
 		a.True(tbl.Get(nil, Prev).Eof())
 
 		q := ParseQuery("columns where table = 'zz' and column = 'a'", tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(nil, q, ReadMode, tran)
 		w := q.(*Where)
 		a.True(w.tbl != nil && w.idxSelBase != nil)
 		a.This(ToInt(q.Get(nil, Next).GetVal(q.Header(), "field", nil, nil))).Is(0)
@@ -346,7 +346,7 @@ func TestSchemaIndexesLookup(t *testing.T) {
 		a.True(tbl.Get(nil, Prev).Eof())
 
 		q := ParseQuery("indexes where table = 'zz' and columns = 'b'", tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(nil, q, ReadMode, tran)
 		w := q.(*Where)
 		a.True(w.tbl != nil && w.idxSelBase != nil)
 		a.This(ToStr(q.Get(nil, Next).GetVal(q.Header(), "fktable", nil, nil))).Is("hdr")
@@ -400,7 +400,7 @@ func TestSchemaViewsLookup(t *testing.T) {
 		a.True(tbl.Get(nil, Prev).Eof())
 
 		q := ParseQuery("views where view_name = 'foo'", tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(nil, q, ReadMode, tran)
 		w := q.(*Where)
 		a.True(w.tbl != nil && w.idxSelBase != nil)
 		a.This(ToStr(q.Get(nil, Next).GetVal(q.Header(), "view_definition", nil, nil))).Is("bar baz")
@@ -465,7 +465,7 @@ func testSchemaSkipScan(t *testing.T, table, suffix string) {
 		t.Helper()
 		tran := db.NewReadTran(AllPerms)
 		q := ParseQuery(table+" where "+where, tran, nil)
-		q, _, _ = Setup(q, ReadMode, tran)
+		q, _, _ = Setup(nil, q, ReadMode, tran)
 		w := q.(*Where)
 		a.True(w.tbl != nil && w.idxSelBase != nil)
 		a.This(w.idxSelBase.skipStart).Is(1)

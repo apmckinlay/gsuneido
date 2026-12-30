@@ -103,7 +103,7 @@ func searchCode(ctx context.Context, library, nameRx, codeRx string, caseSensiti
 	var matches []codeMatch
 	for _, lib := range libs {
 		clear(folderCache)
-		q := tran.Query(lib+" "+nameQuery, nil)
+		q := tran.Query(th, lib+" "+nameQuery, nil)
 		hdr := q.Header()
 		for row, _, _ := q.Get(th, core.Next); !row.Eof(); row, _, _ = q.Get(th, core.Next) {
 			if len(matches) >= searchLimit {

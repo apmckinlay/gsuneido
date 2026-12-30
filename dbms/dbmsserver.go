@@ -523,7 +523,7 @@ func connections() *SuObject {
 
 func cmdCursor(ss *serverSession) {
 	query := ss.GetStr()
-	q := ss.sc.dbms.Cursor(query, &ss.sc.Sviews, ss.thread.Perms())
+	q := ss.sc.dbms.Cursor(ss.thread, query, &ss.sc.Sviews, ss.thread.Perms())
 	num := int(lastNum.Add(1))
 	ss.cursors[num] = q
 	ss.PutBool(true).PutInt(num)
@@ -959,7 +959,7 @@ func (ss *serverSession) getCursor() ICursor {
 func cmdQuery(ss *serverSession) {
 	tran, tn := ss.getTran()
 	query := ss.GetStr()
-	q := tran.Query(query, &ss.sc.Sviews)
+	q := tran.Query(ss.thread, query, &ss.sc.Sviews)
 	qn := int(lastNum.Add(1))
 	ss.queries[qn] = q
 	ss.queryTrans[qn] = tn

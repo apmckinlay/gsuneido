@@ -182,7 +182,7 @@ func TestClientAbortAfterEnd(t *testing.T) {
 		defer th.Close()
 		tran := dbmsLocal.Transaction(false, AllPerms)
 		defer tran.Complete()
-		q := tran.Query("tbl", nil)
+		q := tran.Query(&Thread{}, "tbl", nil)
 		n := 0
 		for {
 			row, _, _ := q.Get(th, Next)

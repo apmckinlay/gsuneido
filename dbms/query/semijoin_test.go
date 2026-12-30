@@ -44,7 +44,7 @@ func TestSemiJoin_reverseCost(t *testing.T) {
 		t.Helper()
 		query := fmt.Sprintf("(%s) semijoin by(partner) "+
 			"(partners where partner < %d)", orders, limit)
-		q, _, _ := Setup(ParseQuery(query, tran, nil), ReadMode, tran)
+		q, _, _ := Setup(nil, ParseQuery(query, tran, nil), ReadMode, tran)
 		assert.T(t).Msg(query).This(q.(*SemiJoin).reverse).Is(reverse)
 	}
 	const filtered = "orders where status isnt 2"
@@ -57,7 +57,7 @@ func TestSemiJoin_reverseCost(t *testing.T) {
 	const semi = "orders semijoin by(partner) (partners where partner < 150)"
 	ordered := func(sort string) {
 		t.Helper()
-		q, _, _ := Setup(ParseQuery(semi+" sort "+sort, tran, nil), ReadMode, tran)
+		q, _, _ := Setup(nil, ParseQuery(semi+" sort "+sort, tran, nil), ReadMode, tran)
 		th := &Thread{}
 		n, prev := 0, -1
 		for row := q.Get(th, Next); !row.Eof(); row = q.Get(th, Next) {
@@ -72,7 +72,7 @@ func TestSemiJoin_reverseCost(t *testing.T) {
 	ordered("partner")
 
 	// reverse is only valid for requirements on by columns
-	sj := ParseQuery(semi, tran, nil).Transform().(*SemiJoin)
+	sj := ParseQuery(semi, tran, nil).Transform(nil).(*SemiJoin)
 	possible := func(req Require, expected bool) {
 		t.Helper()
 		fixcost, varcost, _ := sj.optReverse(ReadMode, req)

@@ -256,7 +256,7 @@ func TestSlowFirstIndex(t *testing.T) {
 	testq := func(query string, expected bool) {
 		t.Helper()
 		q := qry.ParseQuery(query, tran, nil)
-		q, _, _ = qry.Setup1(q, qry.ReadMode, tran)
+		q, _, _ = qry.Setup1(nil, q, qry.ReadMode, tran)
 		w, ok := q.(*qry.Where)
 		assert.T(t).Msg(query).That(ok)
 		assert.T(t).Msg(query).This(w.FirstIndex()).Is(expected)

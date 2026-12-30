@@ -115,7 +115,7 @@ func TestJoin_SelectFixedBug(t *testing.T) {
 	defer func() { joinRev = 0 }()
 	tran := sizeTran{db.NewReadTran(core.AllPerms)}
 	q := ParseQuery(query, tran, nil)
-	q, _, _ = Setup(q, ReadMode, tran)
+	q, _, _ = Setup(nil, q, ReadMode, tran)
 	// TODO: tempindex(bk) may not be needed once Where is migrated to v2
 	// v2 Join can't see that ck is fixed by Where (v1 bestLookupIndex could)
 	assert.This(Strategy2(q)).Like(`

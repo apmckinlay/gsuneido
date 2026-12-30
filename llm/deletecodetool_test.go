@@ -63,7 +63,7 @@ func TestDeleteCodeTool(t *testing.T) {
 	th2 := core.NewThread(dbmsLocal, nil)
 	defer th2.Close()
 	tran2 := dbmsLocal.Transaction(false, core.AllPerms)
-	q := tran2.Query("stdlib where group = -1 and name = 'Foo'", nil)
+	q := tran2.Query(&core.Thread{}, "stdlib where group = -1 and name = 'Foo'", nil)
 	row, _, _ := q.Get(th2, core.Next)
 	assert.That(row.Eof())
 	tran2.Complete()
@@ -102,11 +102,11 @@ func TestDeleteCodeTool_SoftDeleteCommitted(t *testing.T) {
 	defer th2.Close()
 	tran2 := dbmsLocal.Transaction(false, core.AllPerms)
 
-	q1 := tran2.Query("stdlib where group = -1 and name = 'Foo'", nil)
+	q1 := tran2.Query(&core.Thread{}, "stdlib where group = -1 and name = 'Foo'", nil)
 	row1, _, _ := q1.Get(th2, core.Next)
 	assert.That(row1.Eof())
 
-	q2 := tran2.Query("stdlib where group = -2 and name = 'Foo'", nil)
+	q2 := tran2.Query(&core.Thread{}, "stdlib where group = -2 and name = 'Foo'", nil)
 	hdr2 := q2.Header()
 	row2, _, _ := q2.Get(th2, core.Next)
 	assert.That(!row2.Eof())

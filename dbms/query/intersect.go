@@ -108,18 +108,18 @@ func (it *Intersect) getNrows() (int, int) {
 	return maxNrows / 2, maxPop / 2 // estimate half
 }
 
-func (it *Intersect) Transform() Query {
+func (it *Intersect) Transform(th *Thread) Query {
 	if it.disjoint != "" {
 		return NewNothing(it)
 	}
 	if it.Fixed(); it.conflict {
 		return NewNothing(it)
 	}
-	src1 := it.source1.Transform()
+	src1 := it.source1.Transform(th)
 	if _, ok := src1.(*Nothing); ok {
 		return NewNothing(it)
 	}
-	src2 := it.source2.Transform()
+	src2 := it.source2.Transform(th)
 	if _, ok := src2.(*Nothing); ok {
 		return NewNothing(it)
 	}
@@ -136,7 +136,7 @@ func (it *Intersect) Transform() Query {
 		it.prevFixed1, it.prevFixed2 = fix1, fix2
 	}
 	if src1 != it.source1 || src2 != it.source2 {
-		return newIntersect(src1, src2, it.qt, it.prevFixed1, it.prevFixed2).Transform()
+		return newIntersect(src1, src2, it.qt, it.prevFixed1, it.prevFixed2).Transform(th)
 	}
 	return it
 }
