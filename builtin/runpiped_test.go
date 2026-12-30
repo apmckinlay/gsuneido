@@ -45,6 +45,18 @@ func TestSplitCommand(t *testing.T) {
 	test(`"only quoted"`, []string{"only quoted"})
 }
 
+// waitForGo is shell code that waits for letGo.
+// It is escaped to go inside a double quoted Suneido string.
+// The file name must be passed as the argument following the shell code.
+// It gives up after about 5 seconds so if the test wrongly waits for it,
+// the test fails instead of hanging.
+const waitForGo = `n=0; while [ ! -e \"$0.go\" -a $n -lt 500 ]; do sleep .01; n=$((n+1)); done`
+
+func letGo(t *testing.T, file string) {
+	t.Helper()
+	assert.T(t).This(os.WriteFile(file+".go", nil, 0600)).Is(nil)
+}
+
 // TestRunPipedClose checks that closing without ExitValue
 // does not leave a zombie process, and does not wait for or kill the process
 func TestRunPipedClose(t *testing.T) {
@@ -87,13 +99,14 @@ func TestRunPipedClose(t *testing.T) {
 
 	// Close while the process is still running
 	pid := call(`p = RunPiped("sh", "-c",
-			"echo $$; read x; sleep .5; echo $x >'" $ file $ "'")
+			"echo $$; read x; ` + waitForGo + `; echo $x >'" $ file $ "'", file)
 		pid = p.Readline()
 		p.Writeline("hello")
 		p.Close()
 		return pid`)
 	_, err := os.Stat(file)
 	assert.Msg("Close should not wait").That(os.IsNotExist(err))
+	letGo(t, file)
 	reaped(pid)
 	s, err := os.ReadFile(file)
 	assert.This(err).Is(nil)
