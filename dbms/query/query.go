@@ -92,6 +92,11 @@ type Query interface {
 	//
 	// Any changes should build new nodes, NOT modify nodes.
 	// This is partly to ensure that constructor validation is done.
+	//
+	// Where and Extend evaluate column-free expressions, see foldExpr.
+	// These can call user defined functions, which can do queries,
+	// so th must be the caller's thread, with its permissions.
+	// It panics if th is nil and there is an expression to evaluate.
 	Transform(th *Thread) Query
 
 	// SetTran is used for cursors
@@ -348,6 +353,7 @@ type QueryTran interface {
 // Setup prepares a parsed query for execution.
 // It calls Transform, Optimize, and SetApproach.
 // The resulting Query is ready for execution.
+// The thread is used to evaluate column-free expressions, see Query.Transform.
 func Setup(th *Thread, q Query, mode Mode, t QueryTran) (Query, Cost, Cost) {
 	return SetupReq(th, q, mode, t, NoneReq(1))
 }

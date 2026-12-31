@@ -320,11 +320,24 @@ func (w *Where) Transform(th *Thread) Query {
 	if w.conflict {
 		return NewNothing(w)
 	}
-	src := w.source.Transform(th)
-	if len(w.expr.Exprs) == 0 {
-		// remove empty where
-		return src
+	// Fold before transforming the source or moving the where.
+	// Otherwise expressions could be copied and evaluated multiple times.
+	exprs, isFalse := foldTerms(th, w.expr.Exprs, w.source.Columns())
+	if isFalse {
+		return NewNothing(w)
 	}
+	if len(exprs) == 0 {
+		// remove empty where
+		return w.source.Transform(th)
+	}
+	if !slc.Same(exprs, w.expr.Exprs) {
+		// need a new Where so fixed, spans, and conflict use the constants
+		w = NewWhere(w.source, &ast.Nary{Tok: tok.And, Exprs: exprs}, w.t)
+		if w.conflict {
+			return NewNothing(w)
+		}
+	}
+	src := w.source.Transform(th)
 	switch q := src.(type) {
 	case *Nothing:
 		return NewNothing(w)

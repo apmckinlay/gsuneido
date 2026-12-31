@@ -114,6 +114,8 @@ func (dbms *DbmsLocal) Cursor(th *Thread, query string, sv *Sviews, perms *Perms
 
 func buildQuery(th *Thread, query string, tran qry.QueryTran, sv *Sviews,
 	mode qry.Mode) (qry.Query, int, int) {
+	// Setup can call user defined functions
+	defer UseMainSuneido(th)()
 	q := qry.ParseQuery(query, tran, sv)
 	qry.UnionRuleWarning(query, q)
 	q, fixcost, varcost := qry.Setup(th, q, mode, tran)

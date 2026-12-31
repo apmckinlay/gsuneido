@@ -7,21 +7,30 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/apmckinlay/gsuneido/compile"
 	. "github.com/apmckinlay/gsuneido/core"
 	"github.com/apmckinlay/gsuneido/util/assert"
 )
+
+// defNotFolded defines NotFolded, a function that queries will not fold
+// because its result can't be packed
+func defNotFolded() {
+	Global.TestDef("NotFolded",
+		compile.Constant("function () { return function () { } }"))
+}
 
 func TestTransform(t *testing.T) {
 	DefaultSingleQuotes = true
 	defer func() { DefaultSingleQuotes = false }()
 	MakeSuTran = func(qt QueryTran) *SuTran { return nil }
+	defNotFolded()
 	test := func(from, expected string) {
 		t.Helper()
 		if expected == "" {
 			expected = from
 		}
 		q := ParseQuery(from, testTran{}, nil)
-		q = q.Transform(nil)
+		q = q.Transform(&Thread{})
 		actual := String(q)
 		// *1 depends on whether optInit runs, e.g. if Nrows is called
 		actual = strings.ReplaceAll(actual, "where*1", "where")
@@ -111,12 +120,12 @@ func TestTransform(t *testing.T) {
 		"customer project id, name")
 	test("table extend x = 123 project x",
 		"project-none extend x = 123")
-	test("table extend x = 123, y = Random() project x, y",
-		"table extend y = Random() project /*NOT UNIQUE*/ y extend x = 123") // split
+	test("table extend x = 123, y = NotFolded() project x, y",
+		"table extend y = NotFolded() project /*NOT UNIQUE*/ y extend x = 123") // split
 	test("table extend x = 123 project a, x",
 		"table project a extend x = 123")
-	test("table extend x = Random() project a, x",
-		"table extend x = Random() project a, x")
+	test("table extend x = NotFolded() project a, x",
+		"table extend x = NotFolded() project a, x")
 	// remove unused constant extends
 	test("table extend x = 123 project a, b",
 		"table project a, b")

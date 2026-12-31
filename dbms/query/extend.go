@@ -141,26 +141,48 @@ func (e *Extend) getRowSize() int {
 
 func (e *Extend) Transform(th *Thread) Query {
 	src := e.source.Transform(th)
-
 	// remove empty Extends
 	if len(e.cols) == 0 {
 		return src
+	}
+	if _, ok := src.(*Nothing); ok {
+		return NewNothing(e)
 	}
 	cols := e.cols
 	exprs := e.exprs
 	// combine Extends
 	if e2, ok := src.(*Extend); ok {
 		src = e2.source
-		cols = append(e2.cols, cols...)
-		exprs = append(e2.exprs, exprs...)
+		cols = slc.With(e2.cols, cols...)
+		exprs = slc.With(e2.exprs, exprs...)
 	}
-	if _, ok := src.(*Nothing); ok {
-		return NewNothing(e)
+	// Fold after combining, so constants from the source extend are used.
+	// A Where above this transforms its source first,
+	// so the where and the extend will use the same values.
+	folded := foldExtend(th, src.Columns(), cols, exprs)
+	if src == e.source && slices.Equal(folded, exprs) {
+		return e
 	}
-	if src != e.source {
-		return NewExtend(src, cols, exprs)
+	return NewExtend(src, cols, folded)
+}
+
+// foldExtend folds the expressions in order,
+// replacing references to earlier columns that are constant,
+// because that is what Where transformExtend will do.
+func foldExtend(th *Thread, srcCols, cols []string, exprs []ast.Expr) []ast.Expr {
+	allCols := slc.With(srcCols, cols...)
+	folded := make([]ast.Expr, len(exprs))
+	var constCols []string
+	var consts []ast.Expr
+	for i, expr := range exprs {
+		expr = replaceExpr(expr, constCols, consts, false)
+		folded[i] = foldExpr(th, expr, allCols)
+		if c, ok := folded[i].(*ast.Constant); ok {
+			constCols = append(constCols, cols[i])
+			consts = append(consts, c)
+		}
 	}
-	return e
+	return folded
 }
 
 // hasRules is used by Project transformExtend

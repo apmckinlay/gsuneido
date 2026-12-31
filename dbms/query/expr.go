@@ -166,7 +166,7 @@ func replaceExpr(expr Expr, from []string, to []Expr, clone bool) Expr {
 		return expr
 	case *Unary:
 		newExpr := replaceExpr(e.E, from, to, clone)
-		if newExpr == expr && !clone {
+		if newExpr == e.E && !clone {
 			return expr
 		}
 		return aFolder.Unary(e.Tok, newExpr)

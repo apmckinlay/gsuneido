@@ -12,6 +12,7 @@ import (
 
 func TestOptimize(t *testing.T) {
 	MakeSuTran = func(qt QueryTran) *core.SuTran { return nil }
+	defNotFolded()
 	var mode = ReadMode
 	test := func(query, expected string) {
 		t.Helper()
@@ -21,7 +22,7 @@ func TestOptimize(t *testing.T) {
 		q2 := ParseQuery(query2, testTran{}, nil)
 		assert.This(format(0, q2, 0)).Is(query2)
 
-		q, _, _ = Setup(nil, q, mode, testTran{})
+		q, _, _ = Setup(&core.Thread{}, q, mode, testTran{})
 		// fmt.Println("-----------------------------")
 		// fmt.Println(Format(q))
 		assert.T(t).Msg(query).This(String(q)).Like(expected)
@@ -96,10 +97,10 @@ func TestOptimize(t *testing.T) {
 	test("table rename a to x, x to y sort y",
 		"table^(a) rename a to x, x to y")
 
-	test("table extend x = F() sort c",
-		"table^(a) tempindex(c) extend x = F()")
-	test("table extend x = F() sort x",
-		"table^(a) extend x = F() tempindex(x)")
+	test("table extend x = NotFolded() sort c",
+		"table^(a) tempindex(c) extend x = NotFolded()")
+	test("table extend x = NotFolded() sort x",
+		"table^(a) extend x = NotFolded() tempindex(x)")
 
 	test("table minus table",
 		"table^(a) minus table^(a)")

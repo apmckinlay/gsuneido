@@ -75,7 +75,7 @@ func TestFixed(t *testing.T) {
 	test2("table extend f=1 where f is 2",
 		"nothing(table)")
 	test2("table extend f=1, g=2 where f is 1",
-		"table^(a) where true extend f = 1, g = 2") //TODO remove where true
+		"table^(a) extend f = 1, g = 2")
 	test2("table extend f=1, g=2 where f is 3",
 		"nothing(table)")
 	test2("table extend x=1 join (table2 extend x=2)",
