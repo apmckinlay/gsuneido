@@ -16,6 +16,7 @@ import (
 	"github.com/apmckinlay/gsuneido/db19/stor"
 
 	"github.com/apmckinlay/gsuneido/util/bit"
+	"github.com/apmckinlay/gsuneido/util/dnum"
 	"github.com/apmckinlay/gsuneido/util/set"
 	"github.com/apmckinlay/gsuneido/util/slc"
 	"github.com/apmckinlay/gsuneido/util/str"
@@ -403,9 +404,31 @@ func (b *buildFT) dataToRecord(vals []string) Record {
 		if i < len(b.colflds) && slices.Contains(b.ruleCols, b.colflds[i]) {
 			continue
 		}
-		rb.Add(SuStr(val))
+		rb.Add(fuzzValue(val))
 	}
 	return rb.Build()
+}
+
+// fuzzValue converts the generated data, like "c3_12" or "j12".
+// In the new pack format, some columns are negative numbers.
+// (The old format sorts some negative numbers incorrectly.)
+// It depends only on the string, so the same data gives the same value,
+// and different data in a column gives different values.
+func fuzzValue(s string) interface {
+	Value
+	Packable
+} {
+	name := strings.TrimRight(s, "0123456789")
+	n, err := strconv.Atoi(s[len(name):])
+	name = strings.TrimSuffix(name, "_")
+	if err != nil || !NewPackFormat() ||
+		!strings.ContainsAny(name[len(name)-1:], "j147") {
+		return SuStr(s)
+	}
+	// Three numbers for each integer e.g. -10, -10.01, -10.5
+	// so the packed digits of one are often a prefix of another.
+	dn := dnum.New(-1, uint64(100*(10+n/3)+[]int{0, 1, 50}[n%3]), 14)
+	return SuDnum{Dnum: dn}
 }
 
 func (b *buildFT) dropColumns() {
@@ -444,7 +467,7 @@ func testFT() *FT {
 func newFT(seed1, seed2 uint64) *FT {
 	st := stor.HeapStor(64 * 1024)
 	st.Alloc(1)
-	db := db19.CreateDb(st)
+	db := db19.CreateDbVersion(st, NewPackFormat())
 	// db19.StartConcur(db, 50*time.Millisecond)
 	db.CheckerSync()
 	return &FT{

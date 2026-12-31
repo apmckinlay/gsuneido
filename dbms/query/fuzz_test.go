@@ -17,6 +17,7 @@ import (
 	"github.com/apmckinlay/gsuneido/compile/ast"
 	tok "github.com/apmckinlay/gsuneido/compile/tokens"
 	. "github.com/apmckinlay/gsuneido/core"
+	"github.com/apmckinlay/gsuneido/db19/index/ixkey"
 	"github.com/apmckinlay/gsuneido/util/assert"
 	"github.com/apmckinlay/gsuneido/util/bit"
 	"github.com/apmckinlay/gsuneido/util/dbg"
@@ -48,6 +49,10 @@ func (fr fuzzRunner) Run(t *testing.T, seed1, seed2 uint64) {
 	joinRev = impossible // keep joins in the order created
 	defer func(ti int) { ticostAdj = ti }(ticostAdj)
 	ticostAdj = 9999999 // discourage temp indexes unless impossible without
+	// test both database formats
+	defer SetNewPackFormat(NewPackFormat())
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	SetNewPackFormat(seed1%2 == 1)
 	// build the same query again in its own database,
 	// and get its result with Simple, without Transform or Optimize
 	ref := newFT(seed1, seed2)
@@ -1203,7 +1208,7 @@ func randomWhereExpr(rnd *rand.Rand, cols []string, keys [][]string, indexes [][
 		if len(key) > 0 {
 			exprs := make([]ast.Expr, len(key))
 			for i, col := range key {
-				val := SuStr(col + "_" + strconv.Itoa(rnd.IntN(16)))
+				val := fuzzValue(col + "_" + strconv.Itoa(rnd.IntN(16)))
 				exprs[i] = &ast.Binary{Tok: tok.Is, Lhs: &ast.Ident{Name: col}, Rhs: &ast.Constant{Val: val}}
 			}
 			if len(exprs) == 1 {
@@ -1231,14 +1236,14 @@ func randomWhereExpr(rnd *rand.Rand, cols []string, keys [][]string, indexes [][
 				col = random(ix, rnd)
 			}
 		}
-		val := SuStr(col + "_" + strconv.Itoa(rnd.IntN(16)))
+		val := fuzzValue(col + "_" + strconv.Itoa(rnd.IntN(16)))
 		switch rnd.IntN(5) {
 		case 0: // =
 			exprs[i] = &ast.Binary{Tok: tok.Is, Lhs: &ast.Ident{Name: col}, Rhs: &ast.Constant{Val: val}}
 		case 1: // <
-			exprs[i] = &ast.Binary{Tok: tok.Lt, Lhs: &ast.Ident{Name: col}, Rhs: &ast.Constant{Val: val}}
+			exprs[i] = fuzzCompare(tok.Lt, col, val)
 		case 2: // >
-			exprs[i] = &ast.Binary{Tok: tok.Gt, Lhs: &ast.Ident{Name: col}, Rhs: &ast.Constant{Val: val}}
+			exprs[i] = fuzzCompare(tok.Gt, col, val)
 		case 3: // in
 			nvals := 1 + rnd.IntN(3)
 			vals := make([]ast.Expr, nvals)
@@ -1255,6 +1260,18 @@ func randomWhereExpr(rnd *rand.Rand, cols []string, keys [][]string, indexes [][
 		return exprs[0]
 	}
 	return &ast.Nary{Tok: tok.And, Exprs: exprs}
+}
+
+// fuzzCompare returns col < val or col > val.
+// With a number, it excludes "" because packed "" sorts before numbers,
+// but as values (e.g. from extend) it sorts after them.
+func fuzzCompare(op tok.Token, col string, val Value) ast.Expr {
+	cmp := &ast.Binary{Tok: op, Lhs: &ast.Ident{Name: col}, Rhs: &ast.Constant{Val: val}}
+	if _, ok := val.(SuStr); ok {
+		return cmp
+	}
+	notEmpty := &ast.Binary{Tok: tok.Isnt, Lhs: &ast.Ident{Name: col}, Rhs: &ast.Constant{Val: EmptyStr}}
+	return &ast.Nary{Tok: tok.And, Exprs: []ast.Expr{notEmpty, cmp}}
 }
 
 //-------------------------------------------------------------------
@@ -1813,7 +1830,7 @@ func (fc *fuzzCtx) testNonExistentSelect(allRows []Row, hdr *Header, index []str
 			srcRow = random(allRows, fc.rnd)
 		}
 		sels := fc.indexSelectCriteria(srcRow, hdr, index)
-		sels[fc.rnd.IntN(len(sels))].val = nonexistent
+		sels[fc.rnd.IntN(len(sels))].val = nonexistent()
 		fc.q.Select(sels)
 		if !fc.q.Get(fc.th, Next).Eof() {
 			fc.t.Fatal("non-existent select returned a row")
@@ -1822,7 +1839,9 @@ func (fc *fuzzCtx) testNonExistentSelect(allRows []Row, hdr *Header, index []str
 	}
 }
 
-var nonexistent = Pack(SuStr("nonexistent"))
+func nonexistent() string {
+	return Pack(SuStr("nonexistent"))
+}
 
 //-------------------------------------------------------------------
 
@@ -1857,7 +1876,7 @@ func (fc *fuzzCtx) testRandomLookups(index []string, allRows []Row) {
 			if srcRow.GetRaw(hdr, lookupCols[r]) == "" {
 				sels[r].val = sels[r].col + "_" + strconv.Itoa(fc.rnd.IntN(100))
 			} else if fc.rnd.IntN(2) == 1 {
-				sels[r].val = nonexistent
+				sels[r].val = nonexistent()
 			} else {
 				sels[r].val = ""
 			}

@@ -619,7 +619,7 @@ Data values are "packed" (aka serialized or marshaled) to store in the database 
 
 Each packed value starts with a tag byte that indicates the type of value, except for most strings. In the case of true and false, the tag specifies the actual value.
 
-There are two packed formats, depending on the version of the database. In the old format (gsndo004) strings also have a tag. In the new format (gsndo005) strings are packed as themselves if their first byte is from 14 to 242. Otherwise, they are prefixed with an escape byte (13 or 243) so they still sort correctly. Dates are also shorter in the new format. The tags in the two formats do not overlap so either format can always be read. The Pack built-in function always uses the old format.
+There are two packed formats, depending on the version of the database. In the old format (gsndo004) strings also have a tag. In the new format (gsndo005) strings are packed as themselves if their first byte is from 14 to 242. Otherwise, they are prefixed with an escape byte (13 or 243) so they still sort correctly. Dates are also shorter in the new format, and the digits of negative numbers are encoded differently. The tags in the two formats do not overlap so either format can always be read. The Pack built-in function always uses the old format.
 
 Packed values are comparable as raw unsigned bytes. This allows indexing, sorting, and selecting in the database without unpacking values. This starts with tag values having the same order as types compare in Suneido.
 
@@ -630,6 +630,12 @@ Packing is a two stage process. First, a pack size method is called on the value
 Unpacking looks at the first byte and then calls static methods for the type.
 
 Packed values are normally in strings for immutability and because strings are smaller than byte slices in Go.
+
+### Numbers
+
+Numbers are packed as the tag (plus or minus), an exponent byte, and then two decimal digits per byte, without trailing zeros. Zero is just the tag. For negative numbers the exponent and the digits are inverted so that larger numbers sort first.
+
+In the old format, negative numbers sort incorrectly if they have the same exponent and the digits of one are a prefix of the other. e.g. -1000 sorts before -1010 because its trailing zeros are omitted. The new format uses the extra bit in each byte of digits to mark the last one, so negative numbers sort correctly. The size is the same. Compacting an old database to the new format converts negative numbers and re-sorts the indexes.
 
 ### Objects
 

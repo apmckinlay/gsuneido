@@ -54,8 +54,10 @@ func NewPackFormat() bool {
 // Values are packed in one format, but both are always read.
 // The new format tags don't overlap the old ones,
 // so a packed value's first byte identifies its format.
-// The old tags must stay reserved because values packed by the Pack builtin
-// are stored inside strings and will never be converted.
+// The old tags must stay reserved until support for the old format is dropped
+// (once all databases are converted and the Pack builtin uses the new format).
+// Note: converting a database does not convert the output of the Pack builtin
+// that is stored inside strings.
 
 // The old format tags (database version gsndo004, and the Pack builtin)
 const (
@@ -81,7 +83,8 @@ const (
 // Other strings are prefixed with packStrLo or packStrHi.
 // Dates are shorter than in the old format, see SuDate.Pack
 // 255 is never the first byte (see ixkey.Max).
-// Once the migration is finished, the old tags 0 to 8 could also be reused.
+// The old tags are at the beginning, so reusing them would mean shifting
+// the new tags down, and then the first byte would not identify the format.
 const (
 	packFalse = PackForward + 1 + iota
 	packTrue
@@ -600,6 +603,12 @@ func putNumTag(buf *pack.Encoder, negative bool) {
 // packedNumNeg reports whether a packed number is negative
 func packedNumNeg(p string) bool {
 	return p[0] == packOldMinus || p[0] == packMinus
+}
+
+// packedNewNeg reports whether a packed number is negative
+// and in the new format
+func packedNewNeg(p string) bool {
+	return p[0] == packMinus
 }
 
 // putDateTag appends the tag of a packed date

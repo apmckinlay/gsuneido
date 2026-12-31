@@ -112,7 +112,7 @@ func TestVersionIndexKeys(t *testing.T) {
 	core.SetNewPackFormat(false)
 
 	vals := []string{"''", "'a'", "'a\\x00'", "'a\\x00b'", "false", "true",
-		"0", "1", "-1", "#20261218"}
+		"0", "1", "-1", "#20261218", "-990", "-995", "-1000", "-100", "-100.5", "-841", "-840"}
 	db, err := db19.CreateDatabase(dbName)
 	assert.This(err).Is(nil)
 	db19.StartConcur(db, 50*time.Millisecond)

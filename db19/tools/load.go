@@ -344,10 +344,12 @@ func readRecordsConvert(in *bufio.Reader, store *stor.Stor, list *slBuilder,
 
 // buildIndexes builds the btrees for a table.
 // converted is true if the pack format of the records was converted.
-// Conversion must preserve the order of simple values
-// but it may not preserve the order of objects
-// (because packed members have a length prefix).
-// We don't expect keys like that so it is an error rather than handled.
+// Conversion preserves the order of simple values,
+// except for some negative numbers that the old format sorts incorrectly,
+// so the first index may need to be sorted.
+// It may not preserve the order of objects
+// (because packed members have a length prefix)
+// but the sort also handles that.
 func buildIndexes(ts *meta.Schema, list *slBuilder, db *Database,
 	nrecs int, converted bool) []*index.Overlay {
 	i := -1
@@ -356,10 +358,6 @@ func buildIndexes(ts *meta.Schema, list *slBuilder, db *Database,
 			index := ""
 			if i != -1 {
 				index = ts.Indexes[i].String() + " "
-			}
-			if converted && e == btree.KeysOutOfOrder {
-				e = "pack format conversion changed the key order " +
-					"(objects in keys may not be supported)"
 			}
 			panic(fmt.Sprintf("%s%v", index, e))
 		}
@@ -375,9 +373,10 @@ func buildIndexes(ts *meta.Schema, list *slBuilder, db *Database,
 			list.Sort(less)
 		}
 		before := db.Store.Size()
-		bt := buildIndex(ts, ix, list, db, nrecs, i == 0 && ix.Mode != 'k')
+		bt := buildIndex(ts, ix, list, db, nrecs, i == 0 && (ix.Mode != 'k' || converted))
 		if bt == nil {
-			// Non-key indexes include BestKey, which SetupIndexes may
+			// Either the pack format conversion changed the order, or
+			// non-key indexes include BestKey, which SetupIndexes may
 			// recompute differently from the source (e.g. if a key was added
 			// later), so the dump order may not match the new index entries.
 			// The partial btree is left as garbage (until compact).

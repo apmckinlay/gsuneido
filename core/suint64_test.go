@@ -124,7 +124,7 @@ func unpackInt64(s string) int {
 		xor = 0xff
 	}
 	exp := int8(s[1] ^ 0x80 ^ xor)
-	return ToInt(unpackInt(s, sign, exp, xor))
+	return ToInt(unpackInt(s, sign, exp, xor, 0)) // 0 for old format
 }
 
 func BenchmarkPackInt(b *testing.B) {

@@ -155,6 +155,7 @@ func packInt(n int, enc *pack.Encoder) {
 	}
 	exp := 20 - i
 	enc.Put1(byte(exp) ^ 0x80 ^ xor)
+	start := len(enc.Buffer())
 	lim := 19
 	for ; lim > 0 && buf[lim] == 0; lim-- {
 	}
@@ -164,22 +165,24 @@ func packInt(n int, enc *pack.Encoder) {
 	if i <= lim {
 		enc.Put1((buf[i] * 10) ^ xor)
 	}
+	if xor != 0 && encNewFormat(enc) {
+		newNegDigits(enc.Buffer()[start:])
+	}
 }
 
-func unpackInt(s string, sign, exp int8, xor byte) Value {
+func unpackInt(s string, sign, exp int8, xor, shift byte) Value {
 	last := int8(2*(len(s)-2) - 1)
 	i := 2
 	u := uint64(0)
 	for ; i < len(s)-1; i++ {
-		d := s[i] ^ xor
-		u = u*100 + uint64(d)
+		u = u*100 + numDigits(s[i], xor, shift)
 	}
 
-	d := s[i] ^ xor
+	d := numDigits(s[i], xor, shift)
 	if exp == last {
-		u = u*10 + uint64(d)/10
+		u = u*10 + d/10
 	} else {
-		u = u*100 + uint64(d)
+		u = u*100 + d
 		for j := last + 1; j < exp; j++ {
 			u *= 10
 		}
@@ -192,4 +195,12 @@ func unpackInt(s string, sign, exp int8, xor byte) Value {
 }
 
 var packedMinInt64 = Pack(SuInt64{n: math.MinInt64})
+
+// packedMinInt64New is packedMinInt64 with the new format digits.
+// The tag is not used.
+var packedMinInt64New = func() string {
+	b := []byte(packedMinInt64)
+	newNegDigits(b[2:])
+	return string(b)
+}()
 var packedMaxInt64 = Pack(SuInt64{n: math.MaxInt64})

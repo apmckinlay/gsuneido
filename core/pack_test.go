@@ -5,6 +5,9 @@ package core
 
 import (
 	"cmp"
+	"math"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -198,7 +201,11 @@ func TestPackNewFormat(t *testing.T) {
 	test(True, packTrue)
 	test(IntVal(0), packPlus)
 	test(IntVal(1), packPlus, 129, 10)
-	test(IntVal(-1), packMinus, 126, 10^0xff)
+	test(IntVal(-1), packMinus, 126, ^byte(10*2))
+	test(IntVal(-1000), packMinus, 123, ^byte(10*2))
+	test(IntVal(-1010), packMinus, 123, ^byte(10*2+1), ^byte(10*2))
+	test(dv("-100.99"), packMinus, 124, ^byte(10*2+1), ^byte(9*2+1), ^byte(90*2))
+	test(NegInf, packMinus, 0, 0)
 	test(SuStr(""), []byte{}...)
 	test(SuStr("hello"), 'h', 'e', 'l', 'l', 'o')
 	test(SuStr("\x00a"), packStrLo, 0, 'a')
@@ -255,4 +262,150 @@ func TestPackOrder(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestPackNegOrder tests negative numbers where the packed digits
+// of one are a prefix of another, see newNegDigits
+func TestPackNegOrder(t *testing.T) {
+	prev := NewPackFormat()
+	SetNewPackFormat(true)
+	defer SetNewPackFormat(prev)
+	vals := []Value{NegInf, IntVal(math.MinInt64), IntVal(math.MinInt64 + 8),
+		dv("-1e4"), dv("-1010.01"), IntVal(-1010), IntVal(-1001), dv("-1000.01"),
+		IntVal(-1000), IntVal(-999), IntVal(-995), IntVal(-991), IntVal(-990),
+		dv("-100.5"), IntVal(-100), dv("-99.99"), IntVal(-99), IntVal(-10),
+		IntVal(-1), dv("-.101"), dv("-.1"), Zero}
+	assert.T(t).That(slices.IsSortedFunc(vals, Value.Compare))
+	for i := range len(vals) - 1 {
+		x, y := vals[i], vals[i+1]
+		assert.T(t).Msg(x, y).
+			That(Pack(x.(Packable)) < Pack(y.(Packable)))
+	}
+}
+
+// TestPackRandom checks with random values of all the packed types that:
+//   - packed values sort the same as the values
+//   - unpacking gives back the value
+//   - converting to the other format is the same as packing in it
+func TestPackRandom(t *testing.T) {
+	n := 200_000
+	if testing.Short() {
+		n = 20_000
+	}
+	prev := NewPackFormat()
+	defer SetNewPackFormat(prev)
+	seed1, seed2 := rand.Uint64(), rand.Uint64()
+	rnd := rand.New(rand.NewPCG(seed1, seed2))
+	for range n {
+		x := randPackVal(rnd)
+		y := randPackVal(rnd)
+		if rnd.IntN(2) == 0 {
+			y = nearPackVal(rnd, x)
+		}
+		var packed [2]string
+		for i, newFormat := range []bool{false, true} {
+			SetNewPackFormat(newFormat)
+			px, py := Pack(x), Pack(y)
+			packed[i] = px
+			if !Unpack(px).Equal(x) {
+				t.Fatalf("seed %d,%d new format %v: %v unpacked as %v",
+					seed1, seed2, newFormat, x, Unpack(px))
+			}
+			got, want := strings.Compare(px, py), cmp.Compare(x.Compare(y), 0)
+			if want == 0 && !x.Equal(y) {
+				// integers with more than 16 digits
+				// are rounded to compare with SuDnum
+				continue
+			}
+			if got != want && (newFormat || !oldNegPrefix(px, py)) {
+				t.Fatalf("seed %d,%d new format %v: %v (% x) and %v (% x) "+
+					"packed compare %d, should be %d",
+					seed1, seed2, newFormat, x, px, y, py, got, want)
+			}
+		}
+		assert.T(t).Msg(x).This(ConvertPackFormat(packed[0], true)).Is(packed[1])
+		assert.T(t).Msg(x).This(ConvertPackFormat(packed[1], false)).Is(packed[0])
+	}
+}
+
+// oldNegPrefix returns whether two packed values are negative numbers that
+// the old format sorts incorrectly, see newNegDigits
+func oldNegPrefix(px, py string) bool {
+	return px != "" && py != "" && px[0] == packOldMinus &&
+		(strings.HasPrefix(px, py) || strings.HasPrefix(py, px))
+}
+
+type packVal interface {
+	Value
+	Packable
+}
+
+// randPackVal returns a random value of one of the packed types.
+// Objects and records are not included because they don't sort
+// the same packed (their members are prefixed with their size).
+func randPackVal(rnd *rand.Rand) packVal {
+	switch rnd.IntN(8) {
+	case 0:
+		return SuBool(rnd.IntN(2) == 0)
+	case 1, 2:
+		// not "" because it packs to nothing, so it sorts first
+		b := make([]byte, 1+rnd.IntN(3))
+		for i := range b {
+			// include the boundaries of the escapes
+			b[i] = "\x00\x01\x0d\x0eaz\xf2\xf3\xfe\xff"[rnd.IntN(10)]
+		}
+		return SuStr(b)
+	case 3:
+		return randPackDate(rnd)
+	default:
+		return randPackNum(rnd)
+	}
+}
+
+func randPackDate(rnd *rand.Rand) packVal {
+	// often zero
+	part := func(n int) int {
+		return max(0, rnd.IntN(n*2)-n)
+	}
+	d := NewDate(1900+rnd.IntN(200), 1+rnd.IntN(12), 1+rnd.IntN(28),
+		part(24), part(60), part(60), part(1000))
+	if rnd.IntN(4) == 0 {
+		return SuTimestamp{SuDate: d, extra: uint8(1 + rnd.IntN(255))}
+	}
+	return d
+}
+
+// randPackNum returns a random number,
+// with few digits (so they are often similar) or many
+func randPackNum(rnd *rand.Rand) packVal {
+	switch rnd.IntN(20) {
+	case 0:
+		special := []packVal{Zero, Inf, NegInf, SuInt64{n: math.MinInt64},
+			SuInt64{n: math.MaxInt64}}
+		return special[rnd.IntN(len(special))]
+	case 1, 2, 3:
+		return IntVal(int(rnd.Uint64()) >> rnd.IntN(64)).(packVal)
+	}
+	sign := int8(1 - 2*rnd.IntN(2))
+	coef := rnd.Uint64N(uint64(math.Pow10(1 + rnd.IntN(16))))
+	exp := rnd.IntN(8)
+	if rnd.IntN(10) == 0 {
+		exp = rnd.IntN(250) - 125
+	}
+	return SuDnum{Dnum: dnum.New(sign, coef, exp)}
+}
+
+// nearPackVal returns a value that is close to x
+// if it is a number or a string, otherwise a random value
+func nearPackVal(rnd *rand.Rand, x packVal) packVal {
+	if s, ok := x.(SuStr); ok {
+		return s[:1+rnd.IntN(len(s))]
+	}
+	dn, ok := x.ToDnum()
+	if !ok || dn.IsInf() || dn.IsZero() {
+		return randPackVal(rnd)
+	}
+	// round to fewer digits
+	p := uint64(math.Pow10(rnd.IntN(16)))
+	return SuDnum{Dnum: dnum.New(int8(dn.Sign()), dn.Coef()/p*p, dn.Exp())}
 }

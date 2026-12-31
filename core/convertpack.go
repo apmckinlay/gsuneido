@@ -99,8 +99,10 @@ func appendConverted(dst []byte, s string, newForm bool) []byte {
 		return append(dst, str...)
 	case PackedIsDate(s):
 		return convertDate(dst, s, newForm)
+	case packedNumNeg(s):
+		return convertMinus(dst, s, newForm)
 	}
-	// boolean or number, only the tag changes
+	// boolean or positive number, only the tag changes
 	return append(append(dst, convertTag(s[0], newForm)), s[1:]...)
 }
 
@@ -123,6 +125,22 @@ func convertDate(dst []byte, s string, newForm bool) []byte {
 	dst = append(dst, s...)
 	for range newDateBytes - len(s) {
 		dst = append(dst, 0)
+	}
+	return dst
+}
+
+// convertMinus appends the converted packed negative number to dst
+func convertMinus(dst []byte, s string, newForm bool) []byte {
+	start := len(dst) + 2 // skip the tag and exponent
+	dst = append(append(dst, convertTag(s[0], newForm)), s[1:]...)
+	if len(s) < 3 || PackedIsNegInf(s) {
+		return dst // same in both formats
+	}
+	digits := dst[start:]
+	if newForm {
+		newNegDigits(digits)
+	} else {
+		oldNegDigits(digits)
 	}
 	return dst
 }
@@ -189,10 +207,10 @@ func convertObjectPackFormat(dst []byte, s string, newForm bool) []byte {
 // appendConvertedNamed appends n converted named members,
 // sorted by their converted keys, to match SuObject packNamed.
 //
-// Converting doesn't change the order of scalar keys.
-// But it can change the order of keys that are objects
+// Converting can change the order of keys that are negative numbers
+// (see newNegDigits). It can also change the order of keys that are objects
 // because they contain the sizes of their members,
-// and only dates and some strings change size.
+// and dates and some strings change size.
 func appendConvertedNamed(dst []byte, d *pack.Decoder, n int, newForm bool) []byte {
 	type member struct {
 		key string
