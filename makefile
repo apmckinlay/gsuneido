@@ -112,7 +112,12 @@ pbt :
 	go test $(PBT_PKGS) -run TestProp -count=1 \
 	  -timeout $(PBT_TIMEOUT) -rapid.checks=$(PBT_ITERS)
 
-fulltest: build test pbt
+# the tests without -short
+longtest :
+	CGO_ENABLED=0 \
+	go test -vet=off -timeout 5m ./...
+
+fulltest: build longtest pbt
 	go test -run "^$$" -fuzz=FuzzRandom -fuzztime=60s ./dbms/query/
 	./gs_$(GOOS)_$(GOARCH)$(EXE) etatests.ss	
 	./gs_$(GOOS)_$(GOARCH)$(EXE) "QueryFuzz.Cmdline(60)"	
@@ -164,5 +169,5 @@ help:
 	@echo "clean"
 	@echo "    clean the go build caches"
 
-.PHONY : FORCE build test pbt fulltest generate clean race racetest release \
+.PHONY : FORCE build test longtest pbt fulltest generate clean race racetest release \
     help deploy git-status both gui sujs

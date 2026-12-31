@@ -31,7 +31,13 @@ func init() {
 	MakeSuTran = func(qt QueryTran) *SuTran { return nil }
 }
 
-const nfuzz = 200
+// nfuzz returns the number of iterations for each fuzz test
+func nfuzz() int {
+	if testing.Short() {
+		return 50
+	}
+	return 200
+}
 
 var (
 	reqNoneCount   atomic.Int64
@@ -87,7 +93,7 @@ func (fr fuzzRunner) Test(t *testing.T) {
 			}
 		}
 	}()
-	for range nfuzz {
+	for range nfuzz() {
 		seed1, seed2 = rand.Uint64(), rand.Uint64()
 		fr.Run(t, seed1, seed2)
 	}
@@ -166,7 +172,7 @@ func TestFuzzNothing(t *testing.T) {
 	defer ft.db.Close()
 	q := &Nothing{table: "nothing"}
 	q.header = SimpleHeader([]string{"a", "b", "c"})
-	for range nfuzz {
+	for range nfuzz() {
 		fuzzQuery(t, q, ft)
 	}
 }
@@ -177,12 +183,12 @@ func TestFuzzProjectNone(t *testing.T) {
 	empty := &Nothing{table: "nothing"}
 	empty.header = SimpleHeader([]string{})
 	q := &ProjectNone{source: empty}
-	for range nfuzz {
+	for range nfuzz() {
 		fuzzQuery(t, q, ft)
 	}
 	tbl := ft.NewFuzzTable()
 	q = &ProjectNone{source: tbl}
-	for range nfuzz {
+	for range nfuzz() {
 		fuzzQuery(t, q, ft)
 	}
 }
@@ -250,7 +256,7 @@ func TestFuzzProject(t *testing.T) {
 	deltaSeq := projSeqCount.Load() - startSeq
 	deltaMap := projMapCount.Load() - startMap
 	fmt.Printf("Project strategies: copy=%d seq=%d map=%d\n", deltaCopy, deltaSeq, deltaMap)
-	if nfuzz >= 1000 {
+	if nfuzz() >= 1000 {
 		if deltaCopy == 0 {
 			t.Error("projCopy strategy not used")
 		}
@@ -384,7 +390,8 @@ func randomRename(rnd *rand.Rand, srcCols, ruleCols, ruleRefs []string) (from, t
 	for i := range n {
 		// Generate a unique new name that doesn't conflict with existing columns
 		for {
-			newName := "renamed_" + strconv.Itoa(rnd.IntN(nfuzz))
+			// not nfuzz, so a seed gives the same query with or without -short
+			newName := "renamed_" + strconv.Itoa(rnd.IntN(200))
 			if !slices.Contains(srcCols, newName) && !slices.Contains(to[:i], newName) {
 				to[i] = newName
 				break
@@ -426,7 +433,7 @@ func TestFuzzSummarize(t *testing.T) {
 	deltaWholeRow := sumWholeRowCount.Load() - startWholeRow
 	fmt.Printf("Summarize strategies: seq=%d map=%d idx=%d tbl=%d unique=%d wholerow=%d\n",
 		deltaSeq, deltaMap, deltaIdx, deltaTbl, deltaUnique, deltaWholeRow)
-	if nfuzz >= 1000 {
+	if nfuzz() >= 1000 {
 		if deltaSeq == 0 {
 			t.Error("sumSeq strategy not used")
 		}
@@ -712,7 +719,7 @@ func TestFuzzUnion(t *testing.T) {
 	deltaMergeDisjoint := unionMergeDisjoint.Load() - startMergeDisjoint
 	fmt.Printf("Union strategies: merge=%d lookup=%d disjoint=%d merge-disjoint=%d\n",
 		deltaMerge, deltaLookup, deltaDisjoint, deltaMergeDisjoint)
-	if nfuzz >= 1000 {
+	if nfuzz() >= 1000 {
 		if deltaMerge == 0 {
 			t.Error("unionMerge strategy not used")
 		}
@@ -1923,7 +1930,8 @@ func TestFuzzSplitShare(t *testing.T) {
 		total      int
 	}{}
 
-	for range nfuzz {
+	// fast, and needs enough iterations to reliably get each part empty
+	for range 1000 {
 		seed1, seed2 := rand.Uint64(), rand.Uint64()
 		rnd := rand.New(rand.NewPCG(seed1, seed2))
 		part1Empty, part2Empty, part3Empty := fuzzSplitShare(t, rnd)
