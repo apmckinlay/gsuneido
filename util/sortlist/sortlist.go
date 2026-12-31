@@ -41,10 +41,6 @@ type void struct{}
 type Builder[T any] struct {
 	zero func(x T) bool
 	less func(x, y T) bool
-	// BeforeWorker is optional. If it is set, it is called by Add
-	// just before the worker goroutine is started, if it is started.
-	// i.e. until then less is only called by the caller's goroutine.
-	BeforeWorker func()
 	// BeforeSort is optional. If it is set, it is called once for each block
 	// just before the block is sorted, and may modify the values.
 	// Like less, it is called by the worker for full blocks
@@ -70,9 +66,6 @@ func NewSorting[T any](zero func(x T) bool, less func(x, y T) bool) *Builder[T] 
 }
 
 func (b *Builder[T]) startWorker() {
-	if b.BeforeWorker != nil {
-		b.BeforeWorker()
-	}
 	b.work = make(chan void)
 	// done is buffered so the worker never blocks sending to it,
 	// which lets Abort end it regardless of where the builder stopped

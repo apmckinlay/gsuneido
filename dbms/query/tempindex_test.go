@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/apmckinlay/gsuneido/compile"
@@ -389,49 +390,129 @@ func TestTempIndexRules(t *testing.T) {
 	}
 }
 
-// TestTempIndexSharedRule checks that a rule used by several order columns
-// is only evaluated once per row for each comparison.
-// This applies when the rows of a union require a rule but not the first one,
-// otherwise see TestTempIndexRules.
-func TestTempIndexSharedRule(t *testing.T) {
+// TestTempIndexHeaderRace is for the race detector.
+// It checks that looking for rules in a new kind of row (from a union)
+// does not share a Header (which has a cache) with the sortlist worker.
+func TestTempIndexHeaderRace(t *testing.T) {
 	old := MakeSuTran
 	defer func() { MakeSuTran = old }()
 	MakeSuTran = func(QueryTran) *SuTran { return nil }
-	count := &SuObject{}
-	count.Set(SuStr("n"), Zero)
-	Global.TestDef("TiCount", count)
-	Global.TestDef("Rule_tishared", compile.Constant(
-		`function() { ++TiCount.n; return .b }`))
-	Global.TestDef("Rule_tix", compile.Constant(`function() { .tishared < 0 }`))
-	Global.TestDef("Rule_tiy", compile.Constant(`function() { .tishared + 1 }`))
+	const nrows = 4096 + 1 // one full sort block, then a different source
+	row := func(i int, target string) Row {
+		var rb RecordBuilder
+		return NewRow(rb.Add(IntVal(i)).AddRaw(PackForwardTo(target)).Build())
+	}
+	rows := make([]Row, nrows)
+	for i := range nrows - 1 {
+		rows[i] = JoinRows(row(i, "tinorule1"), NilsRow(1))
+	}
+	rows[nrows-1] = JoinRows(NilsRow(1), row(nrows-1, "tinorule2"))
+	hdr := NewHeader([][]string{{"b", "x"}, {"b", "x"}}, []string{"b", "x"})
+	ti := NewTempIndex(&rowsSource{rows: rows, QueryMock: &QueryMock{
+		ColumnsResult: hdr.Columns,
+		HeaderResult:  hdr,
+		KeysResult:    [][]string{{"b"}},
+		FixedResult:   Fixed{},
+		NrowsN:        nrows,
+		NrowsP:        nrows,
+		RowSizeResult: 16,
+	}}, []string{"x", "b"}, testTran{})
 	th := &Thread{}
-	order := []string{"tix", "tiy"}
-	calls := func(fn func()) int {
-		count.Set(SuStr("n"), Zero)
-		fn()
-		return ToInt(count.Get(nil, SuStr("n")))
+	n := 0
+	for row := ti.Get(th, Next); !row.Eof(); row = ti.Get(th, Next) {
+		n++
 	}
-	for _, single := range []bool{true, false} {
-		assert := assert.T(t).Msg("single", single)
-		src := newMockSource([]string{"a", "b"}, 2, sortedOrder, single)
-		hdr := src.HeaderResult
-		src.HeaderResult = NewHeader(hdr.Fields,
-			append(slices.Clone(hdr.Columns), "tishared", "tix", "tiy"))
-		ti := NewTempIndex(src, order, testTran{})
-		ti.th = th
-		ti.makeIndex() // not setting ti.iter so matches doesn't use ruleIter
-		src.Rewind()
-		x := src.Get(th, Next)
-		y := src.Get(th, Next)
-		key := func(row Row) []string {
-			return []string{row.GetRawVal(ti.header, "tix", th, nil),
-				row.GetRawVal(ti.header, "tiy", th, nil)}
+	assert.T(t).This(n).Is(nrows)
+}
+
+// TestTempIndexRuleThread checks that rules are evaluated
+// by the thread that is using the query, not by the sortlist worker.
+func TestTempIndexRuleThread(t *testing.T) {
+	old := MakeSuTran
+	defer func() { MakeSuTran = old }()
+	MakeSuTran = func(QueryTran) *SuTran { return nil }
+	const nrows = 5000 // more than one sort block
+	th := &Thread{}
+	var calls, wrong atomic.Int32 // atomic in case it is the worker
+	Global.TestDef("Rule_tith", &SuBuiltin{ParamSpec: ParamSpec0,
+		Fn: func(th2 *Thread, _ []Value) Value {
+			calls.Add(1)
+			if th2 != th {
+				wrong.Add(1)
+			}
+			return IntVal(int(calls.Load()) % 100)
+		}})
+	val := func(i int) Record {
+		var rb RecordBuilder
+		return rb.Add(IntVal(i)).Add(IntVal(i % 100)).Build()
+	}
+	key := func(i int) Record {
+		var rb RecordBuilder
+		return rb.Add(IntVal(i)).Build()
+	}
+	test := func(fields [][]string, nrules int, fn func(i int) Row) {
+		t.Helper()
+		assert := assert.T(t)
+		calls.Store(0)
+		rows := make([]Row, nrows)
+		for i := range rows {
+			rows[i] = fn(i)
 		}
-		k := key(y)
-		assert.This(calls(func() { assert.That(ti.less(th, x, y)) })).Is(2)
-		assert.This(calls(func() { assert.That(ti.less2(th, x, k)) })).Is(1)
-		assert.This(calls(func() { assert.That(ti.matches(y, k)) })).Is(1)
+		hdr := NewHeader(fields, []string{"b", "tith"})
+		ti := NewTempIndex(&rowsSource{rows: rows, QueryMock: &QueryMock{
+			ColumnsResult: hdr.Columns,
+			HeaderResult:  hdr,
+			KeysResult:    [][]string{{"b"}},
+			FixedResult:   Fixed{},
+			NrowsN:        nrows,
+			NrowsP:        nrows,
+			RowSizeResult: 16,
+		}}, []string{"tith", "b"}, testTran{})
+		seen := make([]bool, nrows)
+		n := 0
+		for row := ti.Get(th, Next); !row.Eof(); row = ti.Get(th, Next) {
+			seen[ToInt(row.GetVal(hdr, "b", th, nil))] = true
+			n++
+		}
+		assert.This(n).Is(nrows)
+		assert.That(!slices.Contains(seen, false))
+		assert.This(wrong.Load()).Is(0)
+		// may be one extra to detect that a rule is required
+		assert.That(int(calls.Load()) == nrules || int(calls.Load()) == nrules+1)
 	}
+	// always a rule
+	test([][]string{{"b"}}, nrows, func(i int) Row { return NewRow(key(i)) })
+	// always stored
+	test([][]string{{"b", "tith"}}, 0, func(i int) Row { return NewRow(val(i)) })
+	// a union with tith stored in one source and a rule in the other
+	for _, nstored := range []int{0, 1, 4500, nrows - 1, nrows} {
+		test([][]string{{"b", "tith"}, {"b"}}, nrows-nstored, func(i int) Row {
+			if i < nstored {
+				return JoinRows(NewRow(val(i)), NilsRow(1))
+			}
+			return JoinRows(NilsRow(1), NewRow(key(i)))
+		})
+	}
+	// a union where the sources only differ past maxNilRecs
+	fields := make([][]string, maxNilRecs, maxNilRecs+2)
+	for i := range fields {
+		fields[i] = []string{"x"}
+	}
+	fields = append(fields, []string{"b", "tith"}, []string{"b"})
+	test(fields, nrows/2, func(i int) Row {
+		nils := NilsRow(maxNilRecs)
+		if i < nrows/2 {
+			return JoinRows(nils, JoinRows(NewRow(val(i)), NilsRow(1)))
+		}
+		return JoinRows(nils, JoinRows(NilsRow(1), NewRow(key(i))))
+	})
+	// a leftjoin with tith from the second source
+	test([][]string{{"b"}, {"b", "tith"}}, nrows/10, func(i int) Row {
+		if i%10 != 9 {
+			return JoinRows(NewRow(key(i)), NewRow(val(i)))
+		}
+		return JoinRows(NewRow(key(i)), NilsRow(1))
+	})
 }
 
 // orderKind is the order in which mockSource generates rows (a, b).

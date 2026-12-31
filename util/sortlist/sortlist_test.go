@@ -776,25 +776,6 @@ func TestAbort(t *testing.T) {
 	b.Abort()
 }
 
-func TestBeforeWorker(t *testing.T) {
-	test := func(n int, expected int) {
-		t.Helper()
-		calls := 0
-		b := NewSorting(z, lt)
-		b.BeforeWorker = func() { calls++ }
-		for i := n; i > 0; i-- {
-			b.Add(i)
-		}
-		listInorder(b.Finish(), n, z, lt)
-		assert.T(t).This(calls).Is(expected)
-	}
-	test(0, 0)
-	test(1, 0)
-	test(blockSize-1, 0)
-	test(blockSize, 1)
-	test(3*blockSize+7, 1)
-}
-
 func TestBeforeSort(t *testing.T) {
 	type val struct{ n, neg int }
 	for _, n := range []int{0, 1, blockSize - 1, blockSize, blockSize + 1,

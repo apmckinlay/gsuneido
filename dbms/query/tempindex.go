@@ -147,9 +147,8 @@ func (ti *TempIndex) matches(row Row, key []string) bool {
 	if it, ok := ti.iter.(ruleIter); ok {
 		return it.matches(key)
 	}
-	var rec *SuRecord
 	for i, val := range key {
-		if ti.orderVal(ti.th, row, i, &rec) != val {
+		if ti.orderVal(nil, row, i, nil) != val {
 			return false
 		}
 	}
@@ -203,13 +202,22 @@ func (ti *TempIndex) makeIndex() rowIter {
 	ti.header = ti.source.Header().Dup()
 	ti.orderAt = ti.header.FieldsAt(ti.order)
 	row := ti.source.Get(ti.th, Next)
-	if vals, ok := ti.ruleVals(row); ok {
-		return ti.ruled(row, vals)
+	vals, rules := ti.ruleVals(ti.header, row)
+	// multi can't check for rules if there are too many records for nilRecs
+	tooMany := len(ti.header.Fields) > maxNilRecs && len(ti.order) > 0
+	if !rules && !tooMany {
+		if len(ti.header.Fields) == 1 {
+			return ti.single(row)
+		}
+		if iter := ti.multi(row); iter != nil {
+			return iter
+		}
+		// a later row required a rule, so start over
+		ti.source.Rewind()
+		row = ti.source.Get(ti.th, Next)
+		vals, _ = ti.ruleVals(ti.header, row)
 	}
-	if len(ti.header.Fields) == 1 {
-		return ti.single(row)
-	}
-	return ti.multi(row)
+	return ti.ruled(row, vals)
 }
 
 // warnLarge is called for each row by single, multi, and ruled.
@@ -256,19 +264,12 @@ func singleRow(p *byte) Row {
 }
 
 func (ti *TempIndex) single(row Row) rowIter {
-	th2 := ti.th
-	defer func() {
-		if th2 != ti.th {
-			th2.Close()
-		}
-	}()
 	b := sortlist.NewSorting(
 		func(p *byte) bool { return p == nil },
 		func(x, y *byte) bool {
-			return ti.less(th2, singleRow(x), singleRow(y))
+			return ti.less(singleRow(x), singleRow(y))
 		})
-	b.BeforeWorker = func() { th2 = ti.th.NewChild() }
-	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
+	defer b.Abort() // end the worker if source.Get panics
 	nrows := 0
 	for ; !row.Eof(); row = ti.source.Get(ti.th, Next) {
 		b.Add(row.Ptrs.Get(0))
@@ -276,23 +277,22 @@ func (ti *TempIndex) single(row Row) rowIter {
 		warnLarge(nrows)
 	}
 	logLarge(nrows)
-	// NOTE: the closure captures ti not ti.th
 	lt := func(p *byte, key []string) bool {
-		return ti.less2(ti.th, singleRow(p), key)
+		return ti.less2(singleRow(p), key)
 	}
 	return singleIter{b.Finish().Iter(lt)}
 }
 
 // less is used for building.
 // It calls GetRawAt directly because that is faster than going through orderVal.
-func (ti *TempIndex) less(th *Thread, xrow, yrow Row) bool {
-	var xrec, yrec *SuRecord
+// It does not handle rules, see ruled.
+func (ti *TempIndex) less(xrow, yrow Row) bool {
 	for i, at := range ti.orderAt {
 		x, xok := xrow.GetRawAt(at)
 		y, yok := yrow.GetRawAt(at)
 		if !xok || !yok {
-			x = ti.orderVal(th, xrow, i, &xrec)
-			y = ti.orderVal(th, yrow, i, &yrec)
+			x = ti.orderVal(nil, xrow, i, nil)
+			y = ti.orderVal(nil, yrow, i, nil)
 		}
 		if x != y {
 			return x < y
@@ -301,14 +301,13 @@ func (ti *TempIndex) less(th *Thread, xrow, yrow Row) bool {
 	return false
 }
 
-// less2 is used for Seek
-func (ti *TempIndex) less2(th *Thread, row Row, key []string) bool {
-	var rec *SuRecord
+// less2 is used for Seek. Like less, it does not handle rules.
+func (ti *TempIndex) less2(row Row, key []string) bool {
 	for i, y := range key {
 		if i >= len(ti.order) {
 			return true
 		}
-		if x := ti.orderVal(th, row, i, &rec); x != y {
+		if x := ti.orderVal(nil, row, i, nil); x != y {
 			return x < y
 		}
 	}
@@ -319,6 +318,7 @@ func (ti *TempIndex) less2(th *Thread, row Row, key []string) bool {
 // Stored fields use the location from makeIndex.
 // rec is shared by the columns of a row so that if several of them are rules,
 // any rules they have in common are only evaluated once.
+// If th is nil then rules are not evaluated, and rec is not used.
 func (ti *TempIndex) orderVal(th *Thread, row Row, i int, rec **SuRecord) string {
 	if x, ok := row.GetRawAt(ti.orderAt[i]); ok {
 		return x
@@ -378,13 +378,10 @@ func keyHead(s string) uint64 {
 	return binary.BigEndian.Uint64(buf[:])
 }
 
+// multi returns nil if it finds a row that requires evaluating a rule.
+// The first row did not (see makeIndex) but with union or leftjoin
+// a column can be stored in some rows and a rule in others.
 func (ti *TempIndex) multi(row Row) rowIter {
-	th2 := ti.th
-	defer func() {
-		if th2 != ti.th {
-			th2.Close()
-		}
-	}()
 	recSizer := multi.NewSizer[byte](len(ti.header.Fields))
 	toRow := func(x multiRow) Row {
 		return Row{Ptrs: recSizer.Sized(x.recs)}
@@ -395,35 +392,63 @@ func (ti *TempIndex) multi(row Row) rowIter {
 			if x.head != y.head {
 				return x.head < y.head
 			}
-			return ti.less(th2, toRow(x), toRow(y))
+			return ti.less(toRow(x), toRow(y))
 		})
-	b.BeforeWorker = func() { th2 = ti.th.NewChild() }
-	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
+	defer b.Abort() // end the worker if source.Get panics
 	if len(ti.order) > 0 {
 		b.BeforeSort = func(block []multiRow) {
 			for i := range block {
-				var rec *SuRecord
-				block[i].head = keyHead(ti.orderVal(th2, toRow(block[i]), 0, &rec))
+				block[i].head = keyHead(ti.orderVal(nil, toRow(block[i]), 0, nil))
 			}
 		}
 	}
 	nrows := 0
+	prev := nilRecs(row)
+	checked := []uint64{prev}
 	for ; !row.Eof(); row = ti.source.Get(ti.th, Next) {
+		// rows with the same nil records are from the same sources
+		// so only one of them needs to be checked for rules
+		if nils := nilRecs(row); nils != prev {
+			prev = nils
+			if !slices.Contains(checked, nils) {
+				// Dup because the worker may be using ti.header
+				// and Header has a cache that is not thread safe
+				if _, rules := ti.ruleVals(ti.header.Dup(), row); rules {
+					return nil
+				}
+				checked = append(checked, nils)
+			}
+		}
 		b.Add(multiRow{recs: recSizer.Unsize(row.Ptrs)}) // head is set by BeforeSort
 		nrows++
 		warnLarge(nrows)
 	}
 	logLarge(nrows)
-	// NOTE: the closure captures ti not ti.th
 	lt := func(x multiRow, key []string) bool {
 		if len(ti.order) > 0 && len(key) > 0 {
 			if kh := keyHead(key[0]); x.head != kh {
 				return x.head < kh
 			}
 		}
-		return ti.less2(ti.th, toRow(x), key)
+		return ti.less2(toRow(x), key)
 	}
 	return multiIter{iter: b.Finish().Iter(lt), recSizer: recSizer}
+}
+
+// maxNilRecs is the maximum number of records per row that nilRecs can handle
+const maxNilRecs = 64
+
+// nilRecs returns a bit set of which records in a row are nil.
+// Union and leftjoin use nil records for the source a row did not come from.
+// It ignores records past maxNilRecs, see makeIndex.
+func nilRecs(row Row) uint64 {
+	nils := uint64(0)
+	for i := range row.Len() {
+		if row.Ptrs.Get(i) == nil {
+			nils |= 1 << i
+		}
+	}
+	return nils
 }
 
 func (it multiIter) Seek(key []string) Row {
@@ -455,6 +480,11 @@ func (it multiIter) get() Row {
 // ruled is when the order includes rules, for one or more records.
 // Rules can be slow (e.g. do queries) so we evaluate them once per row
 // and keep the values, instead of evaluating them for every comparison.
+//
+// They are evaluated by the caller's thread, as the rows are read,
+// not by the sortlist worker, because rules can depend on the thread
+// e.g. dynamic variables or Database.SessionId.
+// Also, rules can do queries, and a transaction is not thread safe.
 
 // ruleRow is what ruled stores in the sortlist.
 type ruleRow struct {
@@ -475,17 +505,15 @@ type ruleIter struct {
 // and whether getting them required evaluating a rule.
 // This is checked with an actual row, rather than just the header,
 // to handle PackForward.
-//
-// If only some of the rows from a union require a rule, and the first one
-// does not, then the rule will be evaluated by the comparisons.
-func (ti *TempIndex) ruleVals(row Row) ([]string, bool) {
+// It only uses the hdr it is passed, not ti.header, see multi.
+func (ti *TempIndex) ruleVals(hdr *Header, row Row) ([]string, bool) {
 	if row.Eof() {
 		return nil, false
 	}
 	var rec *SuRecord
 	vals := make([]string, len(ti.order))
-	for i := range vals {
-		vals[i] = ti.orderVal(ti.th, row, i, &rec)
+	for i, col := range ti.order {
+		vals[i] = row.GetRawValRec(hdr, col, ti.th, ti.st, &rec)
 	}
 	return vals, rec != nil
 }
@@ -493,12 +521,6 @@ func (ti *TempIndex) ruleVals(row Row) ([]string, bool) {
 // ruled is passed the first row and its order values (from ruleVals)
 // so that its rules are not evaluated again.
 func (ti *TempIndex) ruled(row Row, vals []string) rowIter {
-	th2 := ti.th
-	defer func() {
-		if th2 != ti.th {
-			th2.Close()
-		}
-	}()
 	recSizer := multi.NewSizer[byte](len(ti.header.Fields))
 	nvals := len(ti.order)
 	valSizer := slc.NewSizer[string](nvals)
@@ -510,28 +532,28 @@ func (ti *TempIndex) ruled(row Row, vals []string) rowIter {
 			}
 			return slices.Compare(x.values(valSizer), y.values(valSizer)) < 0
 		})
-	b.BeforeWorker = func() { th2 = ti.th.NewChild() }
-	defer b.Abort() // end the worker if source.Get panics (before th2.Close)
+	defer b.Abort() // end the worker if source.Get or a rule panics
 	b.BeforeSort = func(block []ruleRow) {
-		all := make([]string, nvals*len(block)) // one allocation per block
 		for i := range block {
-			x := &block[i]
-			if x.vals.IsNil() { // not the first row
-				x.vals = valSizer.Unsize(all[i*nvals : (i+1)*nvals])
-				var rec *SuRecord
-				for j, vals := 0, x.values(valSizer); j < nvals; j++ {
-					vals[j] = ti.orderVal(th2, x.row(recSizer), j, &rec)
-				}
-			}
-			x.head = keyHead(x.values(valSizer)[0])
+			block[i].head = keyHead(block[i].values(valSizer)[0])
 		}
 	}
-	first := valSizer.Unsize(vals)
+	const maxChunk = 256 // rows
+	var space []string   // for vals, to reduce the number of allocations
 	nrows := 0
 	for ; !row.Eof(); row = ti.source.Get(ti.th, Next) {
-		// head and the rest of the vals are set by BeforeSort
-		b.Add(ruleRow{recs: recSizer.Unsize(row.Ptrs), vals: first})
-		first = slc.Unsized[string]{}
+		if nrows > 0 { // not the first row
+			if len(space) == 0 {
+				space = make([]string, nvals*min(nrows, maxChunk))
+			}
+			vals, space = space[:nvals:nvals], space[nvals:]
+			var rec *SuRecord
+			for i := range vals {
+				vals[i] = ti.orderVal(ti.th, row, i, &rec)
+			}
+		}
+		// head is set by BeforeSort
+		b.Add(ruleRow{recs: recSizer.Unsize(row.Ptrs), vals: valSizer.Unsize(vals)})
 		nrows++
 		warnLarge(nrows)
 	}
