@@ -648,7 +648,7 @@ func (r *SuRecord) getIfPresent(th *Thread, keyval Value) Value {
 			}
 		}
 		if result == nil || r.invalid[key] {
-			if x := r.getSpecial(key); x != nil {
+			if x := r.getSpecial(th, key); x != nil {
 				result = x
 			} else if x = r.callRule(th, key); x != nil {
 				result = x
@@ -659,6 +659,9 @@ func (r *SuRecord) getIfPresent(th *Thread, keyval Value) Value {
 }
 
 func (r *SuRecord) getFromRow(key string) Value {
+	if strings.HasSuffix(key, "_lower!") {
+		return nil // see getSpecial, the base field may have been modified
+	}
 	if raw := r.row.GetRaw(r.hdr, key); raw != "" {
 		if name, ok := PackedForward(raw); ok {
 			r.attachRule(key, r.fwdRule(key, name))
@@ -667,7 +670,7 @@ func (r *SuRecord) getFromRow(key string) Value {
 		val := Unpack(raw)
 		// only cache what toObject would, otherwise reading adds a member
 		if !r.ob.readonly && key != "-" &&
-			!strings.HasSuffix(key, "_deps") && !strings.HasSuffix(key, "_lower!") {
+			!strings.HasSuffix(key, "_deps") {
 			r.cache(StrVal(key), val)
 		}
 		return val
@@ -699,7 +702,7 @@ func (r *SuRecord) deps(th *Thread, key string) {
 		}
 	}
 	if result == nil || r.invalid[key] {
-		if x := r.getSpecial(key); x == nil {
+		if x := r.getSpecial(th, key); x == nil {
 			r.callRule(th, key)
 		}
 	}
@@ -736,6 +739,8 @@ func (r *SuRecord) getPacked(th *Thread, key string) string {
 }
 
 func (r *SuRecord) addDependent(from, to string) {
+	// foo_lower! is not modified itself, it changes when foo does
+	to = strings.TrimSuffix(to, "_lower!")
 	if from == to {
 		return
 	}
@@ -745,10 +750,10 @@ func (r *SuRecord) addDependent(from, to string) {
 }
 
 // getSpecial handles _lower!
-func (r *SuRecord) getSpecial(key string) Value {
+func (r *SuRecord) getSpecial(th *Thread, key string) Value {
 	if strings.HasSuffix(key, "_lower!") {
 		basekey := key[0 : len(key)-7]
-		if val := r.getIfPresent(nil, StrVal(basekey)); val != nil {
+		if val := r.getIfPresent(th, StrVal(basekey)); val != nil {
 			if vs, ok := val.ToStr(); ok {
 				val = StrVal(str.ToLower(vs))
 			}

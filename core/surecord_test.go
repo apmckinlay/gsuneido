@@ -307,3 +307,57 @@ func TestEmptyObject_concurrent(t *testing.T) {
 	wg.Wait()
 	assert.T(t).This(EmptyObject.Size()).Is(0)
 }
+
+func TestSuRecord_lower(t *testing.T) {
+	th := &Thread{}
+	rule := func(fn func(th *Thread, this Value) Value) Value {
+		return &SuBuiltinMethodRaw{Fn: func(th *Thread, _ *ArgSpec, this Value, _ []Value) Value {
+			return fn(th, this)
+		}}
+	}
+	get := func(field string) Value {
+		return rule(func(th *Thread, this Value) Value {
+			return this.Get(th, SuStr(field))
+		})
+	}
+	flds := []string{"foo", "x"}
+	hdr := NewHeader([][]string{flds}, append(flds, "foo_lower!"))
+	row := NewRow(new(RecordBuilder).Add(SuStr("Abc")).Add(SuStr("x")).Build())
+	fromRow := func() *SuRecord { return SuRecordFromRow(row, hdr, "", nil, 0) }
+	fromOb := func() *SuRecord {
+		r := &SuRecord{}
+		r.Set(SuStr("foo"), SuStr("Abc"))
+		return r
+	}
+	for _, newRec := range []func() *SuRecord{fromRow, fromOb} {
+		// a rule using foo_lower! is updated when foo changes
+		r := newRec()
+		r.AttachRule(SuStr("bar"), get("foo_lower!"))
+		assert.T(t).This(r.Get(th, SuStr("bar"))).Is(SuStr("abc"))
+		assert.T(t).This(r.GetDeps("bar")).Is(SuStr("foo"))
+		r.Put(th, SuStr("foo"), SuStr("DEF"))
+		assert.T(t).This(r.Get(th, SuStr("bar"))).Is(SuStr("def"))
+		assert.T(t).This(r.Get(th, SuStr("foo_lower!"))).Is(SuStr("def"))
+	}
+
+	// foo_lower! when foo itself is from a rule
+	r := &SuRecord{}
+	r.Set(SuStr("x"), SuStr("Abc"))
+	r.AttachRule(SuStr("foo"), get("x"))
+	r.AttachRule(SuStr("bar"), get("foo_lower!"))
+	assert.T(t).This(r.Get(th, SuStr("foo_lower!"))).Is(SuStr("abc"))
+	assert.T(t).This(r.Get(th, SuStr("bar"))).Is(SuStr("abc"))
+	r.Put(th, SuStr("x"), SuStr("DEF"))
+	assert.T(t).This(r.Get(th, SuStr("bar"))).Is(SuStr("def"))
+	r.Put(th, SuStr("x"), SuStr("GHI"))
+	assert.T(t).This(r.Get(th, SuStr("foo_lower!"))).Is(SuStr("ghi"))
+
+	// a rule for foo that uses foo_lower! does not loop
+	r = &SuRecord{}
+	r.AttachRule(SuStr("foo"), rule(func(th *Thread, this Value) Value {
+		assert.T(t).That(this.Get(th, SuStr("foo_lower!")) == nil)
+		return SuStr("Foo")
+	}))
+	assert.T(t).This(r.Get(th, SuStr("foo_lower!"))).Is(SuStr("foo"))
+	assert.T(t).This(r.GetDeps("foo")).Is(EmptyStr)
+}
