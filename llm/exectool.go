@@ -158,9 +158,15 @@ func (pc *printCapture) String() string {
 
 // capturePrint gives th its own copy of the Suneido object
 // with a Print that captures the output.
+// It is a shallow copy so the code sees the session's context.
+// This means changes to nested objects do affect the session.
 func capturePrint(th *core.Thread) *printCapture {
 	pc := &printCapture{}
-	suneido := core.Suneido.Clone()
+	suneido := th.Suneido.Load() // from Thread.NewSuneidoGlobal
+	if suneido == nil {
+		suneido = core.Suneido
+	}
+	suneido = suneido.Clone()
 	suneido.Set(core.StrVal("Print"), &core.SuBuiltin1{
 		Fn: func(s core.Value) core.Value {
 			pc.mu.Lock()

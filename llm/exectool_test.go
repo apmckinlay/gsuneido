@@ -4,6 +4,7 @@
 package llm
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -148,4 +149,31 @@ func TestCheckTool(t *testing.T) {
 		assert.That(strings.Contains(result.Warnings[0], "@line:1"))
 		assert.That(strings.Contains(result.Warnings[1], "@line:2"))
 	}
+}
+
+// TestExecToolSuneido tests that the tool uses a copy of the session's
+// Suneido object, if it has its own (from Thread.NewSuneidoGlobal)
+func TestExecToolSuneido(t *testing.T) {
+	assert := assert.T(t)
+	defer core.Suneido.Delete(nil, core.SuStr("ExecToolTest"))
+	core.Suneido.Set(core.SuStr("ExecToolTest"), core.SuStr("global"))
+	run := func(ctx context.Context, expected string) {
+		t.Helper()
+		result, err := execTool(ctx, `x = Suneido.ExecToolTest
+			Suneido.ExecToolTest = "changed"
+			return x`, false)
+		assert.This(err).Is(nil)
+		assert.This(result.Results[0].Value).Is(expected)
+	}
+	run(testToolContext(nil), `"global"`)
+	assert.This(core.Suneido.Get(nil, core.SuStr("ExecToolTest"))).
+		Is(core.SuStr("global"))
+
+	ctx := testToolContext(nil)
+	own := &core.SuneidoObject{}
+	own.Set(core.SuStr("ExecToolTest"), core.SuStr("own"))
+	ctx.Value(toolThreadKey{}).(*core.Thread).Suneido.Store(own)
+	run(ctx, `"own"`)
+	assert.This(own.Get(nil, core.SuStr("ExecToolTest"))).Is(core.SuStr("own"))
+	assert.This(own.Get(nil, core.SuStr("Print"))).Is(nil)
 }
