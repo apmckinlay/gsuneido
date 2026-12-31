@@ -5,7 +5,6 @@ package builtin
 
 import (
 	"fmt"
-	"log"
 	"path/filepath"
 
 	. "github.com/apmckinlay/gsuneido/core"
@@ -38,7 +37,7 @@ func AiAgent(th *Thread, args []Value) Value {
 		th:       t2,
 		callback: callback,
 		agent: llm.NewAgent(th, baseURL, apiKey, model, prompt,
-			outputCallback(t2, callback), newSandbox()),
+			requestCallback(t2, callback), newSandbox()),
 	}
 	return a
 }
@@ -77,14 +76,28 @@ func (a *suAgent) SetConcurrent() {
 	// ok since immutable
 }
 
-func outputCallback(th *Thread, callback Value) func(what, data string, approval *llm.ToolApproval) {
+// requestCallback is used by requests, which run on their own goroutine.
+// It logs errors from the callback and continues
+// because there is no caller to handle them, so a panic would exit.
+func requestCallback(th *Thread, callback Value) llm.OutFn {
+	fn := outputCallback(th, callback)
 	return func(what, data string, approval *llm.ToolApproval) {
+		st := th.GetState()
 		defer func() {
-			if err := recover(); err != nil {
-				log.Println("ERROR: agent callback: ", err)
-				panic(err)
+			if e := recover(); e != nil {
+				LogUncaught(th, "AiAgent callback", e)
+				th.RestoreState(st)
+				if approval != nil {
+					approval.Deny("") // otherwise it could wait forever
+				}
 			}
 		}()
+		fn(what, data, approval)
+	}
+}
+
+func outputCallback(th *Thread, callback Value) llm.OutFn {
+	return func(what, data string, approval *llm.ToolApproval) {
 		if approval == nil {
 			th.Call(callback, StrVal(what), StrVal(data))
 			return
@@ -251,7 +264,7 @@ var _ = method(agent_Close, "() :void")
 
 func agent_Close(this Value) Value {
 	a := this.(*suAgent)
-	a.agent.Interrupt()
-	a.th.Close()
+	// the callback may still be using the thread, so don't close it till after
+	a.agent.Close(a.th.Close)
 	return nil
 }

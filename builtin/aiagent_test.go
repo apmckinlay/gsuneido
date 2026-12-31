@@ -7,11 +7,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -327,4 +330,135 @@ func TestAgentSandbox(t *testing.T) {
 		wait(complete, "the request to complete")
 		finishAgent(t, agent.agent)
 	})
+}
+
+// TestAgentClose checks that the callback can still use the database
+// when it's called after Close, and that its connection is closed after that.
+func TestAgentClose(t *testing.T) {
+	assert := assert.T(t)
+	t.Chdir(t.TempDir()) // for conversation logs
+	started := make(chan struct{}, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body) // required to detect disconnect
+		started <- struct{}{}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	db := closeDbms{open: new(atomic.Int32)}
+	th := &Thread{}
+	th.SetDbms(db)
+	calls := make(chan string, 10)
+	callback := &SuBuiltinRaw{
+		Fn: func(th *Thread, _ *ArgSpec, args []Value) Value {
+			th.Dbms().(closeDbms).use()
+			calls <- ToStr(args[0]) + " " + ToStr(args[1])
+			return nil
+		},
+		BuiltinParams: BuiltinParams{ParamSpec: ParamSpecAt}}
+	// next has a timeout because if the callback fails it doesn't send
+	next := func() string {
+		t.Helper()
+		select {
+		case s := <-calls:
+			return s
+		case <-time.After(5 * time.Second):
+			t.Fatal("callback was not called, or failed (see log)")
+			return ""
+		}
+	}
+	newAgent := func() *suAgent {
+		a := AiAgent(th, []Value{SuStr(server.URL), EmptyStr, SuStr("model"),
+			callback, EmptyStr}).(*suAgent)
+		assert.This(next()).Is("model ")
+		return a
+	}
+	base := db.open.Load()
+
+	// no request in progress, closes immediately
+	a := newAgent()
+	agentConns := db.open.Load() - base
+	agent_Close(a)
+	assert.This(db.open.Load() - base).Is(agentConns - 1)
+
+	// request in progress
+	base = db.open.Load()
+	a = newAgent()
+	agent_Input(th, a, []Value{SuStr("hello"), SuObjectOf()})
+	assert.This(next()).Is("effort default")
+	<-started
+	agent_Close(a)
+	assert.That(strings.HasPrefix(next(), "output ERROR:"))
+	assert.This(next()).Is("complete ")
+	finishAgent(t, a.agent)
+	for range 500 { // closed slightly after the request ends
+		if db.open.Load()-base == agentConns-1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	assert.This(db.open.Load() - base).Is(agentConns - 1)
+}
+
+// closeDbms counts the open connections.
+// Like DbmsClient it can't be used after it is closed.
+type closeDbms struct {
+	IDbms
+	open   *atomic.Int32
+	closed *atomic.Bool
+}
+
+func (d closeDbms) New() IDbms {
+	d.open.Add(1)
+	return closeDbms{open: d.open, closed: new(atomic.Bool)}
+}
+
+func (d closeDbms) CloseConn() {
+	d.open.Add(-1)
+	d.closed.Store(true)
+}
+
+func (d closeDbms) use() {
+	if d.closed != nil && d.closed.Load() {
+		panic("use of closed connection")
+	}
+}
+
+// TestAgentCallbackError checks that errors in the callback are logged
+// and the request continues.
+func TestAgentCallbackError(t *testing.T) {
+	assert := assert.T(t)
+	t.Chdir(t.TempDir()) // for conversation logs
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"reply\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	complete := make(chan struct{}, 1)
+	defer Global.TestDef("AgentTestComplete", nil)
+	Global.TestDef("AgentTestComplete", &SuBuiltin0{Fn: func() Value {
+		complete <- struct{}{}
+		return nil
+	}})
+	th := &Thread{}
+	callback := compile.Constant(`function (what, data) {
+		if what is 'complete'
+			AgentTestComplete()
+		if what is 'output'
+			throw "bad " $ data
+		}`)
+	a := AiAgent(th, []Value{SuStr(server.URL), EmptyStr, SuStr("model"),
+		callback, EmptyStr}).(*suAgent)
+	defer agent_Close(a)
+	agent_Input(th, a, []Value{SuStr("hello"), SuObjectOf()})
+	select {
+	case <-complete:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request did not complete")
+	}
+	finishAgent(t, a.agent)
+	assert.That(strings.Contains(logged.String(),
+		`uncaught in AiAgent callback: "bad reply"`))
 }

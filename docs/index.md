@@ -514,7 +514,7 @@ The client uses the OpenAI compatible chat completions interface, with streaming
 
 The interface is stateless, so each request sends the prompt, the conversation so far, and the tool definitions. (Old reasoning is left out, and old attachments are dropped if they get too large.) If the response has tool calls, the agent runs them, adds the results to the conversation, and sends it again. This repeats until there is a response with no tool calls. Tool calls are run one at a time, in order.
 
-A request runs on its own goroutine so that the user interface isn't blocked. This means the output callback is **not** called on the thread that created the agent. AiAgentControl queues the output and uses Defer to get back to the GUI thread. Only one request can be in progress at a time. Interrupt stops the request, and anything waiting for approval, but it does not stop Suneido code that a tool is already running.
+A request runs on its own goroutine so that the user interface isn't blocked. This means the output callback is **not** called on the thread that created the agent. AiAgentControl queues the output and uses Defer to get back to the GUI thread. Only one request can be in progress at a time. Interrupt stops the request, and anything waiting for approval, but it does not stop Suneido code that a tool is already running. Close also stops the request, but the callback can still be called until the request ends, so its thread is not closed till then. A closed agent can't be used for further requests. Errors in the callback are logged and the request continues.
 
 Conversations are logged to markdown files in the .ai directory. The log is also the saved format. LoadConversation parses a log to continue the conversation.
 

@@ -155,6 +155,66 @@ func TestAgentInterruptImmediately(t *testing.T) {
 	}
 }
 
+// TestAgentCloseRejectsRequests checks that nothing can start after Close,
+// both while the last request is finishing, and after the agent is closed.
+func TestAgentCloseRejectsRequests(t *testing.T) {
+	assert := assert.T(t)
+	oldDir := aiDir
+	aiDir = t.TempDir()
+	defer func() { aiDir = oldDir }()
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "conversation.md")
+	assert.This(os.WriteFile(path, []byte("## {{ User }}\n\nhello\n\n"), 0600)).Is(nil)
+	rejects := func(agent *Agent) {
+		t.Helper()
+		assert.This(func() { agent.Input("hello") }).Panics("agent is closed")
+		assert.This(func() {
+			agent.LoadConversation(path, func(string, string, *ToolApproval) {
+				t.Error("callback after Close")
+			})
+		}).Panics("agent is closed")
+		agent.Close(func() { t.Error("closed more than once") })
+	}
+
+	// idle
+	agent := &Agent{client: NewOpenAIClient(server.URL, ""),
+		outfn: func(string, string, *ToolApproval) { t.Error("callback after Close") }}
+	nclosed := 0
+	agent.Close(func() { nclosed++ })
+	assert.This(nclosed).Is(1)
+	rejects(agent)
+
+	// request in progress, held in the callback
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	closed := make(chan struct{})
+	agent = &Agent{client: NewOpenAIClient(server.URL, ""),
+		outfn: func(what, _ string, _ *ToolApproval) {
+			if what == "effort" {
+				close(started)
+				<-finish
+			}
+		}}
+	agent.Input("hello")
+	<-started
+	agent.Close(func() { close(closed) })
+	rejects(agent)
+	select {
+	case <-closed:
+		t.Error("closed before the request ended")
+	default:
+	}
+	close(finish)
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("close did not finish")
+	}
+	rejects(agent)
+	agent.closeLogFile()
+}
+
 func TestAgentStreamedPDFOutput(t *testing.T) {
 	assert := assert.T(t)
 	oldDir := aiDir

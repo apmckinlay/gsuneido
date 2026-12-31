@@ -173,9 +173,13 @@ func (agent *Agent) logWrite(s string) {
 // The current prompt is used, not the one from the file.
 // The loaded conversation is copied to a new log file and logging continues there.
 // outfn is called to restore the UI to its original state.
-// Panics if a request is in progress.
+// Panics if a request is in progress or the agent is closed.
 func (agent *Agent) LoadConversation(path string, outfn OutFn) error {
 	agent.mu.Lock()
+	if agent.closed {
+		agent.mu.Unlock()
+		panic("LoadConversation: agent is closed")
+	}
 	if agent.inProgress {
 		agent.mu.Unlock()
 		panic("LoadConversation: request in progress")
@@ -194,9 +198,7 @@ func (agent *Agent) LoadConversation(path string, outfn OutFn) error {
 
 	defer func() {
 		agent.flushThink()
-		agent.mu.Lock()
-		agent.inProgress = false
-		agent.mu.Unlock()
+		agent.done()
 	}()
 
 	return agent.parseConversation(string(data), outfn)

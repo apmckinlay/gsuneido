@@ -28,6 +28,8 @@ type Agent struct {
 	rawLogFile    *os.File
 	mu            sync.Mutex
 	inProgress    bool
+	closed        bool   // set by Close, guarded by mu
+	onClose       func() // set by Close during a request, guarded by mu
 	thinkBuf      strings.Builder
 	thinkDirty    bool
 	loadedContent string  // content from LoadConversation to copy when log is created
@@ -106,6 +108,8 @@ func (agent *Agent) resetHistory() {
 	}
 }
 
+// Input starts a request.
+// Panics if a request is in progress or the agent is closed.
 func (agent *Agent) Input(input string, attachments ...ContentPart) {
 	msg := Message{Role: "user", Content: input}
 	if len(attachments) > 0 {
@@ -116,6 +120,10 @@ func (agent *Agent) Input(input string, attachments ...ContentPart) {
 		msg.Parts = append(msg.Parts, attachments...)
 	}
 	agent.mu.Lock()
+	if agent.closed {
+		agent.mu.Unlock()
+		panic("Input: agent is closed")
+	}
 	if agent.inProgress {
 		agent.mu.Unlock()
 		panic("Input: request already in progress")
@@ -127,15 +135,50 @@ func (agent *Agent) Input(input string, attachments ...ContentPart) {
 	agent.cancel = cancel
 	agent.mu.Unlock()
 	go func() {
-		defer func() {
-			cancel()
-			agent.mu.Lock()
-			agent.cancel = nil
-			agent.inProgress = false
-			agent.mu.Unlock()
-		}()
+		defer agent.done()
+		defer cancel()
 		agent.request(ctx, msg)
 	}()
+}
+
+// done ends a request (or LoadConversation) and finishes Close if necessary
+func (agent *Agent) done() {
+	agent.mu.Lock()
+	agent.cancel = nil
+	agent.inProgress = false
+	onClose := agent.onClose
+	agent.onClose = nil
+	agent.mu.Unlock()
+	if onClose != nil {
+		onClose()
+	}
+}
+
+// Close stops the current request, if there is one,
+// and then calls fn once outfn will not be called any more.
+// It does not wait. If there is a request in progress
+// then fn is called on its goroutine when it ends.
+// After Close, Input and LoadConversation panic.
+// Closing again does nothing.
+func (agent *Agent) Close(fn func()) {
+	agent.mu.Lock()
+	if agent.closed {
+		agent.mu.Unlock()
+		return
+	}
+	// closed and cancel must be under one lock
+	// so that another request can't start in between
+	agent.closed = true
+	if agent.cancel != nil {
+		agent.cancel()
+	}
+	if agent.inProgress {
+		agent.onClose = fn
+		agent.mu.Unlock()
+		return
+	}
+	agent.mu.Unlock()
+	fn()
 }
 
 // Interrupt stops the current request.
