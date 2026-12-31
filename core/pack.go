@@ -277,6 +277,10 @@ func Unpack(s string) Value {
 	if packStrMin <= s[0] && s[0] <= packStrMax {
 		return StrVal(s) // new format string packed as itself
 	}
+	if name, ok := PackedForward(s); ok {
+		// should have been resolved, and should not be in the database
+		panic("unexpected PackForward: " + name)
+	}
 	panic("invalid pack tag " + strconv.Itoa(int(s[0])))
 }
 

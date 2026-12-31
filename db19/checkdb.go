@@ -68,9 +68,11 @@ func checkfn(full bool) func(*tableCheckers, string) {
 	return checkTable
 }
 
-// MustCheck is used by tests
+// MustCheck is used by tests.
+// It does a full check so that it unpacks all the values,
+// which also catches PackForward in the database.
 func (db *Database) MustCheck() {
-	if err := db.Check(false); err != nil {
+	if err := db.Check(true); err != nil {
 		panic(err)
 	}
 }

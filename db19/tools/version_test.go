@@ -4,7 +4,9 @@
 package tools_test
 
 import (
+	"bytes"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"testing"
@@ -198,6 +200,61 @@ func TestVersionIndexKeys(t *testing.T) {
 	assert.This(err).Is(nil)
 	check("loaded.tmp", true)
 	compact(false)
+}
+
+// TestConvertForwards checks that compact and load replace forward references,
+// which insert query used to store, when converting,
+// and build the indexes without them.
+func TestConvertForwards(t *testing.T) {
+	assert := assert.T(t)
+	t.Chdir(t.TempDir())
+	defer core.SetNewPackFormat(core.NewPackFormat())
+	defer ixkey.SetNewFormat(ixkey.NewFormat())
+	core.SetNewPackFormat(false)
+	var logged bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logged)
+
+	db, err := db19.CreateDatabase(dbName)
+	assert.This(err).Is(nil)
+	db19.StartConcur(db, 50*time.Millisecond)
+	query.DoAdminTest(db, "create dates (k, x, y) key(k) index(x)")
+	ut := db.NewUpdateTran(core.AllPerms)
+	fwd := core.PackForwardTo("rule")
+	one := core.Pack(core.One)
+	for i, vals := range [][]string{{one, one}, {fwd, one}, {one, fwd}, {fwd, fwd}} {
+		var rb core.RecordBuilder
+		rb.Add(core.IntVal(i)).AddRaw(vals[0]).AddRaw(vals[1])
+		ut.Output(nil, "dates", rb.Build())
+	}
+	ut.Commit()
+	db.Close()
+
+	check := func(op, dbfile string) {
+		t.Helper()
+		assert.This(db19.CheckDatabase(dbfile, true)).Is(nil)
+		assert.This(readRows(t, dbfile, true)).
+			Is([]string{"0 1 1 ", `1 "" 1 `, "2 1 ", "3 "})
+		for _, col := range []string{"x", "y"} {
+			assert.That(strings.Contains(logged.String(),
+				"WARNING: "+op+": dates column "+col+
+					` replaced forward references with "" in 2 records`))
+		}
+	}
+
+	_, err = tools.DumpTable(dbName, "dates", "fwd.su")
+	assert.This(err).Is(nil)
+	db, err = db19.CreateDatabaseVersion("loaded.tmp", true)
+	assert.This(err).Is(nil)
+	db19.StartConcur(db, 50*time.Millisecond)
+	_, err = tools.LoadDbTable("dates", "fwd.su", "", "", db)
+	assert.This(err).Is(nil)
+	db.Close()
+	check("load", "loaded.tmp")
+
+	_, _, _, _, err = tools.Compact(dbName, true)
+	assert.This(err).Is(nil)
+	check("compact", dbName)
 }
 
 // readRows returns the unpacked values of the dates table in key order,

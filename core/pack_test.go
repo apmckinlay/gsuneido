@@ -235,6 +235,8 @@ func TestPackNewFormat(t *testing.T) {
 		assert.T(t).This(func() { Unpack(string([]byte{byte(tag)})) }).
 			Panics("invalid pack tag")
 	}
+	assert.T(t).This(func() { Unpack(PackForwardTo("foo")) }).
+		Panics("unexpected PackForward: foo")
 }
 
 func TestPackOrder(t *testing.T) {

@@ -43,6 +43,7 @@ import (
 // newFormat selects the pack and index key formats of the new database.
 // If it differs from the source, the values in each record are converted.
 // Index keys don't need conversion because the indexes are always rebuilt.
+// Converting also replaces stored forward references, see removeForwards.
 // Compacting with newFormat false is the way to go back to the old format.
 func Compact(dbfile string, newFormat bool) (nTables, nViews int, oldSize, newSize uint64, err error) {
 	defer func() {
@@ -159,6 +160,7 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 	var off2 uint64
 	var dstbuf []byte
 	nobjects := make([]int, len(ts.Indexes))
+	nforwards := make([]int, len(ts.Columns))
 	nrows := info.Indexes[ixi].CheckBtree(func(off uint64) {
 		sum += off // addition so order doesn't matter
 		buf := src.Store.Data(off)
@@ -169,7 +171,8 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 		changed := false
 		if convert {
 			// stats and indexes must use the converted values
-			r2 := core.ConvertRecordPackFormat(rec, dst.NewFormat())
+			r2 := removeForwards(rec, nforwards)
+			r2 = core.ConvertRecordPackFormat(r2, dst.NewFormat())
 			changed = r2 != rec
 			rec = r2
 		}
@@ -202,6 +205,7 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 				ts.Indexes[i].Columns, "has objects or records in", n, "keys")
 		}
 	}
+	warnForwards("compact", ts, nforwards)
 	for i := range info.Indexes {
 		if i == ixi {
 			continue
@@ -225,6 +229,44 @@ func compactTable(state *DbState, src *Database, ts *meta.Schema, dst *Database,
 	indexes := buildIndexes(ts, list, dst, nrows, convert)
 	ti := meta.NewInfo(ts.Table, indexes, nrows, size)
 	dst.AddNewTable(ts, ti)
+}
+
+// removeForwards replaces forward references (see core.PackForward) with "".
+// They should not be in the database,
+// but insert query into table used to store them.
+// It adds to the count for each column that had one.
+// It returns the original record (no allocation) if there are none.
+func removeForwards(rec core.Record, counts []int) core.Record {
+	found := false
+	n := rec.Count()
+	for i := range n {
+		if core.PackedIsForward(rec.GetRaw(i)) {
+			found = true
+			counts[i]++
+		}
+	}
+	if !found {
+		return rec
+	}
+	var rb core.RecordBuilder
+	for i := range n {
+		raw := rec.GetRaw(i)
+		if core.PackedIsForward(raw) {
+			raw = ""
+		}
+		rb.AddRaw(raw)
+	}
+	return rb.Trim().Build()
+}
+
+// warnForwards logs the columns where removeForwards replaced values
+func warnForwards(op string, ts *meta.Schema, counts []int) {
+	for i, n := range counts {
+		if n > 0 && ts.Columns[i] != "-" {
+			log.Println("WARNING: "+op+":", ts.Table, "column", ts.Columns[i],
+				"replaced forward references with \"\" in", n, "records")
+		}
+	}
 }
 
 func compactIndex(indexes []schema.Index, nrows int, scans map[string]int) int {

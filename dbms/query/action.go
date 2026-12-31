@@ -36,7 +36,9 @@ func (a *insertRecordAction) execute(th *Thread, ut *db19.UpdateTran) int {
 
 //-------------------------------------------------------------------
 
-// NOTE: doesn't execute rules or output _deps
+// NOTE: doesn't execute rules or output _deps,
+// except for rules that are the target of an extend forward (e.g. x = rule)
+// because a PackForward must not be stored in the database.
 
 type insertQueryAction struct {
 	query Query
@@ -51,6 +53,7 @@ func (a *insertQueryAction) execute(th *Thread, ut *db19.UpdateTran) int {
 	qr, _, _ := Setup(th, a.query, ReadMode, ut)
 	hdr := qr.Header()
 	fields := ut.GetSchema(a.table).Columns
+	tran := MakeSuTran(ut)
 	n := 0
 	for row := qr.Get(th, Next); !row.Eof(); row = qr.Get(th, Next) {
 		var rb RecordBuilder
@@ -64,7 +67,11 @@ func (a *insertQueryAction) execute(th *Thread, ut *db19.UpdateTran) int {
 				}
 				rb.Add(th.Timestamp())
 			} else {
-				rb.AddRaw(row.GetRaw(hdr, f))
+				raw := row.GetRaw(hdr, f)
+				if PackedIsForward(raw) {
+					raw = row.GetRawVal(hdr, f, th, tran)
+				}
+				rb.AddRaw(raw)
 			}
 		}
 		rec := rb.Trim().Build()

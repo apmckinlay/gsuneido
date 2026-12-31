@@ -31,7 +31,7 @@ func TestLoadIndexError(t *testing.T) {
 		job := func(schema string, data []byte) *loadJob {
 			ts := &meta.Schema{Schema: query.NewAdminParser(schema).Schema()}
 			r := bufio.NewReader(bytes.NewReader(data))
-			nrecs, size, list := loadTable1(db, r, schema, false)
+			nrecs, size, list := loadTable1(db, r, schema, ts, false)
 			return &loadJob{db: db, ts: ts, nrecs: nrecs, size: size, list: list}
 		}
 		rec := (&core.RecordBuilder{}).Add(core.SuStr("duplicate")).Build()

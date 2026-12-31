@@ -85,7 +85,7 @@ func LoadDatabase(from, dbfile, privateKey, passphrase string) (
 		}
 		sch := query.NewAdminParser(schema).Schema()
 		ts := &meta.Schema{Schema: sch}
-		nrecs, size, list := loadTable1(db, r, schema, false)
+		nrecs, size, list := loadTable1(db, r, schema, ts, false)
 		if strings.HasPrefix(schema, "views ") {
 			nViews = nrecs
 			nTables--
@@ -184,7 +184,7 @@ func loadDbTable(table, from, privateKey, passphrase string,
 	ts := tableSchema(db, schema)
 	// convert if the dump's pack format differs from the database
 	convert := newFormat != db.NewFormat()
-	nrecs, size, list := loadTable1(db, r, schema, convert)
+	nrecs, size, list := loadTable1(db, r, schema, ts, convert)
 	loadTable2(db, ts, nrecs, size, list, true, convert)
 	return nrecs, nil
 }
@@ -240,8 +240,10 @@ func tableSchema(db *Database, schem string) *meta.Schema {
 }
 
 // loadTable1 reads the data.
-// If convert is true, values are converted to the database's pack format.
-func loadTable1(db *Database, r *bufio.Reader, schema string, convert bool) (
+// If convert is true, values are converted to the database's pack format
+// and stored forward references are replaced, see removeForwards.
+func loadTable1(db *Database, r *bufio.Reader, schema string, ts *meta.Schema,
+	convert bool) (
 	nrows int, size int, list *sortlist.Builder[uint64]) {
 	trace(schema)
 	if strings.HasPrefix(schema, "views ") {
@@ -250,7 +252,7 @@ func loadTable1(db *Database, r *bufio.Reader, schema string, convert bool) (
 	store := db.Store
 	list = sortlist.NewUnsorted(func(x uint64) bool { return x == 0 })
 	if convert {
-		nrows, size = readRecordsConvert(r, store, list, db.NewFormat())
+		nrows, size = readRecordsConvert(r, store, list, ts, db.NewFormat())
 	} else {
 		nrows, size = readRecords(r, store, list)
 	}
@@ -310,8 +312,10 @@ func readRecords(in *bufio.Reader, store *stor.Stor, list *slBuilder) (
 
 // readRecordsConvert is like readRecords
 // but converts values to the old or new pack format
+// and replaces forward references
 func readRecordsConvert(in *bufio.Reader, store *stor.Stor, list *slBuilder,
-	newFormat bool) (nrecs int, size int) {
+	ts *meta.Schema, newFormat bool) (nrecs int, size int) {
+	nforwards := make([]int, len(ts.Columns))
 	intbuf := make([]byte, 4)
 	var recbuf []byte
 	for { // each record
@@ -329,8 +333,9 @@ func readRecordsConvert(in *bufio.Reader, store *stor.Stor, list *slBuilder,
 		}
 		_, err = io.ReadFull(in, recbuf[:n])
 		ck(err)
-		// ConvertRecordPackFormat returns recbuf itself if there are no changes
-		rec := core.ConvertRecordPackFormat(core.Record(hacks.BStoS(recbuf[:n])), newFormat)
+		// rec is still recbuf itself if there are no changes
+		rec := removeForwards(core.Record(hacks.BStoS(recbuf[:n])), nforwards)
+		rec = core.ConvertRecordPackFormat(rec, newFormat)
 		n = len(rec)
 		off, buf := store.Alloc(n + cksum.Len)
 		copy(buf, rec)
@@ -339,6 +344,7 @@ func readRecordsConvert(in *bufio.Reader, store *stor.Stor, list *slBuilder,
 		nrecs++
 		size += n
 	}
+	warnForwards("load", ts, nforwards)
 	return nrecs, size
 }
 
