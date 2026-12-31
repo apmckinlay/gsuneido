@@ -7,6 +7,7 @@ Go implementation of Suneido (http://suneido.com).
 
 See also: [cSuneido](https://github.com/apmckinlay/csuneido), [jSuneido](https://github.com/apmckinlay/jsuneido), [suneido_tests](https://github.com/apmckinlay/suneido_tests)
 
+[Internal documentation](docs/index.md)
 [User documentation](suneidoc/Contents.md)
 
 ### Status
