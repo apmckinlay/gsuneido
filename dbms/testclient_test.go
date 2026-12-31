@@ -17,7 +17,14 @@ import (
 	"github.com/apmckinlay/gsuneido/db19/stor"
 	"github.com/apmckinlay/gsuneido/options"
 	"github.com/apmckinlay/gsuneido/util/assert"
+	"golang.org/x/time/rate"
 )
+
+func init() {
+	// Otherwise, each client connection waits up to 250 ms to Auth,
+	// which was almost all of the time for the tests in this package.
+	authLimiter.SetLimit(rate.Inf)
+}
 
 // TestTestClientCleanup checks that cleanup doesn't leave anything running.
 // If the shutdown was treated as a lost connection
@@ -103,7 +110,7 @@ func TestTestClientOverlap(t *testing.T) {
 	db19.StartConcur(db, 50*time.Millisecond)
 	defer db.Close()
 	dbmsLocal := NewDbmsLocal(db)
-	const n = 3 // small because the server limits the rate of Auth
+	const n = 3
 	var clients [n]IDbms
 	var cleanups [n]func()
 	var wg sync.WaitGroup
