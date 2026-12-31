@@ -98,6 +98,50 @@ func TestReadBuf(t *testing.T) {
 	}
 }
 
+// TestReadBufOrder checks that the reads are kept in order
+// when a scan does a lookup for each row e.g. a join, or a loop with Query1.
+// If the lookups get out of order then the checker needs many more ranges
+// and the transaction can get "too many reads".
+func TestReadBufOrder(t *testing.T) {
+	const nrows = 9000
+	key := func(i int) iface.Key { return iface.WholeKey(fmt.Sprintf("%05d", i)) }
+	var rb readBuf
+	prev := ""
+	unordered := 0
+	check := func() {
+		for _, r := range rb.take() {
+			if r.table == "inner" {
+				if r.from.String() < prev {
+					unordered++
+				}
+				prev = r.from.String()
+			}
+		}
+	}
+	db := CreateDb(stor.HeapStor(8192))
+	cc := StartCheckCo(db, mergeSink(), nil)
+	db.ck = cc
+	defer cc.pq.Put(stopPriority, 0, nil)
+	ut := db.NewUpdateTran(core.AllPerms)
+	read := func(table string, from, to iface.Key) {
+		if rb.add(table, 0, from, to) {
+			check()
+		}
+		cc.ReadRange(ut.ct, table, 0, from, to)
+	}
+	for i := range nrows {
+		read("outer", key(i), key(i+1))
+		read("inner", key(i), key(i))
+	}
+	check()
+	assert.T(t).This(unordered).Is(0)
+	assert.T(t).This(prev).Is(key(nrows - 1).String())
+	// ReadCount sends the remaining reads and returns the checker's total.
+	// The scan should be combined into one range, plus one for each lookup.
+	// Any lost reads would make this smaller, and it is -1 if the tran aborted.
+	assert.T(t).This(ut.ReadCount()).Is(1 + nrows)
+}
+
 func readBufDb(nrows int) *Database {
 	db := CreateDb(stor.HeapStor(8192))
 	StartConcur(db, 1e12)

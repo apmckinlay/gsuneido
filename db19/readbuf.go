@@ -50,8 +50,10 @@ func (rb *readBuf) add(table string, iIndex int, from, to iface.Key) bool {
 // i.e. consecutive Next's or Prev's.
 // It moves the range to the end so that active scans stay within readBufBack
 // e.g. the outer table of a join, when the inner reads are separate ranges.
-// It only moves ranges that are getting too far back, to avoid constant swapping
+// It only moves ranges that are getting too far back, to avoid constant moving
 // when a few scans are advancing together.
+// The other ranges are kept in order (not swapped) because the checker
+// needs less memory for sequential reads, and that affects "too many reads".
 func (rb *readBuf) extend(table string, iIndex int, from, to iface.Key) bool {
 	n := len(rb.reads)
 	for i := n - 1; i >= max(0, n-readBufBack); i-- {
@@ -67,7 +69,9 @@ func (rb *readBuf) extend(table string, iIndex int, from, to iface.Key) bool {
 			continue
 		}
 		if i < n-readBufBack/2 {
-			rb.reads[i], rb.reads[n-1] = rb.reads[n-1], rb.reads[i]
+			moved := *r
+			copy(rb.reads[i:], rb.reads[i+1:])
+			rb.reads[n-1] = moved
 		}
 		return true
 	}
