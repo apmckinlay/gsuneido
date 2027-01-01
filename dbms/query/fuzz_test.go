@@ -462,13 +462,37 @@ func composeFuzzSummarize(ft *FT, qs Query) Query {
 	if len(qs.Columns()) == 0 {
 		return NewSummarize(qs, "", nil, []string{""}, []string{"count"}, []string{""})
 	}
-	by, cols, ops, ons := randomSummarize(ft.rnd, qs.Columns(), qs.Indexes())
+	sumOps := allSumOps
+	if hasAverage(qs) {
+		sumOps = exactSumOps
+	}
+	by, cols, ops, ons := randomSummarize(ft.rnd, qs.Columns(), qs.Indexes(), sumOps)
 	return NewSummarize(qs, "", by, cols, ops, ons)
 }
 
-var sumOps = []string{"count", "total", "average", "min", "max"}
+// hasAverage returns true if there is a summarize average anywhere in the query
+func hasAverage(q Query) bool {
+	if su, ok := q.(*Summarize); ok && slices.Contains(su.ops, "average") {
+		return true
+	}
+	switch q := q.(type) {
+	case q2i:
+		return hasAverage(q.Source()) || hasAverage(q.Source2())
+	case q1i:
+		return hasAverage(q.Source())
+	}
+	return false
+}
 
-func randomSummarize(rnd *rand.Rand, srcCols []string, indexes [][]string) (by, cols, ops, ons []string) {
+var allSumOps = []string{"count", "total", "average", "min", "max"}
+
+// exactSumOps are used on top of an average. Averages are rounded,
+// so the last digit of their total depends on the order they are added,
+// and summarize-map and Simple produce rows in random order.
+var exactSumOps = []string{"count", "min", "max"}
+
+func randomSummarize(rnd *rand.Rand, srcCols []string, indexes [][]string,
+	sumOps []string) (by, cols, ops, ons []string) {
 	// 20% of the time, choose 'by' columns that allow sumSeq
 	if len(srcCols) > 0 && len(indexes) > 0 && rnd.IntN(5) == 0 {
 		index := random(indexes, rnd)
