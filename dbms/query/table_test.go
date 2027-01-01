@@ -141,12 +141,18 @@ func TestTableSetTran(t *testing.T) {
 
 	tr2.schema = &Schema{Columns: []string{"a", "b"},
 		Indexes: []Index{{Mode: 'k', Columns: []string{"a"}, Fields: []string{"a"}}}}
+	for range 2 { // should continue to fail
+		a.This(func() { tbl.SetTran(tr2) }).Panics("schema changed: tmp")
+		a.True(tbl.schema == tr.schema)
+		a.True(tbl.header == header)
+	}
+
+	// a different object but the same contents, e.g. from Asof
+	same := *tr.schema
+	tr2.schema = &same
 	tbl.SetTran(tr2)
-	a.This(tr2.checks).Is(2)
-	a.True(tbl.header != header)
-	a.This(tbl.header.Columns).Is([]string{"a", "b"})
-	a.This(tbl.keys).Is([][]string{{"a"}})
-	a.False(tbl.singleton)
+	a.True(tbl.schema == &same)
+	a.True(tbl.header == header)
 
 	tr2.schema = nil
 	a.This(func() { tbl.SetTran(tr2) }).Panics("nonexistent table: tmp")

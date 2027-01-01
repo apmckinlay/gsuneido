@@ -91,14 +91,22 @@ func (tbl *Table) SetTran(t QueryTran) {
 	if tbl.tran != t {
 		t.CheckPerm(tbl.name, PermRead)
 	}
+	planned := tbl.schema != nil
+	if planned && schema != tbl.schema &&
+		// Asof gives a different object even if the schema hasn't changed
+		schema.String() != tbl.schema.String() {
+		// A cursor's plan depends on the schema e.g. index positions.
+		// This must be before any updates so that retrying also fails.
+		panic("cursor: schema changed: " + tbl.name)
+	}
 	tbl.tran = t
 	// Update transactions can mutate info without changing its pointer.
 	tbl.info = t.GetInfo(tbl.name)
 	tbl.rowSiz.Set(tbl.getRowSize())
-	if schema == tbl.schema {
+	tbl.schema = schema
+	if planned {
 		return
 	}
-	tbl.schema = schema
 
 	cols := make([]string, 0, len(tbl.schema.Columns)+len(tbl.schema.Derived))
 	for _, col := range tbl.schema.Columns {
