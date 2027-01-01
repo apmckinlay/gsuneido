@@ -494,13 +494,29 @@ func getTbl(_ *Thread, su *Summarize, dir Dir) Row {
 		return Row{}
 	}
 	su.state = iface.Within
-	nr, _ := su.source.Nrows()
+	nr := currentNrows(su.source)
 	if nr == 0 {
 		return Row{}
 	}
 	var rb RecordBuilder
 	rb.Add(IntVal(nr))
 	return NewRow(rb.Build())
+}
+
+// currentNrows returns the actual current number of rows.
+// Nrows is not suitable because it may be from when the query was planned.
+// It is only valid if knowExactNrows.
+func currentNrows(q Query) int {
+	switch q := q.(type) {
+	case *Table:
+		return q.tran.GetInfo(q.name).Nrows
+	case *Nothing:
+		return 0
+	case *ProjectNone:
+		return min(1, currentNrows(q.source))
+	default:
+		return currentNrows(q.(q1i).Source())
+	}
 }
 
 func getIdx(th *Thread, su *Summarize, _ Dir) Row {
