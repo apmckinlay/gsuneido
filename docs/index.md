@@ -855,33 +855,34 @@ Query operations implement multiple strategies.
 
 Transform does several things:
 
+- evaluate the parts of where and extend expressions that don't use any columns, including calls to user defined functions, and replace them with constants (foldconst.go). A where term that folds to true is dropped, and one that folds to false makes the where NOTHING. Folding is done before a where is moved, so expressions are only evaluated once. Values that can't be shared by all the rows (instances, functions, objects holding them) are not folded, and objects are replaced by read only copies. Transform takes the caller's Thread because the functions can do queries.
+
+    e.g. `table where date > Date().Plus(days: -30)`
+=> the function is called once, when the query is set up, not for every row
+
 - remove unnecessary operations (where, extend)
 
-e.g. `table where false`
-
+    e.g. `table where false`
 => `NOTHING`
 
 - eliminate operations or branches that cannot produce any results
 
-e.g. `table1 join (table2 where false)`
-
+    e.g. `table1 join (table2 where false)`
 => `NOTHING`
-
-or `table1 leftjoin (table2 where false)`
-
+    
+    or `table1 leftjoin (table2 where false)`
 => `table1` (extended with empty values for the table2 columns)
 
 - combine adjacent equal operations (where, rename, extend, project)
 
-e.g. `table where a = 1 where b = 2`
-
+    e.g. `table where a = 1 where b = 2`
 => `table where a = 1 and b = 2`
 
 - move where's and project's closer to the tables
 
-e.g. `table rename b to a where a = 1`
-
+    e.g. `table rename b to a where a = 1`
 => `table where b = 1 rename b to a`
+    
 
 Moving operations may make them adjacent so they can be merged.
 
