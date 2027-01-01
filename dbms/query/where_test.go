@@ -1927,3 +1927,58 @@ func TestWhere_sharedConstants(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestWhere_optInitDeferred tests that parsing does not run optInit
+// on a Where that Transform will combine with another one
+func TestWhere_optInitDeferred(t *testing.T) {
+	var nwheres int
+	var check func(s string, q Query)
+	check = func(s string, q Query) {
+		if w, ok := q.(*Where); ok {
+			nwheres++
+			assert.T(t).Msg(s).This(w.optInited).Is(optInitNo)
+		}
+		if q1, ok := q.(q1i); ok {
+			check(s, q1.Source())
+		}
+		if q2, ok := q.(q2i); ok {
+			check(s, q2.Source2())
+		}
+	}
+	test := func(s string, expected int) {
+		t.Helper()
+		nwheres = 0
+		q := ParseQuery(s, testTran{}, nil)
+		check(s, q)
+		check(s, NewView("myview", q))
+		assert.T(t).Msg(s).This(nwheres).Is(2 * expected)
+	}
+	test("table where a is 1 where b is 2 sort c", 2)
+	test("table where a is 1 extend x = b where c is 3 sort x", 2)
+	test("table where a is 1 rename b to x where c is 3 sort x", 2)
+	for _, op := range []string{"union", "minus", "intersect"} {
+		test("((table where a is 1) "+op+
+			" (table where b is 2)) where c is 3 sort c", 3)
+	}
+	test("((table where a is 1) times (hist where date is 2)) where c is 3", 3)
+}
+
+// TestKeys_reverse tests that Keys is not affected by swapping sources
+func TestKeys_reverse(t *testing.T) {
+	req := NoneReq(1)
+	test := func(s string, reverse func(q Query) any) {
+		t.Helper()
+		expected := ParseQuery(s, testTran{}, nil).Keys()
+		q := ParseQuery(s, testTran{}, nil)
+		q.setApproach(req, reverse(q), testTran{})
+		assert.T(t).Msg(s).This(q.Keys()).Is(expected)
+	}
+	test("table times hist", func(q Query) any {
+		q.optimize(ReadMode, req) // tries both directions
+		return true
+	})
+	test("(table rename a to x, b to a, x to b) intersect table", func(q Query) any {
+		_, _, ap := q.(*Intersect).optDir(ReadMode, req, true)
+		return ap
+	})
+}

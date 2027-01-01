@@ -51,12 +51,8 @@ func NewExtend(src Query, cols []string, exprs []ast.Expr) *Extend {
 	e.exprCols = exprCols
 	e.physical = e.getPhysical()
 	e.header = e.getHeader()
-	e.keys = src.Keys()
-	e.indexes = src.Indexes()
 	e.srcFlds = src.Header().Physical()
-	e.setNrows(src.Nrows())
 	e.rowSiz.Set(e.getRowSize())
-	e.fast1.Set(src.fastSingle())
 
 	for i, expr := range e.exprs {
 		if c, ok := expr.(*ast.Constant); ok {
@@ -74,6 +70,38 @@ func NewExtend(src Query, cols []string, exprs []ast.Expr) *Extend {
 		}
 	}
 	return e
+}
+
+// Keys, Indexes, Nrows, and fastSingle are set from source on first use
+// instead of being set by NewExtend (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (e *Extend) Keys() [][]string {
+	if e.keys == nil {
+		e.keys = e.source.Keys()
+	}
+	return e.keys
+}
+
+func (e *Extend) Indexes() [][]string {
+	if e.indexes == nil {
+		e.indexes = e.source.Indexes()
+	}
+	return e.indexes
+}
+
+func (e *Extend) Nrows() (int, int) {
+	if e.nNrows.NotSet() {
+		e.setNrows(e.source.Nrows())
+	}
+	return e.nNrows.Get(), e.pNrows.Get()
+}
+
+func (e *Extend) fastSingle() bool {
+	if e.fast1.NotSet() {
+		e.fast1.Set(e.source.fastSingle())
+	}
+	return e.fast1.Get()
 }
 
 func (e *Extend) checkDependencies() {

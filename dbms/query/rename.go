@@ -25,12 +25,40 @@ func NewRename(src Query, from, to []string) *Rename {
 	r := &Rename{source: src, from: from, to: to}
 	r.renameDependencies(srcCols)
 	r.header = r.getHeader()
-	r.keys = r.renameIndexes(src.Keys())
-	r.indexes = r.renameIndexes(src.Indexes())
-	r.setNrows(src.Nrows())
 	r.rowSiz.Set(src.rowSize())
-	r.fast1.Set(src.fastSingle())
 	return r
+}
+
+// Keys, Indexes, Nrows, and fastSingle are set from source on first use
+// instead of being set by NewRename (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (r *Rename) Keys() [][]string {
+	if r.keys == nil {
+		r.keys = r.renameIndexes(r.source.Keys())
+	}
+	return r.keys
+}
+
+func (r *Rename) Indexes() [][]string {
+	if r.indexes == nil {
+		r.indexes = r.renameIndexes(r.source.Indexes())
+	}
+	return r.indexes
+}
+
+func (r *Rename) Nrows() (int, int) {
+	if r.nNrows.NotSet() {
+		r.setNrows(r.source.Nrows())
+	}
+	return r.nNrows.Get(), r.pNrows.Get()
+}
+
+func (r *Rename) fastSingle() bool {
+	if r.fast1.NotSet() {
+		r.fast1.Set(r.source.fastSingle())
+	}
+	return r.fast1.Get()
 }
 
 func checkRename(srcCols []string, from []string, to []string) {

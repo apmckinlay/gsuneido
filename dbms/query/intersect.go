@@ -45,15 +45,46 @@ func newIntersect(src1, src2 Query, t QueryTran, prevFixed1, prevFixed2 Fixed) *
 	it := Intersect{qt: t, prevFixed1: prevFixed1, prevFixed2: prevFixed2,
 		Compatible: *newCompatible(src1, src2)}
 	it.header = it.getHeader()
-	it.keys = it.getKeys()
-	it.indexes = it.getIndexes()
 	it.fixed = it.getFixed()
-	it.setNrows(it.getNrows())
 	it.rowSiz.Set(src1.rowSize())
-	// to be fast, source1 must be fastSingle
-	// but we might reverse so we don't know which will be source1
-	it.fast1.Set(src1.fastSingle() && src2.fastSingle())
 	return &it
+}
+
+// Keys, Indexes, Nrows, and fastSingle are set on first use
+// instead of being set by newIntersect (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (it *Intersect) Keys() [][]string {
+	if it.keys == nil {
+		it.keys = it.getKeys()
+	}
+	return it.keys
+}
+
+func (it *Intersect) Indexes() [][]string {
+	if it.indexes == nil {
+		it.indexes = it.getIndexes()
+		if it.indexes == nil {
+			it.indexes = [][]string{} // non-nil so it is cached
+		}
+	}
+	return it.indexes
+}
+
+func (it *Intersect) Nrows() (int, int) {
+	if it.nNrows.NotSet() {
+		it.setNrows(it.getNrows())
+	}
+	return it.nNrows.Get(), it.pNrows.Get()
+}
+
+func (it *Intersect) fastSingle() bool {
+	if it.fast1.NotSet() {
+		// to be fast, source1 must be fastSingle
+		// but we might reverse so we don't know which will be source1
+		it.fast1.Set(it.source1.fastSingle() && it.source2.fastSingle())
+	}
+	return it.fast1.Get()
 }
 
 func (it *Intersect) String() string {
@@ -198,6 +229,7 @@ func (it *Intersect) setApproach(req Require, approach any, tran QueryTran) {
 	ap := approach.(*intersectApproach)
 	it.lookupCols = ap.cols
 	if ap.reverse {
+		it.Keys() // set before swapping so the order doesn't depend on strategy
 		it.source1, it.source2 = it.source2, it.source1
 	}
 	it.source1 = SetApproach(it.source1, ap.req1, tran)

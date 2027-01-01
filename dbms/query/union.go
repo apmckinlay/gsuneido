@@ -78,10 +78,26 @@ var _ = AddInfo("query.union.merge-disjoint", &unionMergeDisjoint)
 func NewUnion(src1, src2 Query) *Union {
 	u := &Union{Compatible: *newCompatible(src1, src2)}
 	u.header = JoinHeaders(src1.Header(), src2.Header())
-	u.indexes = u.getIndexes()
-	u.setNrows(u.getNrows())
 	u.rowSiz.Set((u.source1.rowSize() + u.source2.rowSize()) / 2)
 	return u
+}
+
+// Indexes and Nrows are set on first use
+// instead of being set by NewUnion (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (u *Union) Indexes() [][]string {
+	if u.indexes == nil {
+		u.indexes = u.getIndexes()
+	}
+	return u.indexes
+}
+
+func (u *Union) Nrows() (int, int) {
+	if u.nNrows.NotSet() {
+		u.setNrows(u.getNrows())
+	}
+	return u.nNrows.Get(), u.pNrows.Get()
 }
 
 func (u *Union) String() string {

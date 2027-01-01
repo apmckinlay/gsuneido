@@ -96,6 +96,7 @@ func NewSummarize(src Query, hint sumHint, by, cols, ops, ons []string) *Summari
 	}
 	su := &Summarize{hint: hint, by: by, cols: cols, ops: ops, ons: ons}
 	// if single min or max, and on is a key, then we can give the whole row
+	// Keys can't be deferred (like Extend) because wholeRow affects the columns
 	su.wholeRow = su.minmax1() &&
 		(slc.ContainsFn(src.Keys(), ons, set.Equal[string]) || isEmptyKey(src.Keys()))
 	return su.init(src)

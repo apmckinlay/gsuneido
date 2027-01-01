@@ -30,13 +30,41 @@ func newMinus(src1, src2 Query, t QueryTran, prevFixed1, prevFixed2 Fixed) *Minu
 	m := Minus{qt: t, prevFixed1: prevFixed1, prevFixed2: prevFixed2,
 		Compatible: *newCompatible(src1, src2)}
 	m.header = src1.Header()
-	m.keys = src1.Keys()
-	m.indexes = src1.Indexes()
 	m.fixed = src1.Fixed()
-	m.setNrows(m.getNrows())
 	m.rowSiz.Set(src1.rowSize())
-	m.fast1.Set(src1.fastSingle())
 	return &m
+}
+
+// Keys, Indexes, Nrows, and fastSingle are set on first use
+// instead of being set by newMinus (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (m *Minus) Keys() [][]string {
+	if m.keys == nil {
+		m.keys = m.source1.Keys()
+	}
+	return m.keys
+}
+
+func (m *Minus) Indexes() [][]string {
+	if m.indexes == nil {
+		m.indexes = m.source1.Indexes()
+	}
+	return m.indexes
+}
+
+func (m *Minus) Nrows() (int, int) {
+	if m.nNrows.NotSet() {
+		m.setNrows(m.getNrows())
+	}
+	return m.nNrows.Get(), m.pNrows.Get()
+}
+
+func (m *Minus) fastSingle() bool {
+	if m.fast1.NotSet() {
+		m.fast1.Set(m.source1.fastSingle())
+	}
+	return m.fast1.Get()
 }
 
 func (m *Minus) String() string {

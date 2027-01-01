@@ -112,6 +112,7 @@ func newProject(src Query, cols []string) Query {
 
 func newProject2(src Query, cols []string, includeDeps bool) *Project {
 	p := &Project{source: src}
+	// Keys can't be deferred (like Extend) because unique affects the columns
 	if hasKey(cols, src.Keys(), src.Fixed()) {
 		p.unique = true
 		if includeDeps {

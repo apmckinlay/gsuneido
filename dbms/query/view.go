@@ -24,12 +24,34 @@ func NewView(name string, src Query) *View {
 	v := &View{name: name}
 	v.source = src
 	v.header = src.Header()
-	v.keys = src.Keys()
 	v.fixed = src.Fixed()
-	v.setNrows(src.Nrows())
 	v.rowSiz.Set(src.rowSize())
-	v.fast1.Set(src.fastSingle())
 	return v
+}
+
+// Keys, Nrows, and fastSingle are set on first use
+// instead of being set by NewView (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (v *View) Keys() [][]string {
+	if v.keys == nil {
+		v.keys = v.source.Keys()
+	}
+	return v.keys
+}
+
+func (v *View) Nrows() (int, int) {
+	if v.nNrows.NotSet() {
+		v.setNrows(v.source.Nrows())
+	}
+	return v.nNrows.Get(), v.pNrows.Get()
+}
+
+func (v *View) fastSingle() bool {
+	if v.fast1.NotSet() {
+		v.fast1.Set(v.source.fastSingle())
+	}
+	return v.fast1.Get()
 }
 
 func (v *View) knowExactNrows() bool {

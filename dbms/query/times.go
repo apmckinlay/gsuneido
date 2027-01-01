@@ -25,12 +25,40 @@ func NewTimes(src1, src2 Query) *Times {
 			set.Intersect(src1.Columns(), src2.Columns())))
 	}
 	t := &Times{joinLike: newJoinLike(src1, src2)}
-	t.keys = t.getKeys()
-	t.indexes = t.getIndexes()
 	t.fixed = t.getFixed()
-	t.setNrows(t.getNrows())
-	t.fast1.Set(src1.fastSingle() && src2.fastSingle())
 	return t
+}
+
+// Keys, Indexes, Nrows, and fastSingle are set on first use
+// instead of being set by NewTimes (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (t *Times) Keys() [][]string {
+	if t.keys == nil {
+		t.keys = t.getKeys()
+	}
+	return t.keys
+}
+
+func (t *Times) Indexes() [][]string {
+	if t.indexes == nil {
+		t.indexes = t.getIndexes()
+	}
+	return t.indexes
+}
+
+func (t *Times) Nrows() (int, int) {
+	if t.nNrows.NotSet() {
+		t.setNrows(t.getNrows())
+	}
+	return t.nNrows.Get(), t.pNrows.Get()
+}
+
+func (t *Times) fastSingle() bool {
+	if t.fast1.NotSet() {
+		t.fast1.Set(t.source1.fastSingle() && t.source2.fastSingle())
+	}
+	return t.fast1.Get()
 }
 
 func (t *Times) String() string {
@@ -97,6 +125,7 @@ func (t *Times) optimize(mode Mode, req Require) (Cost, Cost, any) {
 
 func (t *Times) setApproach(req Require, approach any, tran QueryTran) {
 	if approach.(bool) {
+		t.Keys() // set before swapping so the order doesn't depend on strategy
 		t.source1, t.source2 = t.source2, t.source1
 	}
 	req1, req2 := reqsForTimes(t.source1, t.source2, req)

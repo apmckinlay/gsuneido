@@ -30,11 +30,8 @@ func NewSort(src Query, reverse bool, order []string) *Sort {
 		source: src,
 		order:  order,
 		header: src.Header(),
-		keys:   src.Keys(),
 		fixed:  src.Fixed()}
-	sort.setNrows(src.Nrows())
 	sort.rowSiz.Set(src.rowSize())
-	sort.fast1.Set(src.fastSingle())
 	return &sort
 }
 
@@ -51,6 +48,31 @@ func (sort *Sort) String() string {
 
 func (sort *Sort) Order() []string {
 	return sort.order
+}
+
+// Keys, Nrows, and fastSingle are set from source on first use
+// instead of being set by NewSort (which is called while parsing)
+// because they run Where.optInit, and Transform may discard that Where.
+
+func (sort *Sort) Keys() [][]string {
+	if sort.keys == nil {
+		sort.keys = sort.source.Keys()
+	}
+	return sort.keys
+}
+
+func (sort *Sort) Nrows() (int, int) {
+	if sort.nNrows.NotSet() {
+		sort.setNrows(sort.source.Nrows())
+	}
+	return sort.nNrows.Get(), sort.pNrows.Get()
+}
+
+func (sort *Sort) fastSingle() bool {
+	if sort.fast1.NotSet() {
+		sort.fast1.Set(sort.source.fastSingle())
+	}
+	return sort.fast1.Get()
 }
 
 func (*Sort) Indexes() [][]string {
